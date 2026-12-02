@@ -70,7 +70,9 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 		if (method === 'sell-resume') return { status: 200, body: await sell.resume(body) };
 		if (method === 'sell-start') return { status: 200, body: await sell.start(body) };
 		if (method === 'stop') { sell.cancel(); orders.cancel(); market.cancel(); }
-		if ((sell.active() || orders.active() || market.active()) && (method === 'enable' || method === 'action' && !(body?.action === 'input' && Array.isArray(body.controls) && body.controls.length === 0))) return { status: 409, body: { error: 'An inventory job is running. Stop it before issuing manual actions.' } };
+		const releasingInput = body?.action === 'input' && Array.isArray(body.controls) && body.controls.length === 0
+			&& (body.keyboard === undefined || Array.isArray(body.keyboard) && body.keyboard.every(event => event?.action === 0));
+		if ((sell.active() || orders.active() || market.active()) && (method === 'enable' || method === 'action' && !releasingInput)) return { status: 409, body: { error: 'An inventory job is running. Stop it before issuing manual actions.' } };
 		if (method === 'action') {
 			try { body = prepareAction(body); }
 			catch (error) { return { status: 400, body: { error: error.message } }; }

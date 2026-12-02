@@ -47,7 +47,7 @@ test('controls status follows stop and enable without a persistent notice', asyn
 	await expect(page.locator('.message-bar')).toHaveCount(0);
 });
 
-test('all views fit narrow and wide screens with coordinates only on World', async ({ page }) => {
+test('all views fit narrow and wide screens with coordinates only on Control', async ({ page }) => {
 	await page.route('**/api/market-catalog', route => route.fulfill({ json: { items: [], references: [], total: 0 } }));
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
@@ -55,13 +55,13 @@ test('all views fit narrow and wide screens with coordinates only on World', asy
 	await page.evaluate(() => document.fonts.ready);
 	for (const width of [320, 390, 768, 1440]) {
 		await page.setViewportSize({ width, height: 900 });
-		for (const name of ['Inventory', 'World', 'Auto Sell', 'Market', 'Orders', 'Chat', 'Scripts']) {
-			if (['Auto Sell', 'Market', 'Orders'].includes(name)) {
+		for (const name of ['Inventory', 'Control', 'Buy Auction', 'Auto Sell', 'Market', 'Orders', 'Chat', 'Scripts']) {
+			if (['Buy Auction', 'Auto Sell', 'Market', 'Orders'].includes(name)) {
 				await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 				await page.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button', { name, exact: true }).click();
 			} else await page.getByRole('navigation', { name: 'Remote views' }).getByRole('button', { name, exact: true }).click();
-			if (width === 1440 && ['World', 'Auto Sell'].includes(name)) await page.screenshot({ path: `.local/layout-${name.toLowerCase()}-${width}.png`, fullPage: true });
-			await expect(page.locator('.coordinates')).toHaveCount(name === 'World' ? 1 : 0);
+			if (width === 1440 && ['Control', 'Auto Sell'].includes(name)) await page.screenshot({ path: `.local/layout-${name.toLowerCase()}-${width}.png`, fullPage: true });
+			await expect(page.locator('.coordinates')).toHaveCount(name === 'Control' ? 1 : 0);
 
 			expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} at ${width}px`).toBe(true);
 		}
@@ -81,7 +81,7 @@ test('DonutSMP views disappear when the player switches servers', async ({ page 
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	const donutTab = page.getByRole('button', { name: 'DonutSMP', exact: true });
 	await donutTab.click();
-	await expect(page.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button')).toHaveCount(3);
+	await expect(page.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button')).toHaveCount(4);
 	await page.request.post('/__fixture', { data: { state: { ...fixture(), session: 'other-session', serverAddress: 'example.org' } } });
 	await expect(donutTab).toHaveCount(0);
 	await expect(page.getByRole('navigation', { name: 'Remote views' }).getByRole('button', { name: 'Inventory', exact: true })).toHaveAttribute('aria-current', 'true');

@@ -40,10 +40,11 @@
 		<div v-if="ui.notice" class="message-bar" role="status"><span>{{ ui.notice }}</span><button class="text-button" @click="ui.notice = ''">Dismiss</button></div>
 		<div class="workspace" :class="{ 'with-sidebar': hasSidebar, 'board-workspace': boardView }">
 			<section class="main-view" :class="{ 'interaction-blocked': boardView && ui.mode !== 'inspect' && interactionBlock }" :data-tap-mode="boardView ? ui.mode : null">
-				<WorldControls v-if="ui.tab === 'world'" :remote="ui.remote" :state="ui.state" :enabled="canHoldInput" @error="ui.error = $event" @hotbar="selectHotbar" />
+				<WorldControls v-if="ui.tab === 'world'" ref="world-controls" :remote="ui.remote" :state="ui.state" :enabled="canHoldInput" @error="ui.error = $event" @hotbar="selectHotbar" />
 				<template v-else-if="ui.tab === 'donutsmp' && onDonutSmp">
 					<div class="toolbar"><nav aria-label="DonutSMP views"><button v-for="tab in donutTabs" :key="tab.id" class="game-button" :class="{ active: ui.donutTab === tab.id }" :aria-current="ui.donutTab === tab.id" @click="openDonutTab(tab.id)"><UiIcon :name="tab.id" /><span>{{ tab.label }}</span></button></nav></div>
-					<SellView v-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :selected="ui.sell.target" :form="ui.sell.form" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" @settings-toggle="editSell('settingsOpen', $event)" @update:timing="editSell('timing', $event)" @resume="resumeSelling" @select="editSell('target', $event)" @update:form="editSell('form', $event)" @start="startSelling" @stop="stop" />
+					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" />
+					<SellView v-else-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :selected="ui.sell.target" :form="ui.sell.form" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" @settings-toggle="editSell('settingsOpen', $event)" @update:timing="editSell('timing', $event)" @resume="resumeSelling" @select="editSell('target', $event)" @update:form="editSell('form', $event)" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :watchlist-run="ui.market.watchlistRun" :view="ui.market.view" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @refresh-watchlist="refreshMarketWatchlist" :form="ui.market.form" :run="ui.market.run" :enabled="canAct" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :history-truncated="ui.market.historyTruncated" :sort-by="ui.market.sortBy" :direction="ui.market.direction" @update:form="editMarket('form', $event)" @search="searchMarket" @stop="stop" @history="loadMarketHistory" @latest="ui.market.historyMode = false" @sort="editMarket('sortBy', $event)" @direction="editMarket('direction', $event)" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
@@ -124,6 +125,9 @@ import PlayerHud from './components/PlayerHud.vue';
 import WorldControls from './components/WorldControls.vue';
 import TooltipLines from './components/TooltipLines.vue';
 import { isDonutSmp } from '../../shared/donutsmp.js';
+import BuyView from './components/BuyView.vue';
+import { auctionPage, auctionSearchText } from '../../shared/market.js';
+import { expectValue } from '../../shared/bridge.js';
 import MarketView from './components/MarketView.vue';
 import OrdersView from './components/OrdersView.vue';
 import SellView from './components/SellView.vue';
@@ -137,8 +141,9 @@ const appName = __APP_NAME__;
 const appTagline = __APP_TAGLINE__;
 document.title = appName;
 const reviewDialog = useTemplateRef('review-dialog');
-const donutTabs = [{ id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }, { id: 'market', label: 'Market' }];
-const tabs = [{ id: 'world', label: 'World' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP', icon: 'market' }, { id: 'chat', label: 'Chat' }, { id: 'scripts', label: 'Scripts' }];
+const worldControls = useTemplateRef('world-controls');
+const donutTabs = [{ id: 'buy', label: 'Buy Auction' }, { id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }, { id: 'market', label: 'Market' }];
+const tabs = [{ id: 'world', label: 'Control' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP', icon: 'market' }, { id: 'chat', label: 'Chat' }, { id: 'scripts', label: 'Scripts' }];
 const modes = [{ id: 'interact', label: 'Interact' }, { id: 'inspect', label: 'Inspect' }, { id: 'left', label: 'Left click' }, { id: 'right', label: 'Right click' }, { id: 'quick-move', label: 'Shift click' }];
 const ui = reactive({ password: '', remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', donutTab: 'sell', lastView: 'inventory', mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 20, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined, script: JSON.stringify([{ action: 'open-inventory' }, { action: 'wait', ms: 1000 }], null, '\t'), review: null, running: false, progress: 0, total: 0 });
 let controller;
@@ -360,7 +365,7 @@ function applyState(state) {
 	if (!wasOnDonutSmp && onDonutSmp.value) showRunningDonutJob();
 	const container = `${state.session}:${state.screen?.generation}`;
 	if (container !== ui.lastContainer) { ui.gesture = null; desktop?.cancel(); }
-	if (state.screen?.interactive && container !== ui.lastContainer && !isRunning.value && !(ui.tab === 'donutsmp' && ui.donutTab === 'orders' && state.screen.title.startsWith('Orders')) && !(ui.tab === 'donutsmp' && ui.donutTab === 'market' && state.screen.title.startsWith('Auction (Page '))) changeTab('inventory');
+	if (state.screen?.interactive && container !== ui.lastContainer && !isRunning.value && !worldControls.value?.hasCapture() && !(ui.tab === 'donutsmp' && ui.donutTab === 'orders' && state.screen.title.startsWith('Orders')) && !(ui.tab === 'donutsmp' && ['market', 'buy'].includes(ui.donutTab) && auctionPage(state.screen) !== null)) changeTab('inventory');
 	if (menuClosed && boardView.value) changeTab('inventory');
 	ui.lastContainer = container;
 }
@@ -382,6 +387,38 @@ function applyOrders(job) {
 	Object.assign(ui.orders.run, job);
 	ui.orders.run.countdownUntil = job.countdown ? performance.now() + job.countdown.remainingMs : 0;
 	if (job.running && !wasRunning) openDonutTab('orders');
+}
+async function searchAuction(query) {
+	let text;
+	try { text = 'ah ' + auctionSearchText(query); }
+	catch (error) { ui.error = error.message; return; }
+	if (!canAct.value || !onDonutSmp.value) return;
+	const { screen, session, controlEpoch } = ui.state;
+	if (screen.carried.count) { ui.error = 'Place the carried stack before searching the auction.'; return; }
+	if (screen.interactive) {
+		const closed = await act('close-screen', { expect: [expectValue(['screen', 'generation'], screen.generation), expectValue(['screen', 'carried', 'count'], 0)] });
+		if (!closed) return;
+	} else if (ui.state.paused && !await act('resume-game')) return;
+	if (onDonutSmp.value && ui.state.session === session && ui.state.controlEpoch === controlEpoch) await act('command', { text });
+}
+async function clickAuctionSlot(selection) {
+	if (!canAct.value || !onDonutSmp.value) return;
+	const { screen, session, controlEpoch } = ui.state;
+	const { generation, title, stateId, slot, fingerprint } = selection;
+	if (selection.session !== session || selection.controlEpoch !== controlEpoch || auctionPage(screen) === null ||
+		screen.generation !== generation || screen.title !== title || screen.stateId !== stateId ||
+		screen.carried.count || screen.slots[slot]?.fingerprint !== fingerprint) {
+		ui.error = 'The auction page changed. Review the current listing and try again.';
+		return;
+	}
+	const expect = [
+		expectValue(['screen', 'generation'], generation),
+		expectValue(['screen', 'title'], title),
+		expectValue(['screen', 'stateId'], stateId),
+		expectValue(['screen', 'carried', 'count'], 0),
+		expectValue(['screen', 'slots', slot, 'fingerprint'], fingerprint)
+	];
+	await act('container-input', { expect, clicks: [{ slot, input: 'PICKUP', button: 0 }] });
 }
 async function clickOrder(item) {
 	const current = ui.state.screen?.slots.find(slot => slot.slot === item.slot && slot.itemId === item.itemId && slot.name === item.name);
@@ -590,7 +627,7 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); clearI
 <style>
 @font-face { font-family: 'Game UI'; src: url('/game/ui.woff') format('woff'); font-weight: 100 900; font-display: swap; }
 :root {
-	--market-field-width: 120px; --market-label-size: 12px; --market-dense-icon: 24px; --market-row-height: 32px; --market-item-width: 230px; --market-mobile-item-width: 140px; --market-chart-height: 90px; --market-distribution-height: 270px; --market-size-card-width: 220px; --market-size-track-height: 6px; --market-stripe: #ffffff04; --market-hover: #ffffff0c; --market-icon-size: 36px; --market-meta-size: 11px;
+	--buy-dim-opacity: .45; --buy-icon-size: 42px; --buy-row-padding: 2px; --buy-meter-width: 76px; --market-field-width: 120px; --market-label-size: 12px; --market-dense-icon: 24px; --market-row-height: 32px; --market-item-width: 230px; --market-mobile-item-width: 140px; --market-chart-height: 90px; --market-distribution-height: 270px; --market-size-card-width: 220px; --market-size-track-height: 6px; --market-stripe: #ffffff04; --market-hover: #ffffff0c; --market-icon-size: 36px; --market-meta-size: 11px;
 	color-scheme: dark;
 	--bg: #252525; --text: #eee; --muted: #b5b5b5; --white: #fff; --accent: #ffff8b; --accent-dim: #8c8c66; --error: #ff8c8c; --online: #90e780;
 	--panel: #c6c6c6; --panel-text: #303030; --panel-light: #fff; --panel-shadow: #555; --dark-panel: #171717ee; --dark-border: #080808;
@@ -603,7 +640,7 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); clearI
 	--control-label-size: 13px; --control-border: 2px solid #111; --equipped-bg: #356d78; --equipped-border: #a4f0ff; --equipped-ring: inset 0 0 0 3px var(--equipped-border); --movement-pad-width: 260px;
 	--tooltip-layer: 1000; --tooltip-max-width: 420px; --tooltip-frame: 2px solid var(--tooltip-border); --tooltip-shadow: 0 0 0 2px #160b20; --cursor-size: 36px;
 	--dock-min-height: 160px; --dock-min-width: 240px; --dock-control: 32px; --dock-grip: 6px; --top-item-size: 24px; --vital-icon-size: 14px; --hud-status-width: 240px;
-	--compact-chat-height: 240px; --chat-preview-size: 14px; --sell-content-width: 720px; --sell-inventory-width: 420px; --delay-icon-size: 28px; --world-panel-width: 336px; --world-touch: 44px; --world-thumb-width: 184px;
+	--compact-chat-height: 240px; --chat-preview-size: 14px; --sell-content-width: 720px; --sell-inventory-width: 420px; --delay-icon-size: 28px; --world-panel-width: 336px; --world-touch: 44px; --world-stick-size: 114px; --world-touch-action: 52px; --world-touch-thumb: rgb(66 74 88 / 86%); --world-screen-off: #000; --world-touch-face: rgb(25 29 36 / 76%); --world-touch-edge: rgb(255 255 255 / 42%);
 	--panel-gap: 12px; --nav-size: 12px; --status-size: 11px; --sidebar-narrow: 240px; --empty-height: 160px;
 	--status-layer: 20; --status-width: 460px;
 	--minecraft-text: #ffffff;

@@ -1,10 +1,10 @@
 import { isDonutSmp } from '../shared/donutsmp.js';
 import { randomUUID } from 'node:crypto';
 import { defaultSellTiming, validateSellTiming } from '../shared/sell-timing.js';
-import { auctionSorts, validateMarketForm, marketMatches } from '../shared/market.js';
+import { auctionPage, auctionSearchText, auctionSorts, validateMarketForm, marketMatches } from '../shared/market.js';
 import { supportsBridge, expectValue } from '../shared/bridge.js';
 import { delay } from '../shared/async.js';
-import { marketPage, recordMarketPage, auctionSorting } from './market-listing.js';
+import { recordMarketPage, auctionSorting } from './market-listing.js';
 import { createMarketStore } from './market-store.js';
 
 export function createMarketService({ bridge, channel, store = createMarketStore(), sleep = delay, random = Math.random }) {
@@ -89,22 +89,22 @@ export function createMarketService({ bridge, channel, store = createMarketStore
 					try {
 						let state = read();
 						if (state.screen.interactive) await dispatch('close-screen'); else if (state.paused) await dispatch('resume-game');
-						const search = /^minecraft:[a-z0-9_]+$/.test(form.query) ? form.query.slice(10).replaceAll('_', ' ') : form.query;
+						const search = auctionSearchText(form.query);
 						await dispatch('command', { text: 'ah ' + search });
-						state = await waitFor(next => marketPage(next.screen) === 1, 'Auction search did not open');
+						state = await waitFor(next => auctionPage(next.screen) === 1, 'Auction search did not open');
 						publish({ phase: 'sorting' });
 						for (let clicks = 0; clicks < auctionSorts.length; clicks++) {
 							const currentSort = auctionSorting(state.screen);
 							publish({ actualSort: currentSort.sort });
 							if (currentSort.sort === form.auctionSort) break;
 							await press(state, currentSort.button);
-							state = await waitFor(next => marketPage(next.screen) === 1 && auctionSorting(next.screen).sort !== currentSort.sort, 'Auction sorting did not change');
+							state = await waitFor(next => auctionPage(next.screen) === 1 && auctionSorting(next.screen).sort !== currentSort.sort, 'Auction sorting did not change');
 						}
 						if (auctionSorting(state.screen).sort !== form.auctionSort) throw new Error('Could not select the requested auction sorting');
 						publish({ actualSort: form.auctionSort, phase: 'scanning' });
 						for (let page = 1; page <= form.pages; page++) {
 							state = read();
-							if (marketPage(state.screen) !== page || auctionSorting(state.screen).sort !== form.auctionSort) throw new Error('Auction page or sorting changed during the scan');
+							if (auctionPage(state.screen) !== page || auctionSorting(state.screen).sort !== form.auctionSort) throw new Error('Auction page or sorting changed during the scan');
 							const rows = recordMarketPage(state, store, { scanId: job.id, source: 'search' });
 							publish({ page, observed: job.observed + rows.length, results: [...job.results, ...rows.filter(row => marketMatches(row, form))] }); store.save(snapshot());
 							if (!rows.length) { publish({ reason: 'end' }); break; }
@@ -114,11 +114,11 @@ export function createMarketService({ bridge, channel, store = createMarketStore
 							await press(state, next);
 							const timeout = 'The auction next-page button did not advance';
 							try { state = await waitFor(nextState => {
-								const actual = marketPage(nextState.screen); if (actual === null || actual !== page && actual !== page + 1) throw new Error('Unexpected auction menu opened');
+								const actual = auctionPage(nextState.screen); if (actual === null || actual !== page && actual !== page + 1) throw new Error('Unexpected auction menu opened');
 								return actual === page + 1;
 							}, timeout); } catch (cause) { if (cause.message !== timeout) throw cause; publish({ reason: 'end' }); break; }
 						}
-						state = read(); if (marketPage(state.screen) !== null) await dispatch('close-screen');
+						state = read(); if (auctionPage(state.screen) !== null) await dispatch('close-screen');
 						publish({ phase: 'complete' });
 					} catch (cause) { publish({ phase: cause.name === 'AbortError' ? 'stopped' : 'error', error: cause.name === 'AbortError' ? '' : cause.message }); }
 					finally {

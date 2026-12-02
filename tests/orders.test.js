@@ -36,6 +36,26 @@ test('collection selects delivered matching orders, ignores controls and fills o
 	assert.equal(game.calls.some(call => call.action === 'command' && call.text.startsWith('ah sell')), false);
 });
 
+test('collection retries an ignored order or Collect click once on the same menu', async () => {
+	const game = setup(64);
+	const action = game.remote.action;
+	const attempts = new Map();
+	const navigationSlots = new Map([['Orders -> Your Orders', 2], ['Orders -> Edit Order', 15]]);
+	game.remote.action = (state, name, fields) => {
+		const slot = navigationSlots.get(state.screen.title);
+		if (slot !== undefined && name === 'container-input' && fields.clicks[0].slot === slot) {
+			const count = (attempts.get(state.screen.title) || 0) + 1;
+			attempts.set(state.screen.title, count);
+			if (count === 1) return { ok: true, state };
+			assert.ok(fields.expect.some(guard => guard.path.at(-1) === 'fingerprint'));
+		}
+		return action(state, name, fields);
+	};
+	const result = await runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', sleep: game.sleep, timing: { ...defaultSellTiming, responseTimeoutMs: 100 } });
+	assert.equal(result.collected, 64);
+	assert.deepEqual([...attempts.values()], [2, 2]);
+});
+
 test('auto sell collects on exhaustion and returns to listing, then completes when deliveries are empty', async () => {
 	const game = setup();
 	const result = await runAutoSell({ remote: game.remote, target, price: 45000, autoCollect: true, sleep: game.sleep });

@@ -87,7 +87,7 @@ test('effect descriptions and held-item text stay in the status popover', async 
 
 
 test('dock and hotbar keyboard controls do not send movement to the game', async ({ page, request }) => {
-	await page.getByRole('button', { name: 'World', exact: true }).click();
+	await page.getByRole('button', { name: 'Control', exact: true }).click();
 	await page.getByRole('separator', { name: 'Resize chat', exact: true }).focus();
 	await page.keyboard.press('ArrowUp');
 	await page.getByRole('button', { name: 'Toggle hotbar', exact: true }).focus();

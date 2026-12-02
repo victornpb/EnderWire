@@ -12,7 +12,7 @@ test('browser uses same-port control and screenshot sockets without HTTP polling
 	await expect(page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true })).toBeEnabled();
 	await page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true })).toHaveAttribute('aria-pressed', 'true');
-	await page.getByRole('button', { name: 'World', exact: true }).click();
+	await page.getByRole('button', { name: 'Control', exact: true }).click();
 	await expect(page.getByAltText('Live Minecraft game view')).toBeVisible();
 	await page.waitForTimeout(1100);
 	expect(requests.map(url => new URL(url).pathname)).toEqual(['/api/session', '/api/session']);

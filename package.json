@@ -1,6 +1,6 @@
 {
 	"name": "mcremote",
-	"version": "0.0.15",
+	"version": "0.0.17",
 	"description": "Accessible remote controls for a running Minecraft client",
 	"prodName": "MC Remote",
 	"prodTagline": "Your game, within reach",

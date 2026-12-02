@@ -13,6 +13,7 @@ final class BridgeCapabilities {
 		var actions = new JsonArray();
 		for (String name : new String[] { "chat", "command", "open-inventory", "close-screen", "pause-game", "resume-game", "select-hotbar", "container-input", "press-button", "key-press", "input" }) actions.add(name);
 		data.add("actions", actions);
+		data.addProperty("keyboardInput", true);
 		var guards = new JsonArray(); guards.add("equals"); data.add("guards", guards);
 		var inputs = new JsonArray(); for (var input : ContainerInput.values()) inputs.add(input.name()); data.add("containerInputs", inputs);
 		var limits = new JsonObject();

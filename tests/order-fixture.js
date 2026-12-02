@@ -21,7 +21,10 @@ export function createOrderGame({ state = fixture(), delivered = 128, returnToPa
 			put(16, 'minecraft:gray_stained_glass_pane', 'New Order', ['New Order', 'Click to create new order']);
 			put(51, 'minecraft:chest', 'Your Orders', ['Your Orders', 'Click to view']);
 		}
-		if (title === 'Orders -> Edit Order') put(13, 'minecraft:chest', 'Collect', ['Collect', 'Click to collect items', ...(available ? ['Deepslate x64'] : ['Empty'])]);
+		if (title === 'Orders -> Edit Order') {
+			put(13, 'minecraft:red_terracotta', 'Cancel', ['Cancel', 'Click to cancel this order']);
+			put(15, 'minecraft:chest', 'Collect', ['Collect', 'Click to collect items', ...(available ? ['Deepslate x64'] : ['Empty'])]);
+		}
 		if (title === 'Orders -> Collect Items') {
 			if (available) Object.assign(slots[0], deepslate(Math.min(64, available)));
 			put(51, 'minecraft:emerald', 'Sell', ['Sell', 'Click to sell this page']);

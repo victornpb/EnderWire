@@ -19,6 +19,7 @@
 		<template v-else-if="name === 'scripts'"><path d="m8 6-6 6 6 6M16 6l6 6-6 6M14 3l-4 18" /></template>
 		<template v-else-if="name === 'market'"><path d="M3 20h18M5 16v-5M10 16V8M15 16v-3M20 16V4M4 7l5-3 6 4 5-6" /></template>
 		<template v-else-if="name === 'orders'"><path d="M5 4h14v18H5ZM9 2h6v4H9ZM8 10h8M8 14h8M8 18h5" /></template>
+		<template v-else-if="name === 'buy'"><path d="M5 8h14l2 13H3L5 8Zm4 0V6a3 3 0 0 1 6 0v2" /></template>
 		<template v-else-if="name === 'sell'"><path d="M3 4h8l10 10-7 7L3 10Z" /><circle cx="7" cy="8" r="1" /></template>
 		<template v-else-if="name === 'pause'"><path d="M8 5v14M16 5v14" stroke-width="4" /></template>
 		<template v-else-if="name === 'hourglass'"><path d="M5 3h14M5 21h14M7 3v4c0 2 3 4 5 5-2 1-5 3-5 5v4m10-18v4c0 2-3 4-5 5 2 1 5 3 5 5v4" /><path d="M9 6h6l-3 3zm3 9 3 3H9z" fill="currentColor" stroke="none" /></template>

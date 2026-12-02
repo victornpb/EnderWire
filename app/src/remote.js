@@ -91,9 +91,11 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 	return remote;
 }
 
-export function createInputController({ remote, getState, onError = () => {} }) {
+export function createInputController({ remote, getState, hasKeyboardCapture = () => false, onError = () => {} }) {
 	const controller = createRequestId();
 	const held = new Set();
+	const heldKeys = new Set();
+	const keyboard = [];
 	const aliases = { forward: 'key.forward', back: 'key.back', left: 'key.left', right: 'key.right', jump: 'key.jump', sneak: 'key.sneak', sprint: 'key.sprint', attack: 'key.attack', use: 'key.use' };
 	let sequence = 0;
 	let yaw = 0;
@@ -106,34 +108,49 @@ export function createInputController({ remote, getState, onError = () => {} }) 
 	let session;
 	let epoch;
 	async function send() {
-		if (inFlight || !dirty && !held.size) return;
+		if (inFlight || !dirty && !held.size && !heldKeys.size && !keyboard.length) return;
 		clearTimeout(timer); clearTimeout(lookTimer); lookTimer = undefined;
 		const state = getState();
 		if (!state.connected || !state.enabled || state.session !== session || state.controlEpoch !== epoch) {
-			held.clear(); yaw = 0; pitch = 0; dirty = false; clearTimeout(timer); return;
+			held.clear(); heldKeys.clear(); keyboard.length = 0; yaw = 0; pitch = 0; dirty = false; clearTimeout(timer); return;
 		}
 		inFlight = true;
 		dirty = false;
 		const fields = { controller, sequence: sequence++, controls: [...held], leaseMs: 350, yawDelta: Math.max(-180, Math.min(180, yaw)), pitchDelta: Math.max(-90, Math.min(90, pitch)) };
+		if (hasKeyboardCapture() || keyboard.length || heldKeys.size) fields.keyboard = keyboard.splice(0, 32);
 		yaw = 0; pitch = 0;
 		try { await remote.input(state, fields); }
-		catch (error) { held.clear(); yaw = 0; pitch = 0; dirty = false; if (!closed) onError(error); }
+		catch (error) { held.clear(); heldKeys.clear(); keyboard.length = 0; yaw = 0; pitch = 0; dirty = false; if (!closed) onError(error); }
 		finally {
 			inFlight = false;
-			if (dirty) timer = setTimeout(send, 0);
-			else if (held.size && !closed) timer = setTimeout(send, 150);
+			if (dirty || keyboard.length) timer = setTimeout(send, 0);
+			else if ((held.size || heldKeys.size) && !closed) timer = setTimeout(send, 150);
 		}
 	}
 	function bindSession() {
 		const state = getState();
-		if (!held.size && !inFlight) { session = state.session; epoch = state.controlEpoch; }
+		if (!held.size && !heldKeys.size && !keyboard.length && !inFlight) { session = state.session; epoch = state.controlEpoch; }
 	}
-	function release() {
+	function releaseControls() {
 		clearTimeout(timer); clearTimeout(lookTimer); lookTimer = undefined;
 		held.clear(); yaw = 0; pitch = 0; dirty = true;
 		void send();
 	}
+	function release() {
+		for (const scan of heldKeys) keyboard.push({ scan, action: 0, modifiers: 0, text: '' });
+		heldKeys.clear();
+		releaseControls();
+	}
 	return {
+		key(event) {
+			if (closed) return;
+			bindSession();
+			if (event.action === 0) heldKeys.delete(event.scan);
+			else if (event.scan) heldKeys.add(event.scan);
+			keyboard.push(event);
+			dirty = true;
+			void send();
+		},
 		set(name, down) {
 			if (closed) return;
 			const binding = Object.hasOwn(aliases, name) ? aliases[name] : name;
@@ -148,7 +165,7 @@ export function createInputController({ remote, getState, onError = () => {} }) 
 			bindSession(); yaw += yawDelta; pitch += pitchDelta; dirty = true;
 			if (!lookTimer) lookTimer = setTimeout(() => { lookTimer = undefined; void send(); }, 50);
 		},
-		release,
+		release, releaseControls,
 		close() { closed = true; release(); }
 	};
 }

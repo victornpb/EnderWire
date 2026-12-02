@@ -1,60 +1,61 @@
 <template>
-	<section class="world-controls" aria-label="World controls">
+	<section class="world-controls" aria-label="Control">
 		<header class="world-heading">
-			<h1 class="sr-only">World</h1>
-			<div class="world-info">
-				<button v-if="state.player" type="button" class="world-readout coordinates" aria-label="Redact coordinates" :aria-pressed="ui.redactCoords" @click="toggleCoords" data-local-keys>
-					<UiIcon name="world" /><span class="readout-label">XYZ</span>
-					<strong v-if="ui.redactCoords">&bull;&bull;&bull; / &bull;&bull;&bull; / &bull;&bull;&bull;</strong>
-					<strong v-else>{{ Math.floor(state.player.x) }} / {{ Math.floor(state.player.y) }} / {{ Math.floor(state.player.z) }}</strong>
-				</button>
-				<div v-if="state.protocolVersion >= 6" class="world-readout target-line">
-					<span class="readout-label">Looking at</span>
-					<strong v-if="state.target?.type === 'block' || state.target?.type === 'entity'" :title="state.target.name">{{ state.target.name }}</strong>
-					<strong v-else>Air</strong>
-					<span v-if="state.target?.type === 'block' && !ui.redactCoords" class="target-position">{{ state.target.x }} / {{ state.target.y }} / {{ state.target.z }}</span>
-				</div>
-			</div>
+			<h1 class="sr-only">Control</h1>
+			<button v-if="state.player" type="button" class="world-readout coordinates" aria-label="Cycle coordinate visibility" :aria-description="coordinateLabels[ui.coords]" @click="toggleCoords" data-local-keys>
+				<UiIcon name="world" /><span class="readout-label">XYZ</span>
+				<strong v-if="ui.coords === 'all'">{{ Math.floor(state.player.x) }} / {{ Math.floor(state.player.y) }} / {{ Math.floor(state.player.z) }}</strong>
+				<strong v-else-if="ui.coords === 'height'">&bull;&bull;&bull; / {{ Math.floor(state.player.y) }} / &bull;&bull;&bull;</strong>
+				<strong v-else>&bull;&bull;&bull; / &bull;&bull;&bull; / &bull;&bull;&bull;</strong>
+			</button>
 			<div v-if="state.protocolVersion >= 6" class="world-tools">
-				<button class="game-button" :aria-expanded="ui.preview" @click="togglePreview">
-					<span v-if="ui.preview">Hide view</span>
-					<span v-else>Show view</span>
+				<button class="game-button" :aria-pressed="ui.preview" @click="togglePreview">
+					<span v-if="ui.preview">Hide screen</span>
+					<span v-else>Show screen</span>
 				</button>
 				<button class="game-button" :aria-expanded="ui.controls !== 'off'" @click="cycleControls">
 					Controls
 					<span v-if="ui.controls === 'off'">Off</span>
-					<span v-else-if="ui.controls === 'overlay' && ui.preview">Touch</span>
+					<span v-else-if="ui.controls === 'overlay'">Touch</span>
 					<span v-else>Panel</span>
 				</button>
-				<label v-if="ui.preview">FPS <select v-model.number="ui.fps" aria-label="Preview FPS" @change="setFps"><option v-for="fps in rates" :key="fps" :value="fps">{{ fps }}</option></select></label>
+				<label>FPS <select v-model.number="ui.fps" :disabled="!ui.preview" aria-label="Preview FPS" @change="setFps"><option v-for="fps in rates" :key="fps" :value="fps">{{ fps }}</option></select></label>
 				<button class="game-button stop-button" @click="release">Release inputs</button>
 			</div>
+			<div v-if="state.protocolVersion >= 6" class="world-readout target-line">
+				<span class="readout-label">Looking at</span>
+				<strong v-if="state.target?.type === 'block' || state.target?.type === 'entity'" :title="state.target.name">{{ state.target.name }}</strong>
+				<strong v-else>Air</strong>
+			</div>
 		</header>
-		<p v-if="ui.preview && ui.captureError" class="error" role="alert">{{ ui.captureError }}</p>
-		<p v-else-if="ui.captured" class="world-hint">Left click to mine, right click to use, Esc to release.</p>
 		<div v-if="state.protocolVersion < 6" class="message-bar">Install the updated mod to use binary previews and cursor controls.</div>
-		<div class="world-layout" :class="{ 'with-preview': ui.preview && state.protocolVersion >= 6, 'with-overlay': touchOverlay, 'with-panel': ui.controls === 'panel' }">
-			<section v-if="ui.preview && state.protocolVersion >= 6" class="preview-pane" aria-label="Game view">
-				<div ref="game-view" class="game-view" :class="{ controllable: canControl, captured: ui.captured }" @pointerdown="startLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
-					<img v-if="ui.frame?.session === state.session && ui.frame?.image" :src="ui.frame.image" alt="Live Minecraft game view" draggable="false">
-					<div v-else class="preview-placeholder">Waiting for game view...</div>
+		<div class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-overlay': touchOverlay, 'with-panel': ui.controls === 'panel' }">
+			<section v-if="state.protocolVersion >= 6" class="preview-pane" aria-label="Game view">
+				<div ref="game-view" class="game-view" :class="{ controllable: canControl, captured: ui.captured, 'screen-off': !ui.preview }" @pointerdown="startLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
+					<img v-if="ui.preview && ui.frame?.session === state.session && ui.frame?.image" :src="ui.frame.image" alt="Live Minecraft game view" draggable="false">
+					<div v-else-if="ui.preview" class="preview-placeholder">Waiting for game view...</div>
 				</div>
+				<p v-if="ui.preview && ui.captureError" class="preview-message error" role="alert">{{ ui.captureError }}</p>
+				<p v-else-if="ui.captured" class="preview-message world-hint">Left click to mine, right click to use, Esc to release.</p>
 				<button v-if="ui.captured" class="game-button cursor-toggle" @click="release">Release cursor (Esc)</button>
-				<button v-else class="game-button cursor-toggle" :disabled="!canControl" @click="captureCursor">Capture cursor</button>
+				<button v-else-if="ui.preview" class="game-button cursor-toggle" :disabled="!canControl" @click="captureCursor">Capture cursor</button>
 			</section>
 			<section v-if="state.protocolVersion >= 6 && ui.controls !== 'off'" class="input-pane dark-panel" aria-label="Game input">
 				<p v-if="!canControl" class="world-hint">
 					<span v-if="!state.enabled">Enable controls to move and interact.</span>
 					<span v-else>Resume the game and close its menus to move and interact.</span>
 				</p>
-				<div class="control-groups">
+				<div v-if="touchOverlay" class="move-stick" role="group" aria-label="Movement thumbstick" :aria-disabled="!canControl" :class="{ active: stick.pointer !== null }" @pointerdown="startStick" @pointermove="moveStick" @pointerup="endStick" @pointercancel="endStick" @lostpointercapture="endStick" @contextmenu.prevent>
+					<span class="stick-thumb" :style="{ transform: `translate(${stick.x}px, ${stick.y}px)` }" aria-hidden="true"></span>
+				</div>
+				<div v-else class="control-groups">
 					<div role="group" aria-labelledby="world-movement">
 						<h2 id="world-movement">Move</h2>
 						<div class="direction-pad">
 							<button v-for="control in movement" :key="control.id" class="game-button hold-button" :class="[control.position, { held: ui.held.includes(control.id) }]" :disabled="!canControl" :aria-label="control.label" :aria-pressed="ui.held.includes(control.id)" @pointerdown="hold($event, control.id)" @pointerup="unhold($event, control.id)" @pointercancel="unhold($event, control.id)" @lostpointercapture="unhold($event, control.id)" @blur="press(control.id, false)" @keydown.enter.prevent="press(control.id, true)" @keyup.enter.prevent="press(control.id, false)" @keydown.space.prevent="press(control.id, true)" @keyup.space.prevent="press(control.id, false)">{{ control.key }}</button>
 						</div>
 					</div>
-					<div v-if="!touchOverlay" role="group" aria-labelledby="world-look">
+					<div role="group" aria-labelledby="world-look">
 						<h2 id="world-look">Look</h2>
 						<div class="direction-pad">
 							<button class="game-button forward" aria-label="Look up" :disabled="!canControl" @click="input.look(0, -15)">&#8593;</button>
@@ -86,15 +87,24 @@ const rates = [1, 2, 5, 10, 15, 20];
 const fpsKey = `${__APP_SLUG_NAME__}:preview-fps`;
 const coordsKey = `${__APP_SLUG_NAME__}:redact-coordinates`;
 let savedFps = 10;
-let redactCoords = false;
+const coordinateLabels = { all: 'All coordinates shown', height: 'Only Y shown', hidden: 'All coordinates hidden' };
+const coordinateModes = Object.keys(coordinateLabels);
+let coords = 'all';
 try { const value = JSON.parse(localStorage.getItem(fpsKey)); if (rates.includes(value)) savedFps = value; } catch { }
-try { redactCoords = localStorage.getItem(coordsKey) === 'true'; } catch { }
-const ui = reactive({ held: [], preview: true, controls: 'overlay', fps: savedFps, redactCoords, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
-const touchOverlay = computed(() => ui.preview && ui.controls === 'overlay' && props.state.protocolVersion >= 6);
+try {
+	const saved = localStorage.getItem(coordsKey);
+	if (coordinateModes.includes(saved)) coords = saved;
+	else if (saved === 'true') coords = 'hidden';
+} catch { }
+const ui = reactive({ held: [], preview: true, controls: 'overlay', fps: savedFps, coords, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
+const touchOverlay = computed(() => ui.controls === 'overlay' && props.state.protocolVersion >= 6);
+const stick = reactive({ pointer: null, x: 0, y: 0 });
+const keyboardMovement = new Set();
 const canControl = computed(() => props.enabled && props.state.screen?.gameplay === true);
 const movement = [{ id: 'forward', label: 'Move forward', key: 'W', position: 'forward' }, { id: 'left', label: 'Move left', key: 'A', position: 'left' }, { id: 'back', label: 'Move backward', key: 'S', position: 'back' }, { id: 'right', label: 'Move right', key: 'D', position: 'right' }];
 const actions = [{ id: 'jump', label: 'Jump' }, { id: 'sneak', label: 'Sneak' }, { id: 'sprint', label: 'Sprint' }, { id: 'attack', label: 'Attack / mine' }, { id: 'use', label: 'Use / place' }];
-const input = createInputController({ remote: props.remote, getState: () => props.state, onError: error => { ui.held = []; emit('error', error.message); } });
+const nativeKeyboard = computed(() => props.state.capabilities?.keyboardInput === true);
+const input = createInputController({ remote: props.remote, getState: () => props.state, hasKeyboardCapture: () => ui.captured && nativeKeyboard.value, onError: error => { clearLocalInput(); emit('error', error.message); } });
 const keys = { KeyW: 'forward', KeyA: 'left', KeyS: 'back', KeyD: 'right', Space: 'jump', ShiftLeft: 'sneak', ShiftRight: 'sneak', ControlLeft: 'sprint', ControlRight: 'sprint' };
 const cameraKeys = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
 let previewStream;
@@ -102,6 +112,9 @@ let disposed = false;
 let decoding = false;
 let pendingFrame;
 let capturedElement;
+
+function hasCapture() { return Boolean(gameView.value && document.pointerLockElement === gameView.value); }
+defineExpose({ hasCapture });
 
 function press(name, down) {
 	if (down && !canControl.value) return;
@@ -114,7 +127,49 @@ function hold(event, name) {
 	event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); press(name, true);
 }
 function unhold(event, name) { press(name, false); }
-function release() { ui.held = []; ui.pointer = null; input.release(); if (capturedElement && document.pointerLockElement === capturedElement) document.exitPointerLock(); }
+function clearLocalInput() {
+	ui.held = [];
+	ui.pointer = null;
+	stick.pointer = null;
+	stick.x = 0;
+	stick.y = 0;
+	keyboardMovement.clear();
+}
+function release() { clearLocalInput(); input.release(); if (capturedElement && document.pointerLockElement === capturedElement) document.exitPointerLock(); }
+function startStick(event) {
+	if (event.button !== 0 || !canControl.value || stick.pointer !== null) return;
+	event.preventDefault();
+	event.currentTarget.setPointerCapture(event.pointerId);
+	stick.pointer = event.pointerId;
+	moveStick(event);
+}
+function moveStick(event) {
+	if (event.pointerId !== stick.pointer || !canControl.value) return;
+	const bounds = event.currentTarget.getBoundingClientRect();
+	const x = event.clientX - bounds.left - bounds.width / 2;
+	const y = event.clientY - bounds.top - bounds.height / 2;
+	const scale = Math.min(1, bounds.width / 4 / Math.hypot(x, y));
+	stick.x = x * scale;
+	stick.y = y * scale;
+	updateMovement();
+}
+function endStick(event) {
+	if (event.pointerId !== stick.pointer) return;
+	stick.pointer = null;
+	stick.x = 0;
+	stick.y = 0;
+	updateMovement();
+}
+function updateMovement() {
+	// Angular sectors support diagonals without forcing tiny sideways corrections.
+	const { x, y } = stick;
+	const magnitude = Math.hypot(x, y);
+	const threshold = Math.max(8, magnitude * Math.sin(Math.PI / 8));
+	press('left', keyboardMovement.has('left') || x < -threshold);
+	press('right', keyboardMovement.has('right') || x > threshold);
+	press('forward', keyboardMovement.has('forward') || y < -threshold);
+	press('back', keyboardMovement.has('back') || y > threshold);
+}
 async function captureCursor() {
 	if (!canControl.value || !gameView.value) return;
 	ui.captureError = '';
@@ -123,8 +178,9 @@ async function captureCursor() {
 	catch { ui.captureError = 'Cursor capture failed. Click Capture cursor to try again, or drag the game view to look.'; }
 }
 function captureChange() {
-	ui.captured = Boolean(gameView.value && document.pointerLockElement === gameView.value);
-	if (!ui.captured || !canControl.value) release();
+	ui.captured = hasCapture();
+	if (!ui.captured || !props.enabled) release();
+	else if (nativeKeyboard.value) releaseControls();
 }
 function captureError() { ui.captureError = 'Cursor capture failed. Click Capture cursor to try again, or drag the game view to look.'; }
 function relativeLook(event) { if (ui.captured && canControl.value) input.look(event.movementX * 0.25, event.movementY * 0.25); }
@@ -140,8 +196,44 @@ function dragLook(event) {
 	input.look((event.clientX - ui.x) * 0.25, (event.clientY - ui.y) * 0.25); ui.x = event.clientX; ui.y = event.clientY;
 }
 function endLook(event) { if (ui.pointer === event.pointerId) ui.pointer = null; }
+// SDL scancodes use USB HID keyboard usages, independent of the text layout.
+const scanCodes = {
+	Enter: 40, Escape: 41, Backspace: 42, Tab: 43, Space: 44, Minus: 45, Equal: 46,
+	BracketLeft: 47, BracketRight: 48, Backslash: 49, Semicolon: 51, Quote: 52,
+	Backquote: 53, Comma: 54, Period: 55, Slash: 56, CapsLock: 57,
+	PrintScreen: 70, ScrollLock: 71, Pause: 72, Insert: 73, Home: 74, PageUp: 75,
+	Delete: 76, End: 77, PageDown: 78, ArrowRight: 79, ArrowLeft: 80, ArrowDown: 81, ArrowUp: 82,
+	NumLock: 83, NumpadDivide: 84, NumpadMultiply: 85, NumpadSubtract: 86, NumpadAdd: 87,
+	NumpadEnter: 88, NumpadDecimal: 99, IntlBackslash: 100, ContextMenu: 101, NumpadEqual: 103,
+	IntlRo: 135, IntlYen: 137, Convert: 138, NonConvert: 139, Lang1: 144, Lang2: 145,
+	ControlLeft: 224, ShiftLeft: 225, AltLeft: 226, MetaLeft: 227,
+	ControlRight: 228, ShiftRight: 229, AltRight: 230, MetaRight: 231
+};
+for (let index = 0; index < 26; index++) scanCodes['Key' + String.fromCharCode(65 + index)] = 4 + index;
+for (let index = 1; index <= 10; index++) {
+	scanCodes['Digit' + index % 10] = 29 + index;
+	scanCodes['Numpad' + index % 10] = 88 + index;
+}
+for (let index = 1; index <= 24; index++) scanCodes['F' + index] = index <= 12 ? 57 + index : 91 + index;
+
+function forwardKey(event, action) {
+	if (!hasCapture() || !props.enabled || !nativeKeyboard.value) return;
+	event.preventDefault();
+	event.stopImmediatePropagation();
+	const scan = Object.hasOwn(scanCodes, event.code) ? scanCodes[event.code] : 0;
+	const modifiers = (event.shiftKey ? 0x0003 : 0) | (event.ctrlKey ? 0x00c0 : 0)
+		| (event.altKey ? 0x0300 : 0) | (event.metaKey ? 0x0c00 : 0);
+	const altGraph = event.getModifierState('AltGraph');
+	const text = action && !event.isComposing && ((!event.ctrlKey && !event.metaKey) || altGraph)
+		&& Array.from(event.key).length === 1 ? event.key : '';
+	if (scan || text) input.key({ scan, action, modifiers, text });
+}
+function capturedKeyDown(event) {
+	if (event.code === 'Escape' && hasCapture()) { forwardKey(event, 1); release(); return; }
+	forwardKey(event, event.repeat ? -1 : 1);
+}
+function capturedKeyUp(event) { forwardKey(event, 0); }
 function keyDown(event) {
-	if (event.code === 'Escape' && ui.captured) { release(); return; }
 	if (!canControl.value || event.defaultPrevented || event.target.closest('input, textarea, select, [contenteditable="true"], [data-local-keys]')) return;
 	if (/^Digit[1-9]$/.test(event.code)) { event.preventDefault(); if (!event.repeat) emit('hotbar', Number(event.code.slice(5)) - 1); return; }
 	const direction = cameraKeys[event.code];
@@ -152,9 +244,24 @@ function keyDown(event) {
 		return;
 	}
 	const name = keys[event.code];
-	if (name) { event.preventDefault(); if (!event.repeat) press(name, true); }
+	if (!name) return;
+	event.preventDefault();
+	if (event.repeat) return;
+	if (touchOverlay.value && movement.some(control => control.id === name)) {
+		keyboardMovement.add(name);
+		updateMovement();
+	} else press(name, true);
 }
-function keyUp(event) { const name = keys[event.code]; if (name && ui.held.includes(name)) { event.preventDefault(); press(name, false); } }
+function keyUp(event) {
+	const name = keys[event.code];
+	if (keyboardMovement.delete(name)) {
+		event.preventDefault();
+		updateMovement();
+	} else if (name && ui.held.includes(name) && !(touchOverlay.value && movement.some(control => control.id === name))) {
+		event.preventDefault();
+		press(name, false);
+	}
+}
 function visibility() { if (document.hidden) release(); }
 async function showFrame(frame) {
 	if (disposed || !ui.preview || frame.session !== props.state.session) return;
@@ -184,19 +291,27 @@ function subscribeFrames() {
 function setFps() { try { localStorage.setItem(fpsKey, JSON.stringify(ui.fps)); } catch { } previewStream?.setFps(ui.fps); }
 function togglePreview() { if (ui.preview) release(); ui.preview = !ui.preview; subscribeFrames(); }
 function toggleCoords() {
-	ui.redactCoords = !ui.redactCoords;
-	try { localStorage.setItem(coordsKey, String(ui.redactCoords)); } catch { }
+	ui.coords = coordinateModes[(coordinateModes.indexOf(ui.coords) + 1) % coordinateModes.length];
+	try { localStorage.setItem(coordsKey, ui.coords); } catch { }
 }
 function cycleControls() {
 	release();
 	if (ui.controls === 'off') ui.controls = 'panel';
-	else if (ui.preview && ui.controls === 'panel') ui.controls = 'overlay';
+	else if (ui.controls === 'panel') ui.controls = 'overlay';
 	else ui.controls = 'off';
 }
 function frameVisibility() { subscribeFrames(); }
 // Menus and connection changes can happen without any browser pointer event.
-watch(canControl, active => { if (!active) release(); });
+watch(() => props.enabled, active => { if (!active) release(); });
+function releaseControls() { clearLocalInput(); input.releaseControls(); }
+watch(canControl, active => {
+	if (active) return;
+	if (hasCapture() && props.enabled) releaseControls();
+	else release();
+});
 onMounted(() => {
+	window.addEventListener('keydown', capturedKeyDown, true);
+	window.addEventListener('keyup', capturedKeyUp, true);
 	window.addEventListener('keydown', keyDown);
 	window.addEventListener('keyup', keyUp);
 	window.addEventListener('blur', release);
@@ -213,6 +328,8 @@ onMounted(() => {
 onUnmounted(() => {
 	disposed = true; release(); previewStream?.close(); input.close();
 	if (ui.frame) URL.revokeObjectURL(ui.frame.image);
+	window.removeEventListener('keydown', capturedKeyDown, true);
+	window.removeEventListener('keyup', capturedKeyUp, true);
 	window.removeEventListener('keydown', keyDown);
 	window.removeEventListener('keyup', keyUp);
 	window.removeEventListener('blur', release);
@@ -228,23 +345,24 @@ onUnmounted(() => {
 </script>
 <style scoped>
 .world-controls { display: flex; flex: 1; flex-direction: column; gap: var(--gap-xs); min-height: 0; container-type: inline-size; }
-.world-heading, .world-info, .world-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-xs) var(--gap-sm); min-width: 0; }
+.world-heading, .world-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-xs) var(--gap-sm); min-width: 0; }
 .world-heading { justify-content: space-between; }
 .world-tools > button { padding-inline: var(--gap-sm); font-size: var(--control-label-size); }
 .world-tools > label { display: flex; align-items: center; gap: var(--gap-xs); color: var(--muted); font-size: var(--control-label-size); }
-.world-info { flex-wrap: nowrap; max-width: 100%; }
 .world-readout { display: inline-flex; align-items: center; gap: var(--gap-xs); padding-inline: var(--gap-xs); border: 1px solid var(--line); background: var(--dark-panel); color: var(--text); font-size: var(--status-size); white-space: nowrap; }
 .world-readout :deep(svg) { width: var(--status-size); height: var(--status-size); }
-.readout-label, .target-position, .world-hint { color: var(--muted); }
+.readout-label, .world-hint { color: var(--muted); }
 .coordinates { flex: none; font-variant-numeric: tabular-nums; }
-.coordinates:hover, .coordinates[aria-pressed='true'] { color: var(--accent); border-color: var(--accent-dim); }
+.coordinates:hover { color: var(--accent); border-color: var(--accent-dim); }
 .target-line, .target-line strong { min-width: 0; overflow: hidden; }
 .target-line strong { text-overflow: ellipsis; }
-.target-position { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.target-line { flex: 0 0 100%; justify-content: center; }
 .world-hint { font-size: var(--control-label-size); overflow-wrap: anywhere; }
 .world-layout { position: relative; display: grid; gap: var(--gap-xs); min-height: 0; }
 .with-preview { flex: 1; grid-template-rows: minmax(var(--empty-height), 1fr); }
+.with-preview.with-overlay { min-height: calc(3 * var(--world-touch-action) + 4 * var(--gap-sm) + 2 * var(--gap-xs)); }
 .preview-pane { position: relative; display: grid; min-height: 0; min-width: 0; }
+.preview-message { position: absolute; inset: calc(var(--world-touch) + var(--gap-sm)) var(--gap-sm) auto; text-align: center; pointer-events: none; }
 .cursor-toggle { position: absolute; inset-block-start: var(--gap-sm); justify-self: center; align-self: start; }
 .input-pane { display: grid; align-content: start; gap: var(--gap-xs); padding: var(--gap-sm); min-width: 0; }
 .with-overlay .input-pane {
@@ -260,17 +378,57 @@ onUnmounted(() => {
 	pointer-events: none;
 }
 .with-overlay .input-pane > p { grid-column: 1 / -1; justify-self: center; padding: var(--gap-xs); background: var(--dark-panel); }
-.with-overlay .control-groups { grid-template-columns: minmax(0, 1fr); justify-self: start; width: min(100%, var(--world-thumb-width)); }
-.with-overlay .control-groups h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.with-overlay .action-pad { grid-template-columns: repeat(2, minmax(0, 1fr)); justify-self: end; width: min(100%, var(--world-thumb-width)); }
-.with-overlay .action-pad > button { grid-column: auto; }
-.with-overlay .action-pad > .jump { grid-column: 1 / -1; }
-.with-overlay .game-button { min-height: var(--world-touch); pointer-events: auto; }
+.move-stick {
+	display: grid;
+	place-items: center;
+	width: var(--world-stick-size);
+	max-width: 100%;
+	aspect-ratio: 1;
+	margin: var(--gap-sm);
+	border: 1px solid var(--world-touch-edge);
+	border-radius: 50%;
+	background: var(--world-touch-face);
+	pointer-events: auto;
+	touch-action: none;
+	user-select: none;
+}
+.stick-thumb {
+	width: 48%;
+	aspect-ratio: 1;
+	border: 1px solid var(--world-touch-edge);
+	border-radius: 50%;
+	background: var(--world-touch-thumb);
+	pointer-events: none;
+}
+.move-stick.active .stick-thumb { background: var(--button-active); border-color: var(--accent); }
+.move-stick[aria-disabled='true'] { opacity: .5; }
+.with-overlay .action-pad {
+	grid-template-columns: repeat(2, var(--world-touch-action));
+	gap: var(--gap-sm);
+	justify-self: end;
+	margin: var(--gap-sm);
+}
+.with-overlay .action-pad > button {
+	grid-column: auto;
+	width: var(--world-touch-action);
+	height: var(--world-touch-action);
+	padding: 0;
+	border: 1px solid var(--world-touch-edge);
+	border-radius: 50%;
+	background: var(--world-touch-face);
+	pointer-events: auto;
+}
+.with-overlay .action-pad > .sneak { grid-area: 1 / 1; }
+.with-overlay .action-pad > .sprint { grid-area: 1 / 2; }
+.with-overlay .action-pad > .use { grid-area: 2 / 1; }
+.with-overlay .action-pad > .attack { grid-area: 2 / 2; }
+.with-overlay .action-pad > .jump { grid-area: 3 / 2; background: var(--world-touch-thumb); }
 .with-preview.with-panel .input-pane { align-self: start; }
 @container (min-width: 720px) {
 	.with-preview.with-panel { grid-template-columns: minmax(0, 1fr) var(--world-panel-width); }
 }
 .game-view { position: relative; min-height: 0; overflow: hidden; background: var(--input); border: var(--control-border); touch-action: none; user-select: none; }
+.game-view.screen-off { background: var(--world-screen-off); border-color: var(--world-screen-off); }
 .game-view.controllable { cursor: crosshair; }
 .game-view.captured { cursor: none; }
 .game-view img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
@@ -288,5 +446,5 @@ onUnmounted(() => {
 .action-pad > .attack, .action-pad > .use { grid-column: span 3; }
 .direction-pad > button, .action-pad > button { padding-inline: var(--gap-xs); }
 .hold-button { touch-action: none; user-select: none; }
-.hold-button.held { background: var(--button-active); color: var(--accent); border-color: var(--accent); }
+.hold-button.held, .with-overlay .hold-button.held { background: var(--button-active); color: var(--accent); border-color: var(--accent); }
 </style>

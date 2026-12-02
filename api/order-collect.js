@@ -14,12 +14,32 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 	function guards(state, item) {
 		return [expectValue(['screen', 'generation'], state.screen.generation), expectValue(['screen', 'title'], state.screen.title), expectValue(['screen', 'carried', 'count'], 0), expectValue(['screen', 'slots', item.slot, 'itemId'], item.itemId), expectValue(['screen', 'slots', item.slot, 'name'], item.name)];
 	}
-	async function press(state, item) {
+	async function press(state, item, extraGuards = []) {
 		if (!item) throw new Error('The expected order menu button is unavailable');
-		await dispatch('container-input', { expect: guards(state, item), clicks: [{ slot: item.slot, input: 'PICKUP', button: 0 }] }, 'menu');
+		await dispatch('container-input', { expect: [...guards(state, item), ...extraGuards], clicks: [{ slot: item.slot, input: 'PICKUP', button: 0 }] }, 'menu');
 	}
 	async function menu(title) {
 		return (await waitFor(state => state.screen.interactive && state.screen.title === title, undefined, 'Order menu did not open: ' + title)).state;
+	}
+	async function openFrom(state, item, title) {
+		const { generation, title: sourceTitle } = state.screen;
+		const opened = screen => screen.interactive && screen.title === title;
+		const timeout = 'Order menu did not open: ' + title;
+		const unchanged = screen => screen.interactive && screen.title === sourceTitle && screen.generation === generation;
+		await press(state, item);
+		try {
+			return await menu(title);
+		} catch (error) {
+			if (error.message !== timeout) throw error;
+			signal?.throwIfAborted();
+			const latest = await read();
+			if (opened(latest.screen)) return latest;
+			// A dropped navigation click can be retried while the original button is still in place.
+			const button = latest.screen.slots[item.slot];
+			if (!unchanged(latest.screen) || latest.screen.carried.count || button?.fingerprint !== item.fingerprint) throw error;
+			await press(latest, item, [expectValue(['screen', 'slots', item.slot, 'fingerprint'], item.fingerprint)]);
+			return menu(title);
+		}
 	}
 	async function openOwn() {
 		let state = await read();
@@ -86,12 +106,11 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 		if (!order) { await close(); return { collected, reason: 'empty' }; }
 		tried.add(orderKey);
 		progress('orders-editing');
-		await press(state, order);
-		state = await menu(orderMenus.edit);
+		state = await openFrom(state, order, orderMenus.edit);
 		const collect = state.screen.slots.find(item => !item.playerInventory && item.name === 'Collect' && item.itemId === 'minecraft:chest');
 		if (!collect || collect.tooltip.includes('Empty')) continue;
-		await press(state, collect);
-		state = await menu(orderMenus.collect);
+		progress('orders-opening-collection');
+		state = await openFrom(state, collect, orderMenus.collect);
 		const collectedPages = new Set();
 		while (true) {
 			state = await read();

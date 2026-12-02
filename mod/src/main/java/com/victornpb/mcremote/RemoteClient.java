@@ -282,6 +282,12 @@ public final class RemoteClient implements ClientModInitializer {
 		data.addProperty("count", stack.getCount());
 		data.addProperty("stackKey", stackIdentity().key(stack));
 		data.addProperty("maxStackSize", stack.getMaxStackSize());
+		if (stack.isDamageableItem()) {
+			var durability = new JsonObject();
+			durability.addProperty("max", stack.getMaxDamage());
+			durability.addProperty("remaining", stack.getMaxDamage() - stack.getDamageValue());
+			data.add("durability", durability);
+		}
 		data.addProperty("name", stack.isEmpty() ? "" : stack.getHoverName().getString());
 		data.addProperty("fingerprint", digest(stack.getItem() + ":" + stack.getCount() + ":" + stack.getComponents()));
 		String iconKey = digest(stack.getItem() + ":" + stack.getComponents());
@@ -596,7 +602,27 @@ public final class RemoteClient implements ClientModInitializer {
 				if (!control.isJsonPrimitive() || !control.getAsJsonPrimitive().isString() || control.getAsString().isEmpty() || control.getAsString().length() > 128 || !requested.add(control.getAsString())) throw new IllegalArgumentException("Unknown or duplicate input control");
 			}
 			if (request.has("expect")) ActionGuards.check(capture(client), request.get("expect"));
-			remoteInput.update(client, controller, sequence, requested, lease, decimal(request, "yawDelta", -180, 180), decimal(request, "pitchDelta", -90, 90));
+			var keyboard = request.get("keyboard");
+			var keys = new java.util.ArrayList<RemoteInput.KeyboardEvent>();
+			if (keyboard != null) {
+				if (!keyboard.isJsonArray() || keyboard.getAsJsonArray().size() > 32) throw new IllegalArgumentException("keyboard must be an array of at most 32 events");
+				for (var element : keyboard.getAsJsonArray()) {
+					if (!element.isJsonObject()) throw new IllegalArgumentException("Invalid keyboard event");
+					var event = element.getAsJsonObject();
+					int scan = integer(event, "scan", 0, 511);
+					int keyAction = integer(event, "action", -1, 1);
+					int modifiers = integer(event, "modifiers", 0, 0x0fc3);
+					String text = string(event, "text");
+					int character = text.isEmpty() ? 0 : text.codePointAt(0);
+					if ((modifiers & ~0x0fc3) != 0 || (scan == 0 && character == 0)
+							|| (!text.isEmpty() && (text.length() != Character.charCount(character) || Character.isISOControl(character)
+							|| character >= Character.MIN_SURROGATE && character <= Character.MAX_SURROGATE || keyAction == 0))) {
+						throw new IllegalArgumentException("Invalid keyboard event");
+					}
+					keys.add(new RemoteInput.KeyboardEvent(scan, keyAction, modifiers, character));
+				}
+			}
+			remoteInput.update(client, controller, sequence, requested, lease, decimal(request, "yawDelta", -180, 180), decimal(request, "pitchDelta", -90, 90), keyboard != null ? keys : null);
 			snapshot = JSON.toJson(capture(client));
 			return success();
 		}

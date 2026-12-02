@@ -44,9 +44,48 @@ test('auto sell collects on exhaustion and returns to listing, then completes wh
 	assert.equal(game.state.screen.gameplay, true);
 });
 
+test('auto sell lists after each capped collection, or fills available slots before listing', async () => {
+	for (const [collectStackLimit, emptySlots, beforeListing] of [[1, 36, 1], [9, 36, 9], [18, 5, 5], [0, 36, 10]]) {
+		const game = setup(640);
+		for (const item of game.state.inventory.slice(emptySlots, 36)) Object.assign(item, { itemId: 'minecraft:pickaxe', name: 'Tool', count: 1 });
+		const result = await runAutoSell({ remote: game.remote, target, price: 45000, autoCollect: true, collectStackLimit, sleep: game.sleep });
+		const firstListing = game.calls.findIndex(call => call.text === 'ah sell 45k');
+		const pickups = game.calls.slice(0, firstListing).filter(call => call.title === 'Orders -> Collect Items' && call.clicks?.[0].slot === 0);
+		assert.equal(pickups.length, beforeListing);
+		assert.deepEqual(result, { listed: 10, collected: 640 });
+	}
+});
+
+test('a partial delivery uses one collection slot even when it cannot fill a listing', async () => {
+	const game = setup(16);
+	const result = await runAutoSell({ remote: game.remote, target, price: 45000, autoCollect: true, collectStackLimit: 1, sleep: game.sleep });
+	assert.deepEqual(result, { listed: 0, collected: 16 });
+	assert.equal(game.calls.filter(call => call.text === 'order').length, 1);
+});
+
+test('the hotbar policy limits staging to empty slots or swaps occupied slots into the backpack', async () => {
+	for (const [hotbarMode, emptySlots, listed] of [['empty', 1, 2], ['empty', 0, 0], ['swap', 0, 2]]) {
+		const game = setup();
+		const protectedSlots = game.state.inventory.slice(0, 9 - emptySlots);
+		for (const item of protectedSlots) Object.assign(item, { itemId: 'minecraft:pickaxe', name: 'Tool', count: 1 });
+		for (const index of [9, 10]) Object.assign(game.state.inventory[index], target);
+		const result = await runAutoSell({ remote: game.remote, target, price: 45000, hotbarMode, sleep: game.sleep });
+		assert.equal(result.listed, listed);
+		assert.equal(game.state.inventory.filter(item => item.itemId === 'minecraft:pickaxe').length, protectedSlots.length);
+		const swaps = game.calls.flatMap(call => call.clicks || []).filter(click => click.input === 'SWAP');
+		if (hotbarMode === 'empty') {
+			assert.ok(swaps.every(click => click.button === 8));
+			assert.ok(game.state.inventory.slice(0, protectedSlots.length).every(item => item.itemId === 'minecraft:pickaxe'));
+		} else {
+			const firstListing = game.calls.findIndex(call => call.text === 'ah sell 45k');
+			assert.equal(game.calls.slice(0, firstListing).flatMap(call => call.clicks || []).filter(click => click.input === 'SWAP').length, 2);
+		}
+	}
+});
+
 test('auto sell closes order parent menus before returning to listing', async () => {
 	const game = setup(64, true);
-	const result = await runAutoSell({ remote: game.remote, target, price: 45000, autoCollect: true, sleep: game.sleep });
+	const result = await runAutoSell({ remote: game.remote, target, price: 45000, autoCollect: true, collectStackLimit: 1, sleep: game.sleep });
 	assert.equal(result.collected, 64);
 	assert.equal(result.listed, 1);
 	const listing = game.calls.findIndex(call => call.text === 'ah sell 45k');

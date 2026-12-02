@@ -3,14 +3,17 @@
 		<header class="world-heading">
 			<h1 class="sr-only">World</h1>
 			<div class="world-info">
-				<slot name="coordinates" />
-				<span v-if="touchOverlay" class="world-hint">Drag to look</span>
-				<span v-else-if="state.protocolVersion >= 6" class="world-hint">WASD move / arrows look</span>
-				<template v-if="state.protocolVersion >= 6">
-					<div v-if="state.target?.type === 'block'" class="target-line">Looking at: {{ state.target.name }} ({{ state.target.x }}, {{ state.target.y }}, {{ state.target.z }})</div>
-					<div v-else-if="state.target?.type === 'entity'" class="target-line">Looking at: {{ state.target.name }}</div>
-					<div v-else class="target-line">Looking at: air</div>
-				</template>
+				<button v-if="state.player" type="button" class="world-readout coordinates" aria-label="Redact coordinates" :aria-pressed="ui.redactCoords" @click="toggleCoords" data-local-keys>
+					<UiIcon name="world" /><span class="readout-label">XYZ</span>
+					<strong v-if="ui.redactCoords">&bull;&bull;&bull; / &bull;&bull;&bull; / &bull;&bull;&bull;</strong>
+					<strong v-else>{{ Math.floor(state.player.x) }} / {{ Math.floor(state.player.y) }} / {{ Math.floor(state.player.z) }}</strong>
+				</button>
+				<div v-if="state.protocolVersion >= 6" class="world-readout target-line">
+					<span class="readout-label">Looking at</span>
+					<strong v-if="state.target?.type === 'block' || state.target?.type === 'entity'" :title="state.target.name">{{ state.target.name }}</strong>
+					<strong v-else>Air</strong>
+					<span v-if="state.target?.type === 'block' && !ui.redactCoords" class="target-position">{{ state.target.x }} / {{ state.target.y }} / {{ state.target.z }}</span>
+				</div>
 			</div>
 			<div v-if="state.protocolVersion >= 6" class="world-tools">
 				<button class="game-button" :aria-expanded="ui.preview" @click="togglePreview">
@@ -75,14 +78,18 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, watch, useTemplateRef } from 'vue';
 import { createInputController } from '../remote.js';
+import UiIcon from './UiIcon.vue';
 const props = defineProps({ remote: { type: Object, required: true }, state: { type: Object, required: true }, enabled: Boolean });
 const emit = defineEmits(['error', 'hotbar']);
 const gameView = useTemplateRef('game-view');
 const rates = [1, 2, 5, 10, 15, 20];
 const fpsKey = `${__APP_SLUG_NAME__}:preview-fps`;
+const coordsKey = `${__APP_SLUG_NAME__}:redact-coordinates`;
 let savedFps = 10;
+let redactCoords = false;
 try { const value = JSON.parse(localStorage.getItem(fpsKey)); if (rates.includes(value)) savedFps = value; } catch { }
-const ui = reactive({ held: [], preview: true, controls: 'overlay', fps: savedFps, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
+try { redactCoords = localStorage.getItem(coordsKey) === 'true'; } catch { }
+const ui = reactive({ held: [], preview: true, controls: 'overlay', fps: savedFps, redactCoords, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
 const touchOverlay = computed(() => ui.preview && ui.controls === 'overlay' && props.state.protocolVersion >= 6);
 const canControl = computed(() => props.enabled && props.state.screen?.gameplay === true);
 const movement = [{ id: 'forward', label: 'Move forward', key: 'W', position: 'forward' }, { id: 'left', label: 'Move left', key: 'A', position: 'left' }, { id: 'back', label: 'Move backward', key: 'S', position: 'back' }, { id: 'right', label: 'Move right', key: 'D', position: 'right' }];
@@ -176,6 +183,10 @@ function subscribeFrames() {
 }
 function setFps() { try { localStorage.setItem(fpsKey, JSON.stringify(ui.fps)); } catch { } previewStream?.setFps(ui.fps); }
 function togglePreview() { if (ui.preview) release(); ui.preview = !ui.preview; subscribeFrames(); }
+function toggleCoords() {
+	ui.redactCoords = !ui.redactCoords;
+	try { localStorage.setItem(coordsKey, String(ui.redactCoords)); } catch { }
+}
 function cycleControls() {
 	release();
 	if (ui.controls === 'off') ui.controls = 'panel';
@@ -221,7 +232,16 @@ onUnmounted(() => {
 .world-heading { justify-content: space-between; }
 .world-tools > button { padding-inline: var(--gap-sm); font-size: var(--control-label-size); }
 .world-tools > label { display: flex; align-items: center; gap: var(--gap-xs); color: var(--muted); font-size: var(--control-label-size); }
-.target-line, .world-hint { color: var(--muted); font-size: var(--control-label-size); overflow-wrap: anywhere; }
+.world-info { flex-wrap: nowrap; max-width: 100%; }
+.world-readout { display: inline-flex; align-items: center; gap: var(--gap-xs); padding-inline: var(--gap-xs); border: 1px solid var(--line); background: var(--dark-panel); color: var(--text); font-size: var(--status-size); white-space: nowrap; }
+.world-readout :deep(svg) { width: var(--status-size); height: var(--status-size); }
+.readout-label, .target-position, .world-hint { color: var(--muted); }
+.coordinates { flex: none; font-variant-numeric: tabular-nums; }
+.coordinates:hover, .coordinates[aria-pressed='true'] { color: var(--accent); border-color: var(--accent-dim); }
+.target-line, .target-line strong { min-width: 0; overflow: hidden; }
+.target-line strong { text-overflow: ellipsis; }
+.target-position { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.world-hint { font-size: var(--control-label-size); overflow-wrap: anywhere; }
 .world-layout { position: relative; display: grid; gap: var(--gap-xs); min-height: 0; }
 .with-preview { flex: 1; grid-template-rows: minmax(var(--empty-height), 1fr); }
 .preview-pane { position: relative; display: grid; min-height: 0; min-width: 0; }

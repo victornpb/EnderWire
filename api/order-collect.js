@@ -1,10 +1,15 @@
 import { orderMenus, deliveredOrder, orderPageKey } from '../shared/orders.js';
-import { countAuctionStacks, sameAuctionItem, isAuctionValueLine } from '../shared/auction.js';
+import { sameAuctionItem, isAuctionValueLine } from '../shared/auction.js';
 import { expectValue } from '../shared/bridge.js';
 
-export async function collectOrders({ target, read, dispatch, waitFor, onProgress, signal, returnForSale = false }) {
+export async function collectOrders({ target, read, dispatch, waitFor, onProgress, signal, returnForSale = false, slotLimit = 0 }) {
 	let collected = 0;
+	let filledSlots = 0;
+	const initial = await read();
+	const emptySlots = initial.inventory.filter(isEmptySlot).length;
+	const slotsToFill = Math.min(slotLimit || emptySlots, emptySlots);
 	const tried = new Set();
+	function isEmptySlot(item) { return item.index >= 0 && item.index < 36 && !item.count; }
 	function progress(phase) { onProgress({ phase, collected }); }
 	function guards(state, item) {
 		return [expectValue(['screen', 'generation'], state.screen.generation), expectValue(['screen', 'title'], state.screen.title), expectValue(['screen', 'carried', 'count'], 0), expectValue(['screen', 'slots', item.slot, 'itemId'], item.itemId), expectValue(['screen', 'slots', item.slot, 'name'], item.name)];
@@ -65,11 +70,11 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 			}, undefined, 'Order menu did not close: ' + title)).state;
 		}
 	}
-	function readyToSell(state) { return returnForSale && countAuctionStacks(state.inventory, target) > 0; }
+	if (!slotsToFill) { await close(initial); return { collected, reason: 'full' }; }
 	while (true) {
 		signal?.throwIfAborted();
 		let state = await read();
-		if (!state.inventory.some(item => item.index >= 0 && item.index < 36 && !item.count)) { await close(); return { collected, reason: 'full' }; }
+		if (!state.inventory.some(isEmptySlot)) { await close(state); return { collected, reason: 'full' }; }
 		state = await openOwn();
 		const pages = new Set(); let order; let orderKey;
 		while (true) {
@@ -91,19 +96,15 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 		while (true) {
 			state = await read();
 			if (state.screen.title !== orderMenus.collect || !state.screen.interactive) {
-				if (readyToSell(state) && (state.screen.gameplay || [orderMenus.edit, orderMenus.own].includes(state.screen.title))) {
-					await close();
-					return { collected, reason: 'ready' };
-				}
+				if (returnForSale && collected && !state.screen.carried.count && (state.screen.gameplay || [orderMenus.edit, orderMenus.own].includes(state.screen.title))) break;
 				throw new Error('The collection menu changed');
 			}
-			const destination = state.inventory.find(item => item.index >= 0 && item.index < 36 && !item.count);
+			const destination = state.inventory.find(isEmptySlot);
 			if (!destination) { await close(); return { collected, reason: 'full' }; }
 			// The bottom row contains Sell/Drop/navigation, not stored order items.
 			const found = state.screen.slots.find(item => !item.playerInventory && item.slot < 45 && item.count && item.itemId === target.itemId);
 			const source = found ? { ...found } : null;
 			if (!source) {
-				if (readyToSell(state)) { await close(); return { collected, reason: 'ready' }; }
 				const key = orderPageKey(state.screen); if (collectedPages.has(key)) break; collectedPages.add(key);
 				state = await nextPage(state); if (!state) break; continue;
 			}
@@ -117,9 +118,14 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 			const expect = [expectValue(['screen', 'generation'], state.screen.generation), expectValue(['screen', 'title'], orderMenus.collect), expectValue(['inventory', destination.index, 'count'], 0), expectValue(['screen', 'carried', 'count'], cursor.count), expectValue(['screen', 'carried', 'itemId'], cursor.itemId), expectValue(['screen', 'carried', 'name'], cursor.name)];
 			for (let index = 0; index < cursor.tooltip.length; index++) if (!isAuctionValueLine(cursor.tooltip[index])) expect.push(expectValue(['screen', 'carried', 'tooltip', index], cursor.tooltip[index]));
 			await dispatch('container-input', { expect, clicks: [{ slot: slot.slot, input: 'PICKUP', button: 0 }] });
-			await waitFor(next => !next.screen.carried.count && next.inventory[destination.index].count === source.count && sameAuctionItem(next.inventory[destination.index], source), undefined, 'Order item placement did not complete');
+			state = (await waitFor(next => !next.screen.carried.count && next.inventory[destination.index].count === source.count && sameAuctionItem(next.inventory[destination.index], source), undefined, 'Order item placement did not complete')).state;
 			collected += source.count;
+			filledSlots++;
 			progress('orders-collected');
+			if (filledSlots >= slotsToFill) {
+				await close(state);
+				return { collected, reason: state.inventory.some(isEmptySlot) ? 'limit' : 'full' };
+			}
 		}
 	}
 }

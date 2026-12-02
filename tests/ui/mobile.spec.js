@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
-	await expect(page.getByRole('heading', { name: 'Inventory', exact: true, level: 1 })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Auction House', exact: true, level: 1 })).toBeVisible();
 });
 
 test('mobile grid fits without horizontal scrolling and displays actual item images and counts', async ({ page }) => {
@@ -33,7 +33,6 @@ test('changed listing invalidates the selection but unrelated changes do not', a
 	const state = fixture();
 	state.enabled = true;
 	await page.route('**/api/state', route => route.fulfill({ json: { ...state, capturedAt: Date.now() } }));
-	await page.getByRole('button', { name: 'Container', exact: true }).click();
 	await page.getByRole('button', { name: 'Inspect', exact: true }).click();
 	await page.getByRole('button', { name: 'Slot 0: Diamond, 16', exact: true }).click();
 	const left = page.locator('.item-actions').getByRole('button', { name: 'Left click', exact: true });
@@ -72,13 +71,13 @@ test('pause and resume dispatch distinct normal client actions', async ({ page }
 	await page.route('**/api/action', route => { const action = route.request().postDataJSON().action; actions.push(action); state.paused = action === 'pause-game'; return route.fulfill({ json: { ok: true } }); });
 	await page.getByRole('button', { name: 'Pause game', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Resume game', exact: true })).toBeEnabled();
-	await expect(page.locator('.topbar')).toContainText('Pause menu open - world running');
+	await expect(page.locator('.game-status')).toHaveText('Game Paused');
 	await page.getByRole('button', { name: 'Resume game', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Pause game', exact: true })).toBeEnabled();
 	expect(actions).toEqual(['pause-game', 'resume-game']);
 	await expect(page.locator('.topbar')).toContainText('Game running');
 	state.paused = true; state.worldPaused = true;
-	await expect(page.locator('.topbar')).toContainText('Game paused');
+	await expect(page.locator('.game-status')).toHaveText('Game Paused');
 });
 
 test('click modes let users select a source and destination slot', async ({ page }) => {
@@ -113,7 +112,6 @@ test('drop stack requires a separate confirmation', async ({ page }) => {
 
 test('desktop layout displays the game board and inspector together', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 1000 });
-	await page.getByRole('button', { name: 'Container', exact: true }).click();
 	await page.getByRole('button', { name: 'Inspect', exact: true }).click();
 	await page.getByRole('button', { name: 'Slot 0: Diamond, 16', exact: true }).click();
 	const board = await page.locator('.container-panel').boundingBox();

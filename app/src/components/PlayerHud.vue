@@ -32,12 +32,25 @@ function hoverOffhand(event) { if (event.pointerType !== 'touch') { ui.offhand =
 function focusOffhand(event) { const rect = event.target.getBoundingClientRect(); ui.offhand = true; ui.x = rect.right; ui.y = rect.top; }
 </script>
 <style scoped>
-.player-hud { grid-area: hud; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; gap: var(--gap-xs); padding: var(--gap-xs); background: var(--hud-bg); border-block: 1px solid var(--line); }
+.player-hud { grid-area: hud; container-type: inline-size; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; gap: var(--gap-xs); padding: var(--gap-xs); background: var(--hud-bg); border-block: 1px solid var(--line); }
 .hud-body { display: flex; flex-direction: column; min-width: 0; }
 .hud-row { display: flex; align-items: center; min-width: 0; gap: var(--gap-xs); }
 .expanded-status { display: flex; align-items: center; justify-content: center; gap: var(--gap-sm); padding-bottom: var(--gap-xs); }
 .compact-vitals { position: relative; min-height: var(--dock-control); padding: var(--gap-xs); flex: none; }
-.hands { display: grid; grid-template-columns: var(--hud-slot) minmax(0, 1fr); width: calc(10 * var(--hud-slot) + var(--gap-sm)); max-width: 100%; min-width: 0; flex: 0 1 auto; gap: var(--gap-sm); align-items: center; }
+.hands {
+	--hands-spacing: calc(var(--gap-sm) + 2 * var(--hud-frame));
+	display: grid;
+	grid-template-columns: calc((100% - var(--hands-spacing)) / 10) minmax(0, 1fr);
+	width: calc(10 * var(--hud-slot) + var(--hands-spacing));
+	max-width: 100%;
+	min-width: 0;
+	flex: 0 1 auto;
+	gap: var(--gap-sm);
+	align-items: center;
+}
+@container (max-width: 480px) {
+	.compact-vitals :deep(.player-vitals) { flex-direction: column; align-items: start; gap: 0; line-height: 1.2; }
+}
 .hud-details { width: var(--dock-control); min-height: var(--dock-control); padding: 0; flex: none; }
 .hud-details { position: relative; }
 .effect-count { position: absolute; top: 0; right: 0; color: var(--accent); font: var(--font-small); }

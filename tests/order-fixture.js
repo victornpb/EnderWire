@@ -58,7 +58,14 @@ export function createOrderGame({ state = fixture(), delivered = 128, returnToPa
 		} else if (action === 'container-input') {
 			for (const click of fields.clicks) {
 				const source = state.screen.slots[click.slot];
-				if (source.playerInventory) {
+				if (state.screen.inventory && source.playerInventory && click.input === 'SWAP') {
+					const index = source.inventoryIndex;
+					const hotbar = click.button;
+					const previous = state.inventory[hotbar];
+					state.inventory[hotbar] = { ...state.inventory[index], index: hotbar };
+					state.inventory[index] = { ...previous, index };
+					menu(state.screen.title, true);
+				} else if (source.playerInventory) {
 					if (state.inventory[source.inventoryIndex].count || !state.screen.carried.count) throw new Error('Collection destination was not empty');
 					state.inventory[source.inventoryIndex] = { ...state.screen.carried, index: source.inventoryIndex };
 					state.screen.carried = empty(); menu(state.screen.title, true);

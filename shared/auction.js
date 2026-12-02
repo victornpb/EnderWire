@@ -1,3 +1,6 @@
+export const defaultSellForm = Object.freeze({ price: '45k', tax: 2, basis: 'before', stackSize: 64, hotbarMode: 'swap', autoCollect: false, collectStackLimit: 0 });
+export const collectionSlotOptions = Object.freeze([1, 9, 18, 27, 36, 0]);
+
 export function parsePrice(text) {
 	if (typeof text !== 'string') throw new Error('Enter a price, such as 45000 or 45k');
 	if (text.length > 40) throw new Error('Price is too long');

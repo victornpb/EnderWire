@@ -3,6 +3,7 @@ import { fixture } from '../fixture.js';
 
 test.beforeEach(async ({ page }) => {
 	const state = fixture(); state.enabled = true;
+	state.screen.inventory = true; state.screen.title = 'Inventory';
 	const offhand = state.inventoryTop.find(item => item.role === 'offhand');
 	Object.assign(offhand, state.inventory[0], { role: 'offhand', index: 45, slot: 45, x: 77, y: 62 });
 	delete offhand.hotbarIndex;

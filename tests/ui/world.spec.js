@@ -116,6 +116,26 @@ test('preview FPS can be changed and persists when returning to World', async ({
 	await expect(page.getByRole('combobox', { name: 'Preview FPS', exact: true })).toHaveValue('20');
 });
 
+test('clicking the coordinates redacts both World readouts and remembers the setting', async ({ page }) => {
+	const state = fixture(); state.enabled = true;
+	state.target = { type: 'block', name: 'Stone', x: 125, y: 63, z: -30 };
+	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	const coordinates = page.getByRole('button', { name: 'Redact coordinates', exact: true });
+	const target = page.locator('.target-line');
+	await expect(coordinates).toContainText('128 / 64 / -32');
+	await expect(target).toContainText('125 / 63 / -30');
+	await coordinates.click();
+	await expect(coordinates).toHaveAttribute('aria-pressed', 'true');
+	await expect(coordinates).not.toContainText('128');
+	await expect(target).toContainText('Stone');
+	await expect(target).not.toContainText('125');
+	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+	await page.getByRole('button', { name: 'World', exact: true }).click();
+	await expect(coordinates).toHaveAttribute('aria-pressed', 'true');
+	await coordinates.click();
+	await expect(target).toContainText('125 / 63 / -30');
+});
+
 test('arrow keys look while buttons are hidden and WASD still moves', async ({ page }) => {
 	const updates = [];
 	await page.route('**/api/action', route => { updates.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true } }); });

@@ -17,15 +17,18 @@ test('connection status recovers after a dropped socket without leaving a stale 
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
-	await expect(page.locator('.connection')).toContainText('Connected');
+	await expect(page.locator('.game-status')).toHaveText('Game running');
+	await expect(page.getByText('Connected', { exact: true })).toHaveCount(0);
 	socket.close();
 	await expect(page.locator('.connection')).toContainText('Reconnecting...');
-	await expect(page.locator('.connection')).not.toContainText('Connected');
+	await expect(page.locator('.game-status')).toHaveCount(0);
 	await expect.poll(() => connections).toBe(2);
 	socket.send(JSON.stringify({ type: 'state', state }));
-	await expect(page.locator('.connection')).toContainText('Connected');
+	await expect(page.locator('.game-status')).toHaveText('Game running');
 	await expect(page.getByText('Reconnecting...', { exact: true })).toHaveCount(0);
 	await expect(page.getByRole('alert')).toHaveCount(0);
+	socket.send(JSON.stringify({ type: 'state', state: { ...state, connected: false } }));
+	await expect(page.locator('.connection')).toContainText('Player offline');
 });
 
 test('controls status follows stop and enable without a persistent notice', async ({ page }) => {
@@ -36,10 +39,11 @@ test('controls status follows stop and enable without a persistent notice', asyn
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await expect(page.locator('.control-status')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Stop', exact: true }).click();
 	await expect(page.locator('.control-status')).toHaveText('Controls disabled');
 	await page.locator('.session-controls').getByRole('button', { name: 'Enable controls', exact: true }).click();
-	await expect(page.locator('.control-status')).toHaveText('Controls enabled');
+	await expect(page.locator('.control-status')).toHaveCount(0);
 	await expect(page.locator('.message-bar')).toHaveCount(0);
 });
 
@@ -51,14 +55,18 @@ test('all views fit narrow and wide screens with coordinates only on World', asy
 	await page.evaluate(() => document.fonts.ready);
 	for (const width of [320, 390, 768, 1440]) {
 		await page.setViewportSize({ width, height: 900 });
-		for (const name of ['Inventory', 'Container', 'World', 'Sell', 'Market', 'Orders', 'Chat', 'Scripts']) {
+		for (const name of ['Inventory', 'World', 'Auto Sell', 'Market', 'Orders', 'Chat', 'Scripts']) {
 			await page.getByRole('navigation', { name: 'Remote views' }).getByRole('button', { name, exact: true }).click();
-			if (width === 1440 && ['World', 'Sell'].includes(name)) await page.screenshot({ path: `.local/layout-${name.toLowerCase()}-${width}.png`, fullPage: true });
+			if (width === 1440 && ['World', 'Auto Sell'].includes(name)) await page.screenshot({ path: `.local/layout-${name.toLowerCase()}-${width}.png`, fullPage: true });
 			await expect(page.locator('.coordinates')).toHaveCount(name === 'World' ? 1 : 0);
 
 			expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} at ${width}px`).toBe(true);
 		}
 		await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+		const modes = page.getByRole('group', { name: 'Click mode' }).getByRole('button');
+		await expect(modes).toHaveCount(5);
+		const rows = await modes.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().top));
+		expect(new Set(rows).size, `Tap button rows at ${width}px`).toBe(1);
 		await expect(page.getByRole('alert')).toHaveCount(0);
 		await page.screenshot({ path: `.local/layout-inventory-${width}.png`, fullPage: true });
 	}

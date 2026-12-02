@@ -6,7 +6,7 @@ import { delay } from '../shared/async.js';
 import { matchesAuctionStack, matchesAuctionItem, sameAuctionItem, isAuctionValueLine, countAuctionStacks, auctionChat, formatAuctionPrice } from '../shared/auction.js';
 import { supportsBridge, expectValue } from '../shared/bridge.js';
 
-export async function runAutoSell({ remote, target, price, signal, onProgress = () => {}, onState = () => {}, random = Math.random, sleep = delay, initialListed = 0, initialCollected = 0, recoverCarried = false, autoCollect = false, mode = 'sell', timing = defaultSellTiming }) {
+export async function runAutoSell({ remote, target, price, signal, onProgress = () => {}, onState = () => {}, random = Math.random, sleep = delay, initialListed = 0, initialCollected = 0, recoverCarried = false, autoCollect = false, collectStackLimit = 0, hotbarMode = 'swap', mode = 'sell', timing = defaultSellTiming }) {
 	if (!target || !Number.isInteger(target.count) || target.count < 1 || typeof target.itemId !== 'string' || typeof target.name !== 'string') throw new Error('Select a stack before starting');
 	if (!Number.isSafeInteger(price) || price < 1 || price > 1_000_000_000_000) throw new Error('Invalid listing price');
 	timing = validateSellTiming(timing);
@@ -19,6 +19,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 	let listed = initialListed;
 	let collected = initialCollected;
 	let collectionReason = '';
+	let completionReason = '';
 	let blocked = false;
 	let credits = [];
 	let fullSerial = 0;
@@ -29,7 +30,10 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 	let phase = 'opening';
 	const wake = new Set();
 	let currentSlot = 0;
-	function progress(next, slot = currentSlot, countdown = null) { phase = next; currentSlot = slot; onProgress({ phase, slot, listed, remaining, credits: credits.length, countdown, collected, collectionReason }); }
+	function progress(next, slot = currentSlot, countdown = null) { phase = next; currentSlot = slot; onProgress({ phase, slot, listed, remaining, credits: credits.length, countdown, collected, collectionReason, completionReason }); }
+	function canUseHotbarSlot(item) { return hotbarMode === 'swap' || !item.count || matchesAuctionStack(item, target); }
+	function saleInventory(state) { return state.inventory.filter(item => item.index >= 9 || canUseHotbarSlot(item)); }
+	function countRemaining(state) { return countAuctionStacks(saleInventory(state), target); }
 	function duration(kind) { return timing[kind + 'Ms'] + Math.floor(random() * (timing[kind + 'JitterMs'] + 1)); }
 	async function waitDelay(kind, ms) {
 		if (!ms) return;
@@ -41,7 +45,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		version++;
 		if (!state || !state.connected || !state.enabled || state.session !== session || state.controlEpoch !== epoch) failure = new Error('Auto sell stopped: connection or controls changed');
 		if (!failure) {
-			remaining = countAuctionStacks(state.inventory, target);
+			remaining = countRemaining(state);
 			for (const entry of state.chat) {
 				if (entry.id <= chatCursor) continue;
 				chatCursor = entry.id;
@@ -120,7 +124,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		while (true) {
 			state = await read(); inventory(state);
 			progress('combining');
-			const plan = await planStackAssembly(state.inventory, target, { signal });
+			const plan = await planStackAssembly(saleInventory(state), target, { signal });
 			if (!plan) return false;
 			for (const step of plan) {
 				progress('combining', step.index);
@@ -135,14 +139,17 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 	function preparedCount(state) {
 		return state.inventory.slice(0, 9).filter(item => matchesAuctionStack(item, target)).length;
 	}
+	function hotbarCapacity(state) {
+		return state.inventory.slice(0, 9).filter(canUseHotbarSlot).length;
+	}
 	async function prepareHotbar() {
 		while (true) {
 			let state = await read(); inventory(state);
-			const needed = Math.min(9, remaining) - preparedCount(state);
+			const needed = Math.min(hotbarCapacity(state), remaining) - preparedCount(state);
 			if (needed <= 0) return;
 			const hotbar = state.inventory.slice(0, 9);
 			const empty = hotbar.filter(item => !item.count);
-			const destination = empty[0] || hotbar.find(item => !matchesAuctionStack(item, target));
+			const destination = empty[0] || hotbar.find(item => canUseHotbarSlot(item) && !matchesAuctionStack(item, target));
 			const backpack = state.inventory.slice(9, 36);
 			const ready = backpack.find(item => matchesAuctionStack(item, target));
 			progress('packing', destination.index);
@@ -151,7 +158,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 				continue;
 			}
 			if (target.count === 1 && empty.length) {
-				const pile = [...backpack, ...hotbar].find(item => item.count > 1 && matchesAuctionItem(item, target));
+				const pile = [...backpack, ...hotbar.filter(canUseHotbarSlot)].find(item => item.count > 1 && matchesAuctionItem(item, target));
 				if (pile) {
 					const slots = empty.slice(0, Math.min(needed, pile.count));
 					let carried = pile.count;
@@ -174,7 +181,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		}
 	}
 	async function collect() {
-		const result = await collectOrders({ target, read, dispatch, waitFor, signal, returnForSale: mode === 'sell', onProgress(value) { collected = value.collected + collectedBefore; progress(value.phase); } });
+		const result = await collectOrders({ target, read, dispatch, waitFor, signal, returnForSale: mode === 'sell', slotLimit: mode === 'sell' ? collectStackLimit : 0, onProgress(value) { collected = value.collected + collectedBefore; progress(value.phase); } });
 		collectionReason = result.reason;
 		return result;
 	}
@@ -183,8 +190,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		if (!autoCollect) return false;
 		collectedBefore = collected;
 		await collect();
-		const state = await read();
-		return countAuctionStacks(state.inventory, target) > 0;
+		return countRemaining(await read()) > 0;
 	}
 	const unsubscribe = remote.subscribe(observe);
 	try {
@@ -201,9 +207,14 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		if (state.screen.interactive && !state.screen.inventory) await dispatch('close-screen');
 		batches: while (true) {
 			state = await read();
-			remaining = countAuctionStacks(state.inventory, target);
+			remaining = countRemaining(state);
+			if (!hotbarCapacity(state) && (remaining || autoCollect)) {
+				completionReason = 'hotbar-full';
+				progress('complete');
+				return { listed, collected };
+			}
 			if (!remaining) { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
-			if (preparedCount(state) < Math.min(9, remaining)) {
+			if (preparedCount(state) < Math.min(hotbarCapacity(state), remaining)) {
 				progress('opening');
 				if (!state.screen.interactive) {
 					if (state.paused) await dispatch('resume-game');

@@ -19,7 +19,7 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 	async function openOwn() {
 		let state = await read();
 		if (state.screen.carried.count) throw new Error('Place the carried stack before opening orders');
-		if (state.screen.interactive) await dispatch('close-screen');
+		if (state.screen.interactive) await close(state);
 		else if (state.paused) await dispatch('resume-game');
 		progress('orders-opening');
 		await dispatch('command', { text: 'order' }, 'menu');
@@ -43,11 +43,27 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 			throw error;
 		}
 	}
-	async function close() {
-		const state = await read();
-		if (!state.screen.interactive) return;
-		await dispatch('close-screen', { expect: [expectValue(['screen', 'generation'], state.screen.generation), expectValue(['screen', 'carried', 'count'], 0)] });
-		await waitFor(next => !next.screen.interactive && !next.screen.carried.count, undefined, 'Order menu did not close');
+	async function close(state) {
+		state ??= await read();
+		const parents = {
+			[orderMenus.collect]: [orderMenus.edit, orderMenus.own],
+			[orderMenus.edit]: [orderMenus.own],
+			[orderMenus.own]: []
+		};
+		while (state.screen.interactive) {
+			const { generation, title } = state.screen;
+			const parentTitles = parents[title];
+			await dispatch('close-screen', { expect: [expectValue(['screen', 'generation'], generation), expectValue(['screen', 'title'], title), expectValue(['screen', 'carried', 'count'], 0)] });
+			state = (await waitFor(next => {
+				const screen = next.screen;
+				if (screen.carried.count) throw new Error('Place the carried stack before closing orders');
+				if (!screen.interactive) return true;
+				if (screen.generation === generation) return false;
+				// Closing a nested order menu can return to a parent menu instead of gameplay.
+				if (parentTitles && (parentTitles.includes(screen.title) || orderMenus.market.test(screen.title))) return true;
+				throw new Error('Unexpected screen after closing order menu: ' + screen.title);
+			}, undefined, 'Order menu did not close: ' + title)).state;
+		}
 	}
 	function readyToSell(state) { return returnForSale && countAuctionStacks(state.inventory, target) > 0; }
 	while (true) {

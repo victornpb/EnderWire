@@ -32,5 +32,4 @@ function time(value) { return new Date(value).toLocaleTimeString([], { hour: '2-
 .chat-log.compact { height: var(--compact-chat-height); font-size: var(--chat-preview-size); }
 .message { white-space: pre-wrap; text-shadow: 1px 1px #000; }
 .message time { color: var(--muted); font-size: 10px; margin-right: var(--gap-sm); }
-.message.overlay { color: var(--accent); }
 </style>

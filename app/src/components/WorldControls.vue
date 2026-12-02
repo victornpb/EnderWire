@@ -1,37 +1,75 @@
 <template>
 	<section class="world-controls" aria-label="World controls">
-		<div v-if="state.protocolVersion < 6" class="message-bar">Install the updated mod to use binary previews and cursor controls.</div>
-		<template v-else>
-			<div class="panel-heading"><h1>World</h1><button class="game-button" @click="togglePreview"><span v-if="ui.preview">Hide game view</span><span v-else>Show game view</span></button></div>
-			<div v-if="ui.preview" class="preview-controls"><label>Preview FPS<select v-model.number="ui.fps" aria-label="Preview FPS" @change="setFps"><option v-for="fps in rates" :key="fps" :value="fps">{{ fps }}</option></select></label><button v-if="ui.captured" class="game-button" @click="release">Release cursor (Esc)</button><button v-else class="game-button" :disabled="!canControl" @click="captureCursor">Capture cursor</button></div>
-			<div class="world-layout" :class="{ 'with-preview': ui.preview }">
-				<div v-if="ui.preview" class="preview-pane">
-					<p v-if="ui.captureError" class="error" role="alert">{{ ui.captureError }}</p>
-					<div ref="game-view" class="game-view" :class="{ controllable: canControl, captured: ui.captured }" @pointerdown="startLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
-						<img v-if="ui.frame?.session === state.session && ui.frame?.image" :src="ui.frame.image" alt="Live Minecraft game view" draggable="false">
-						<div v-else class="preview-placeholder">Waiting for game view...</div>
-						<span v-if="ui.captured" class="preview-label">Cursor captured. Left: mine. Right: use. Esc: release.</span><span v-else class="preview-label">{{ ui.fps }} FPS target. Drag to look, or capture cursor.</span>
-					</div>
-				</div>
-				<div class="input-pane">
-					<p v-if="!canControl" class="world-hint"><span v-if="!state.enabled">Enable controls to move and interact.</span><span v-else>Resume the game and close its menus to move and interact.</span></p>
+		<header class="world-heading">
+			<h1 class="sr-only">World</h1>
+			<div class="world-info">
+				<slot name="coordinates" />
+				<span v-if="touchOverlay" class="world-hint">Drag to look</span>
+				<span v-else-if="state.protocolVersion >= 6" class="world-hint">WASD move / arrows look</span>
+				<template v-if="state.protocolVersion >= 6">
 					<div v-if="state.target?.type === 'block'" class="target-line">Looking at: {{ state.target.name }} ({{ state.target.x }}, {{ state.target.y }}, {{ state.target.z }})</div>
 					<div v-else-if="state.target?.type === 'entity'" class="target-line">Looking at: {{ state.target.name }}</div>
 					<div v-else class="target-line">Looking at: air</div>
-					<div class="control-groups">
-						<div class="movement-pad" role="group" aria-label="Movement">
+				</template>
+			</div>
+			<div v-if="state.protocolVersion >= 6" class="world-tools">
+				<button class="game-button" :aria-expanded="ui.preview" @click="togglePreview">
+					<span v-if="ui.preview">Hide view</span>
+					<span v-else>Show view</span>
+				</button>
+				<button class="game-button" :aria-expanded="ui.controls !== 'off'" @click="cycleControls">
+					Controls
+					<span v-if="ui.controls === 'off'">Off</span>
+					<span v-else-if="ui.controls === 'overlay' && ui.preview">Touch</span>
+					<span v-else>Panel</span>
+				</button>
+				<label v-if="ui.preview">FPS <select v-model.number="ui.fps" aria-label="Preview FPS" @change="setFps"><option v-for="fps in rates" :key="fps" :value="fps">{{ fps }}</option></select></label>
+				<button class="game-button stop-button" @click="release">Release inputs</button>
+			</div>
+		</header>
+		<p v-if="ui.preview && ui.captureError" class="error" role="alert">{{ ui.captureError }}</p>
+		<p v-else-if="ui.captured" class="world-hint">Left click to mine, right click to use, Esc to release.</p>
+		<div v-if="state.protocolVersion < 6" class="message-bar">Install the updated mod to use binary previews and cursor controls.</div>
+		<div class="world-layout" :class="{ 'with-preview': ui.preview && state.protocolVersion >= 6, 'with-overlay': touchOverlay, 'with-panel': ui.controls === 'panel' }">
+			<section v-if="ui.preview && state.protocolVersion >= 6" class="preview-pane" aria-label="Game view">
+				<div ref="game-view" class="game-view" :class="{ controllable: canControl, captured: ui.captured }" @pointerdown="startLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
+					<img v-if="ui.frame?.session === state.session && ui.frame?.image" :src="ui.frame.image" alt="Live Minecraft game view" draggable="false">
+					<div v-else class="preview-placeholder">Waiting for game view...</div>
+				</div>
+				<button v-if="ui.captured" class="game-button cursor-toggle" @click="release">Release cursor (Esc)</button>
+				<button v-else class="game-button cursor-toggle" :disabled="!canControl" @click="captureCursor">Capture cursor</button>
+			</section>
+			<section v-if="state.protocolVersion >= 6 && ui.controls !== 'off'" class="input-pane dark-panel" aria-label="Game input">
+				<p v-if="!canControl" class="world-hint">
+					<span v-if="!state.enabled">Enable controls to move and interact.</span>
+					<span v-else>Resume the game and close its menus to move and interact.</span>
+				</p>
+				<div class="control-groups">
+					<div role="group" aria-labelledby="world-movement">
+						<h2 id="world-movement">Move</h2>
+						<div class="direction-pad">
 							<button v-for="control in movement" :key="control.id" class="game-button hold-button" :class="[control.position, { held: ui.held.includes(control.id) }]" :disabled="!canControl" :aria-label="control.label" :aria-pressed="ui.held.includes(control.id)" @pointerdown="hold($event, control.id)" @pointerup="unhold($event, control.id)" @pointercancel="unhold($event, control.id)" @lostpointercapture="unhold($event, control.id)" @blur="press(control.id, false)" @keydown.enter.prevent="press(control.id, true)" @keyup.enter.prevent="press(control.id, false)" @keydown.space.prevent="press(control.id, true)" @keyup.space.prevent="press(control.id, false)">{{ control.key }}</button>
 						</div>
-						<div class="action-pad" role="group" aria-label="Player actions">
-							<button v-for="control in actions" :key="control.id" class="game-button hold-button" :class="{ held: ui.held.includes(control.id) }" :disabled="!canControl" :aria-pressed="ui.held.includes(control.id)" @pointerdown="hold($event, control.id)" @pointerup="unhold($event, control.id)" @pointercancel="unhold($event, control.id)" @lostpointercapture="unhold($event, control.id)" @blur="press(control.id, false)" @keydown.enter.prevent="press(control.id, true)" @keyup.enter.prevent="press(control.id, false)" @keydown.space.prevent="press(control.id, true)" @keyup.space.prevent="press(control.id, false)">{{ control.label }}</button>
+					</div>
+					<div v-if="!touchOverlay" role="group" aria-labelledby="world-look">
+						<h2 id="world-look">Look</h2>
+						<div class="direction-pad">
+							<button class="game-button forward" aria-label="Look up" :disabled="!canControl" @click="input.look(0, -15)">&#8593;</button>
+							<button class="game-button left" aria-label="Look left" :disabled="!canControl" @click="input.look(-15, 0)">&#8592;</button>
+							<button class="game-button back" aria-label="Look down" :disabled="!canControl" @click="input.look(0, 15)">&#8595;</button>
+							<button class="game-button right" aria-label="Look right" :disabled="!canControl" @click="input.look(15, 0)">&#8594;</button>
 						</div>
 					</div>
-					<div class="look-buttons" role="group" aria-label="Look direction"><button class="game-button" :disabled="!canControl" @click="input.look(-15, 0)">Look left</button><button class="game-button" :disabled="!canControl" @click="input.look(15, 0)">Look right</button><button class="game-button" :disabled="!canControl" @click="input.look(0, -15)">Look up</button><button class="game-button" :disabled="!canControl" @click="input.look(0, 15)">Look down</button></div>
-					<button class="game-button stop-button" @click="release">Release all inputs</button>
-					<p class="world-hint">Hold buttons to move, mine, or use an item. Keyboard: WASD, Space, Shift, Ctrl, and hotbar keys 1-9. Input expires if the connection stops.</p>
 				</div>
-			</div>
-		</template>
+				<div class="action-pad" role="group" aria-label="Player actions">
+					<button v-for="control in actions" :key="control.id" class="game-button hold-button" :class="[control.id, { held: ui.held.includes(control.id) }]" :aria-label="control.label" :disabled="!canControl" :aria-pressed="ui.held.includes(control.id)" @pointerdown="hold($event, control.id)" @pointerup="unhold($event, control.id)" @pointercancel="unhold($event, control.id)" @lostpointercapture="unhold($event, control.id)" @blur="press(control.id, false)" @keydown.enter.prevent="press(control.id, true)" @keyup.enter.prevent="press(control.id, false)" @keydown.space.prevent="press(control.id, true)" @keyup.space.prevent="press(control.id, false)">
+						<span v-if="touchOverlay && control.id === 'attack'">Mine</span>
+						<span v-else-if="touchOverlay && control.id === 'use'">Use</span>
+						<span v-else>{{ control.label }}</span>
+					</button>
+				</div>
+			</section>
+		</div>
 	</section>
 </template>
 <script setup>
@@ -44,12 +82,14 @@ const rates = [1, 2, 5, 10, 15, 20];
 const fpsKey = `${__APP_SLUG_NAME__}:preview-fps`;
 let savedFps = 10;
 try { const value = JSON.parse(localStorage.getItem(fpsKey)); if (rates.includes(value)) savedFps = value; } catch { }
-const ui = reactive({ held: [], preview: true, fps: savedFps, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
+const ui = reactive({ held: [], preview: true, controls: 'overlay', fps: savedFps, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
+const touchOverlay = computed(() => ui.preview && ui.controls === 'overlay' && props.state.protocolVersion >= 6);
 const canControl = computed(() => props.enabled && props.state.screen?.gameplay === true);
 const movement = [{ id: 'forward', label: 'Move forward', key: 'W', position: 'forward' }, { id: 'left', label: 'Move left', key: 'A', position: 'left' }, { id: 'back', label: 'Move backward', key: 'S', position: 'back' }, { id: 'right', label: 'Move right', key: 'D', position: 'right' }];
 const actions = [{ id: 'jump', label: 'Jump' }, { id: 'sneak', label: 'Sneak' }, { id: 'sprint', label: 'Sprint' }, { id: 'attack', label: 'Attack / mine' }, { id: 'use', label: 'Use / place' }];
 const input = createInputController({ remote: props.remote, getState: () => props.state, onError: error => { ui.held = []; emit('error', error.message); } });
-const keys = { KeyW: 'forward', KeyA: 'left', KeyS: 'back', KeyD: 'right', ArrowUp: 'forward', ArrowLeft: 'left', ArrowDown: 'back', ArrowRight: 'right', Space: 'jump', ShiftLeft: 'sneak', ShiftRight: 'sneak', ControlLeft: 'sprint', ControlRight: 'sprint' };
+const keys = { KeyW: 'forward', KeyA: 'left', KeyS: 'back', KeyD: 'right', Space: 'jump', ShiftLeft: 'sneak', ShiftRight: 'sneak', ControlLeft: 'sprint', ControlRight: 'sprint' };
+const cameraKeys = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
 let previewStream;
 let disposed = false;
 let decoding = false;
@@ -85,7 +125,7 @@ function capturedDown(event) { if (ui.captured && canControl.value && [0, 2].inc
 function capturedUp(event) { if (ui.captured && [0, 2].includes(event.button)) press(event.button === 0 ? 'attack' : 'use', false); }
 function capturedWheel(event) { if (ui.captured && canControl.value && event.deltaY) { event.preventDefault(); emit('hotbar', (props.state.player.selectedSlot + (event.deltaY > 0 ? 1 : 8)) % 9); } }
 function startLook(event) {
-	if (!canControl.value || ui.captured || event.button !== 0) return;
+	if (!canControl.value || ui.captured || ui.pointer !== null || event.button !== 0) return;
 	event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); ui.pointer = event.pointerId; ui.x = event.clientX; ui.y = event.clientY;
 }
 function dragLook(event) {
@@ -97,6 +137,13 @@ function keyDown(event) {
 	if (event.code === 'Escape' && ui.captured) { release(); return; }
 	if (!canControl.value || event.defaultPrevented || event.target.closest('input, textarea, select, [contenteditable="true"], [data-local-keys]')) return;
 	if (/^Digit[1-9]$/.test(event.code)) { event.preventDefault(); if (!event.repeat) emit('hotbar', Number(event.code.slice(5)) - 1); return; }
+	const direction = cameraKeys[event.code];
+	if (direction) {
+		event.preventDefault();
+		const step = event.repeat ? 5 : 15;
+		input.look(direction[0] * step, direction[1] * step);
+		return;
+	}
 	const name = keys[event.code];
 	if (name) { event.preventDefault(); if (!event.repeat) press(name, true); }
 }
@@ -129,6 +176,12 @@ function subscribeFrames() {
 }
 function setFps() { try { localStorage.setItem(fpsKey, JSON.stringify(ui.fps)); } catch { } previewStream?.setFps(ui.fps); }
 function togglePreview() { if (ui.preview) release(); ui.preview = !ui.preview; subscribeFrames(); }
+function cycleControls() {
+	release();
+	if (ui.controls === 'off') ui.controls = 'panel';
+	else if (ui.preview && ui.controls === 'panel') ui.controls = 'overlay';
+	else ui.controls = 'off';
+}
 function frameVisibility() { subscribeFrames(); }
 // Menus and connection changes can happen without any browser pointer event.
 watch(canControl, active => { if (!active) release(); });
@@ -163,25 +216,57 @@ onUnmounted(() => {
 });
 </script>
 <style scoped>
-.world-controls { display: flex; flex-direction: column; gap: var(--panel-gap); container-type: inline-size; }
-.world-layout, .preview-pane, .input-pane { display: flex; flex-direction: column; gap: var(--panel-gap); min-width: 0; }
-@container (min-width: 950px) { .world-layout.with-preview { display: grid; grid-template-columns: minmax(0, 1fr) var(--world-panel-width); align-items: start; } .with-preview .control-groups { grid-template-columns: minmax(0, 1fr); } }
-.preview-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--gap-sm); }
-.preview-controls label { display: flex; align-items: center; gap: var(--gap-sm); color: var(--muted); font-size: var(--control-label-size); }
-.game-view { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: var(--input); border: var(--control-border); touch-action: none; user-select: none; }
+.world-controls { display: flex; flex: 1; flex-direction: column; gap: var(--gap-xs); min-height: 0; container-type: inline-size; }
+.world-heading, .world-info, .world-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-xs) var(--gap-sm); min-width: 0; }
+.world-heading { justify-content: space-between; }
+.world-tools > button { padding-inline: var(--gap-sm); font-size: var(--control-label-size); }
+.world-tools > label { display: flex; align-items: center; gap: var(--gap-xs); color: var(--muted); font-size: var(--control-label-size); }
+.target-line, .world-hint { color: var(--muted); font-size: var(--control-label-size); overflow-wrap: anywhere; }
+.world-layout { position: relative; display: grid; gap: var(--gap-xs); min-height: 0; }
+.with-preview { flex: 1; grid-template-rows: minmax(var(--empty-height), 1fr); }
+.preview-pane { position: relative; display: grid; min-height: 0; min-width: 0; }
+.cursor-toggle { position: absolute; inset-block-start: var(--gap-sm); justify-self: center; align-self: start; }
+.input-pane { display: grid; align-content: start; gap: var(--gap-xs); padding: var(--gap-sm); min-width: 0; }
+.with-overlay .input-pane {
+	position: absolute;
+	inset-inline: var(--gap-xs);
+	inset-block-end: var(--gap-xs);
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	align-items: end;
+	gap: var(--gap-xs) var(--gap-sm);
+	padding: 0;
+	border: 0;
+	background: transparent;
+	pointer-events: none;
+}
+.with-overlay .input-pane > p { grid-column: 1 / -1; justify-self: center; padding: var(--gap-xs); background: var(--dark-panel); }
+.with-overlay .control-groups { grid-template-columns: minmax(0, 1fr); justify-self: start; width: min(100%, var(--world-thumb-width)); }
+.with-overlay .control-groups h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.with-overlay .action-pad { grid-template-columns: repeat(2, minmax(0, 1fr)); justify-self: end; width: min(100%, var(--world-thumb-width)); }
+.with-overlay .action-pad > button { grid-column: auto; }
+.with-overlay .action-pad > .jump { grid-column: 1 / -1; }
+.with-overlay .game-button { min-height: var(--world-touch); pointer-events: auto; }
+.with-preview.with-panel .input-pane { align-self: start; }
+@container (min-width: 720px) {
+	.with-preview.with-panel { grid-template-columns: minmax(0, 1fr) var(--world-panel-width); }
+}
+.game-view { position: relative; min-height: 0; overflow: hidden; background: var(--input); border: var(--control-border); touch-action: none; user-select: none; }
 .game-view.controllable { cursor: crosshair; }
 .game-view.captured { cursor: none; }
-.game-view img { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: auto; pointer-events: none; }
+.game-view img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .preview-placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); }
-.preview-label { position: absolute; bottom: var(--gap-xs); left: var(--gap-xs); padding: var(--gap-xs); background: var(--dark-panel); font-size: var(--control-label-size); pointer-events: none; }
-.target-line, .world-hint { color: var(--muted); font-size: var(--control-label-size); }
-.control-groups { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: var(--gap); }
-.movement-pad { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, var(--world-button-height)); gap: var(--gap-xs); }
-.forward { grid-column: 2; grid-row: 1; } .left { grid-column: 1; grid-row: 2; } .back { grid-column: 2; grid-row: 2; } .right { grid-column: 3; grid-row: 2; }
-.action-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap-xs); }
-.hold-button { touch-action: none; user-select: none; padding-inline: var(--gap-xs); }
+.control-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.control-groups h2 { margin-bottom: var(--gap-xs); color: var(--muted); font-size: var(--control-label-size); }
+.direction-pad, .action-pad { display: grid; gap: var(--gap-xs); }
+.action-pad { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.direction-pad { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.forward { grid-column: 2; }
+.left { grid-column: 1; grid-row: 2; }
+.back { grid-column: 2; grid-row: 2; }
+.right { grid-column: 3; grid-row: 2; }
+.action-pad > button { grid-column: span 2; }
+.action-pad > .attack, .action-pad > .use { grid-column: span 3; }
+.direction-pad > button, .action-pad > button { padding-inline: var(--gap-xs); }
+.hold-button { touch-action: none; user-select: none; }
 .hold-button.held { background: var(--button-active); color: var(--accent); border-color: var(--accent); }
-.look-buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--gap-xs); }
-.look-buttons .game-button { padding-inline: var(--gap-xs); }
-@container (max-width: 560px) { .control-groups { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--gap-sm); } .movement-pad { align-self: center; width: 100%; } .action-pad { grid-template-columns: repeat(2, 1fr); } .look-buttons { grid-template-columns: repeat(2, 1fr); } .game-view.controllable { position: sticky; top: var(--gap-xs); z-index: 2; } }
 </style>

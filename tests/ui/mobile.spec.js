@@ -21,6 +21,7 @@ test('mobile grid fits without horizontal scrolling and displays actual item ima
 });
 
 test('inventory selection reveals item and transfer/drop controls', async ({ page }) => {
+	await page.getByRole('button', { name: 'Inspect', exact: true }).click();
 	await page.getByRole('button', { name: 'Slot 54: Diamond, 16', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Diamond', exact: true })).toBeVisible();
 	await expect(page.getByText('Count: 16', { exact: true })).toBeVisible();
@@ -33,6 +34,7 @@ test('changed listing invalidates the selection but unrelated changes do not', a
 	state.enabled = true;
 	await page.route('**/api/state', route => route.fulfill({ json: { ...state, capturedAt: Date.now() } }));
 	await page.getByRole('button', { name: 'Container', exact: true }).click();
+	await page.getByRole('button', { name: 'Inspect', exact: true }).click();
 	await page.getByRole('button', { name: 'Slot 0: Diamond, 16', exact: true }).click();
 	const left = page.locator('.item-actions').getByRole('button', { name: 'Left click', exact: true });
 	await expect(left).toBeEnabled();
@@ -53,9 +55,10 @@ test('controls work without randomUUID and with different phone/server clocks', 
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
 	let requestId;
 	await page.route('**/api/enable', route => { requestId = route.request().postDataJSON().id; state.enabled = true; return route.fulfill({ json: { ok: true } }); });
-	await expect(page.getByRole('button', { name: 'Enable controls', exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Enable controls', exact: true }).click();
+	await expect(page.locator('.session-controls').getByRole('button', { name: 'Enable controls', exact: true })).toBeVisible();
+	await page.locator('.session-controls').getByRole('button', { name: 'Enable controls', exact: true }).click();
 	await expect.poll(() => requestId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+	await page.getByRole('button', { name: 'Inspect', exact: true }).click();
 	await page.getByRole('button', { name: 'Slot 54: Diamond, 16', exact: true }).click();
 	await expect(page.locator('.item-actions').getByRole('button', { name: 'Left click', exact: true })).toBeEnabled();
 });
@@ -83,7 +86,7 @@ test('click modes let users select a source and destination slot', async ({ page
 	const actions = [];
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
 	await page.route('**/api/action', route => { actions.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true } }); });
-	await expect(page.getByRole('button', { name: 'Enable controls', exact: true })).not.toBeVisible();
+	await expect(page.locator('.session-controls').getByRole('button', { name: 'Enable controls', exact: true })).not.toBeVisible();
 	await page.getByRole('group', { name: 'Click mode' }).getByRole('button', { name: 'Left click', exact: true }).click();
 	await page.getByRole('button', { name: 'Slot 54: Diamond, 16', exact: true }).click();
 	await expect.poll(() => actions.length).toBe(1);
@@ -99,6 +102,7 @@ test('drop stack requires a separate confirmation', async ({ page }) => {
 	const actions = [];
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
 	await page.route('**/api/action', route => { actions.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true } }); });
+	await page.getByRole('button', { name: 'Inspect', exact: true }).click();
 	await page.getByRole('button', { name: 'Slot 54: Diamond, 16', exact: true }).click();
 	await page.getByRole('button', { name: 'Drop stack', exact: true }).click();
 	expect(actions).toHaveLength(0);
@@ -110,6 +114,7 @@ test('drop stack requires a separate confirmation', async ({ page }) => {
 test('desktop layout displays the game board and inspector together', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.getByRole('button', { name: 'Container', exact: true }).click();
+	await page.getByRole('button', { name: 'Inspect', exact: true }).click();
 	await page.getByRole('button', { name: 'Slot 0: Diamond, 16', exact: true }).click();
 	const board = await page.locator('.container-panel').boundingBox();
 	const inspector = await page.locator('.item-inspector').boundingBox();

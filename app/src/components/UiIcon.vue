@@ -1,6 +1,14 @@
 <template>
 	<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 		<template v-if="name === 'hand'"><path d="M8 13V6a2 2 0 0 1 4 0v5-7a2 2 0 0 1 4 0v7-4a2 2 0 0 1 4 0v8c0 4-3 7-7 7H9l-6-7a2 2 0 0 1 3-3l2 2" /></template>
+		<template v-else-if="name === 'interact'"><path d="M5 3v17l5-5 4 7 3-2-4-7h7Z" fill="currentColor" stroke="none" /></template>
+		<template v-else-if="name === 'inspect'"><path d="M9 2h6v7h7v6h-7v7H9v-7H2V9h7Z" fill="currentColor" stroke="none" /></template>
+		<template v-else-if="name === 'left' || name === 'right' || name === 'quick-move'">
+			<rect x="5" y="2" width="14" height="20" rx="7" /><path d="M5 10h14m-7-8v8" />
+			<path v-if="name === 'left'" d="M9 6h1" stroke-width="3" />
+			<path v-else-if="name === 'right'" d="M14 6h1" stroke-width="3" />
+			<path v-else d="m9 16 3-3 3 3m-3-3v6" />
+		</template>
 		<template v-else-if="name === 'filter'"><path d="M3 5h18l-7 8v6l-4 2v-8Z" /></template>
 		<template v-else-if="name === 'collapse'"><path d="m6 14 6-6 6 6" /></template>
 		<template v-else-if="name === 'expand'"><path d="m6 10 6 6 6-6" /></template>

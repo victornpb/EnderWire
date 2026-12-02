@@ -10,11 +10,11 @@ import { defaultSellTiming } from '../shared/sell-timing.js';
 import { fixture } from './fixture.js';
 
 const target = { itemId: 'minecraft:deepslate', name: 'Deepslate', count: 64, maxStackSize: 64, tooltip: ['Deepslate'] };
-function setup(delivered = 128) {
+function setup(delivered = 128, returnToParent = false) {
 	const state = fixture(); state.enabled = true;
 	for (const item of state.inventory) Object.assign(item, { itemId: 'minecraft:air', name: '', count: 0, tooltip: [], fingerprint: 'empty' });
 	Object.assign(state.screen, { interactive: false, inventory: true, gameplay: true, carried: { count: 0 } });
-	return createOrderGame({ state, delivered });
+	return createOrderGame({ state, delivered, returnToParent });
 }
 
 test('delivered quantity parsing handles compact amounts and skips zero or empty orders', () => {
@@ -41,6 +41,18 @@ test('auto sell collects on exhaustion and returns to listing, then completes wh
 	const result = await runAutoSell({ remote: game.remote, target, price: 45000, autoCollect: true, sleep: game.sleep });
 	assert.equal(result.listed, 2); assert.equal(result.collected, 128);
 	assert.equal(game.calls.filter(call => call.action === 'command' && call.text.startsWith('ah sell')).length, 2);
+	assert.equal(game.state.screen.gameplay, true);
+});
+
+test('auto sell closes order parent menus before returning to listing', async () => {
+	const game = setup(64, true);
+	const result = await runAutoSell({ remote: game.remote, target, price: 45000, autoCollect: true, sleep: game.sleep });
+	assert.equal(result.collected, 64);
+	assert.equal(result.listed, 1);
+	const listing = game.calls.findIndex(call => call.text === 'ah sell 45k');
+	assert.deepEqual(game.calls.slice(0, listing).filter(call => call.action === 'close-screen').map(call => call.title), [
+		'Orders -> Collect Items', 'Orders -> Edit Order', 'Orders -> Your Orders', 'Orders (Page 1)'
+	]);
 	assert.equal(game.state.screen.gameplay, true);
 });
 

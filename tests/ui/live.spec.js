@@ -8,7 +8,7 @@ test('browser uses same-port control and screenshot sockets without HTTP polling
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
-	await page.getByRole('button', { name: 'Enable controls', exact: true }).click();
+	await page.locator('.session-controls').getByRole('button', { name: 'Enable controls', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true })).toBeEnabled();
 	await page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true })).toHaveAttribute('aria-pressed', 'true');

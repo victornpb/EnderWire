@@ -19,7 +19,7 @@ test('container hover shows the complete in-game tooltip without selecting', asy
 	await expect(page.getByRole('tooltip')).not.toBeVisible();
 });
 
-test('Interact explains disabled controls and closed inventory, with recovery actions', async ({ page }) => {
+test('Interact explains disabled controls and closed inventory without shifting the board', async ({ page }) => {
 	const state = fixture(); state.enabled = false;
 	state.screen.interactive = false; state.screen.inventory = false;
 	const calls = [];
@@ -42,8 +42,12 @@ test('Interact explains disabled controls and closed inventory, with recovery ac
 	await expect(feedback).toContainText('Inventory is closed');
 	await slot.click();
 	expect(calls).toHaveLength(0);
-	await feedback.getByRole('button', { name: 'Open inventory', exact: true }).click();
+	await expect(feedback.getByRole('button')).toHaveCount(0);
+	const inventory = page.locator('.inventory-panel');
+	const inventoryTop = await inventory.evaluate(element => element.offsetTop);
+	await page.getByRole('button', { name: 'Open inventory', exact: true }).click();
 	await expect(feedback).not.toBeVisible();
+	expect(await inventory.evaluate(element => element.offsetTop)).toBe(inventoryTop);
 	await slot.click();
 	await expect.poll(() => calls.length).toBe(2);
 	expect(calls.map(call => call.action)).toEqual(['open-inventory', 'container-interact']);
@@ -163,6 +167,11 @@ test('inventory has a close button and Escape cancels the carried item through m
 	const calls = [];
 	await page.route('**/api/action', route => { calls.push(route.request().postDataJSON()); state.screen.interactive = false; state.screen.carried.count = 0; return route.fulfill({ json: { ok: true, state } }); });
 	await expect(page.getByRole('button', { name: 'Close inventory', exact: true })).toBeEnabled();
+	await page.getByRole('button', { name: 'Container', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Close inventory', exact: true })).toBeEnabled();
+	await expect(page.getByRole('group', { name: 'Armor, offhand and crafting slots' })).toBeVisible();
+	await expect(page.getByRole('group', { name: 'Backpack', exact: true })).toBeVisible();
+	await expect(page.getByRole('group', { name: 'Player inventory slots', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Cancel / close (Esc)', exact: true })).toBeEnabled();
 	await page.keyboard.press('Escape');
 	await expect.poll(() => calls[0]?.action).toBe('close-screen');

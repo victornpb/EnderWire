@@ -39,6 +39,8 @@ test('tap modes use distinct cursors and inventory cells touch', async ({ page }
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Close inventory', exact: true })).toBeVisible();
 	const slots = page.getByRole('group', { name: 'Backpack', exact: true }).getByRole('button');
+	await expect(page.getByRole('group', { name: 'Click mode' }).getByRole('button').first()).toHaveText('Interact');
+	await expect(page.getByRole('button', { name: 'Interact', exact: true })).toHaveAttribute('aria-pressed', 'true');
 	const cursors = new Set();
 	for (const mode of ['Inspect', 'Interact', 'Left click', 'Right click', 'Shift click']) {
 		await page.getByRole('button', { name: mode, exact: true }).first().click();

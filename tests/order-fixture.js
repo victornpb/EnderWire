@@ -1,6 +1,6 @@
 import { fixture } from './fixture.js';
 
-export function createOrderGame({ state = fixture(), delivered = 128 } = {}) {
+export function createOrderGame({ state = fixture(), delivered = 128, returnToParent = false } = {}) {
 	const calls = []; const delays = []; const listeners = new Set();
 	let available = delivered;
 	const empty = () => ({ itemId: 'minecraft:air', name: '', count: 0, tooltip: [], fingerprint: 'empty' });
@@ -48,7 +48,13 @@ export function createOrderGame({ state = fixture(), delivered = 128 } = {}) {
 				const slot = state.inventory.find(item => item.index < 36 && !item.count);
 				Object.assign(slot, state.screen.carried, { index: slot.index }); state.screen.carried = empty();
 			}
-			Object.assign(state.screen, { interactive: false, gameplay: true, inventory: true, title: 'Game', generation: state.screen.generation + 1 });
+			const parent = returnToParent && {
+				'Orders -> Collect Items': 'Orders -> Edit Order',
+				'Orders -> Edit Order': 'Orders -> Your Orders',
+				'Orders -> Your Orders': 'Orders (Page 1)'
+			}[state.screen.title];
+			if (parent) menu(parent);
+			else Object.assign(state.screen, { interactive: false, gameplay: true, inventory: true, title: 'Game', generation: state.screen.generation + 1 });
 		} else if (action === 'container-input') {
 			for (const click of fields.clicks) {
 				const source = state.screen.slots[click.slot];

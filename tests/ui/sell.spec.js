@@ -14,6 +14,11 @@ test.beforeEach(async ({ page }) => {
 	await page.getByRole('group', { name: 'Sell backpack', exact: true }).getByRole('button', { name: 'Slot 27: Deepslate, 64', exact: true }).click();
 });
 
+test('selectable Sell slots use the pointer cursor', async ({ page }) => {
+	const item = page.getByRole('group', { name: 'Sell backpack', exact: true }).getByRole('button', { name: 'Slot 27: Deepslate, 64', exact: true });
+	await expect(item).toHaveCSS('cursor', 'pointer');
+});
+
 test('Sell form calculates before/after tax prices and fits desktop and mobile', async ({ page }) => {
 	await expect(page.locator('.sell-status')).toContainText('Ready');
 	await expect(page.locator('.price-summary')).toContainText('$45K');

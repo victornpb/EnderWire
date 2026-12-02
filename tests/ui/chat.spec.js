@@ -102,3 +102,32 @@ test('chat follows new messages at its retained limit and leaves older history r
 	await expect(log).toContainText('New message while reading');
 	await expect(log.getByText('New message while reading', { exact: true })).not.toBeInViewport();
 });
+
+
+test('Minecraft colours override category colours and uncoloured runs use the native white default', async ({ page, request }) => {
+	const state = fixture(); state.enabled = true;
+	state.chat = [
+		{ id: 90001, time: Date.now(), kind: 'system', text: 'Native green then default white', textRich: [{ text: 'Native green', color: '#55ff55' }, { text: ' then default white' }] },
+		{ id: 90002, time: Date.now(), kind: 'overlay', text: 'Native action bar default', textRich: [{ text: 'Native action bar default' }] },
+		{ id: 90003, time: Date.now(), kind: 'system', text: 'Archived plain system message' }
+	];
+	await request.post('/__fixture', { data: { state } });
+	await page.goto('/'); await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	for (const full of [false, true]) {
+		if (full) await page.getByRole('button', { name: 'Chat', exact: true }).click();
+		const chat = page.getByRole('log', { name: 'Minecraft chat', exact: true });
+		await expect(chat.getByText('Native green', { exact: true })).toHaveCSS('color', 'rgb(85, 255, 85)');
+		await expect(chat.getByText('then default white', { exact: true })).toHaveCSS('color', 'rgb(255, 255, 255)');
+		await expect(chat.getByText('Native action bar default', { exact: true })).toHaveCSS('color', 'rgb(255, 255, 255)');
+		await expect(chat.getByText('Archived plain system message', { exact: true })).toHaveCSS('color', 'rgb(255, 255, 255)');
+		await expect(chat.locator('.message.event').first()).toHaveCSS('color', 'rgb(181, 181, 181)');
+	}
+	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	const { state: current } = await (await request.get('/__fixture')).json();
+	current.chat.push({ id: 90004, time: Date.now(), kind: 'system', text: 'Toast native green and white', textRich: [{ text: 'Toast native green', color: '#55ff55' }, { text: ' and white' }] });
+	await request.post('/__fixture', { data: { state: current } });
+	const overlay = page.getByRole('log', { name: 'New messages', exact: true });
+	await expect(overlay.getByText('Toast native green', { exact: true })).toHaveCSS('color', 'rgb(85, 255, 85)');
+	await expect(overlay.getByText('and white', { exact: true })).toHaveCSS('color', 'rgb(255, 255, 255)');
+});

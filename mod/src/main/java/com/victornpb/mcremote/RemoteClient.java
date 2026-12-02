@@ -1,0 +1,776 @@
+package com.victornpb.mcremote;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.blaze3d.platform.InputConstants;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.scores.DisplaySlot;
+import net.minecraft.world.scores.PlayerScoreEntry;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.numbers.StyledFormat;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.ArrayDeque;
+import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class RemoteClient implements ClientModInitializer {
+	private static final Gson JSON = new Gson();
+	private final Properties branding = new Properties();
+	private Logger logger;
+	private HttpServer server;
+	private java.util.concurrent.ExecutorService workers;
+	private String token;
+	private int port;
+	private volatile String snapshot = "{\"connected\":false}";
+	private final AtomicBoolean enabled = new AtomicBoolean(false);
+	private final AtomicBoolean busy = new AtomicBoolean(false);
+	private final AtomicLong controlEpoch = new AtomicLong();
+	private final ArrayDeque<JsonObject> messages = new ArrayDeque<>();
+	private final LinkedHashSet<String> requestIds = new LinkedHashSet<>();
+	private String session = UUID.randomUUID().toString();
+	private Object connection;
+	private Object level;
+	private Object player;
+	private Object menuIdentity;
+	private Object screenIdentity;
+	private long screenGeneration;
+	private long lastSnapshot;
+	private long messageId;
+	private long stateSequence;
+	private String publishedState;
+	private String actionError = "";
+	private StackIdentity stackIdentity;
+	private final ItemIcons icons = new ItemIcons();
+	private String iconError = "";
+	private final RemoteInput remoteInput = new RemoteInput();
+	private final GamePreview preview = new GamePreview();
+	private PushStream stateStream;
+	private BinaryFrames frameStream;
+
+	private StackIdentity stackIdentity() {
+		if (stackIdentity == null) stackIdentity = new StackIdentity();
+		return stackIdentity;
+	}
+
+	private synchronized PushStream events() {
+		if (stateStream == null) stateStream = new PushStream();
+		return stateStream;
+	}
+
+	private synchronized BinaryFrames frames() {
+		if (frameStream == null) frameStream = new BinaryFrames();
+		return frameStream;
+	}
+
+	private synchronized void publishState() {
+		var data = JsonParser.parseString(snapshot).getAsJsonObject();
+		data.addProperty("enabled", enabled.get());
+		data.addProperty("controlEpoch", controlEpoch.get());
+		data.remove("capturedAt");
+		var sequence = data.remove("sequence");
+		String semantic = data.toString();
+		if (semantic.equals(publishedState)) return;
+		publishedState = semantic;
+		data.add("sequence", sequence);
+		events().publish(data.toString());
+	}
+
+	@Override
+	public void onInitializeClient() {
+		try {
+			try (var input = getClass().getResourceAsStream("/app.properties")) {
+				if (input == null) throw new IOException("Missing application metadata");
+				branding.load(input);
+			}
+			logger = LoggerFactory.getLogger(branding.getProperty("__APP_SLUG_NAME__"));
+			var path = FabricLoader.getInstance().getConfigDir().resolve(branding.getProperty("__APP_SLUG_NAME__") + ".json");
+			JsonObject config;
+			if (Files.exists(path)) {
+				config = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+			} else {
+				byte[] secret = new byte[32];
+				new SecureRandom().nextBytes(secret);
+				config = new JsonObject();
+				config.addProperty("port", 25576);
+				config.addProperty("token", HexFormat.of().formatHex(secret));
+				Files.createDirectories(path.getParent());
+				Files.writeString(path, JSON.toJson(config));
+				try { Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------")); }
+				catch (UnsupportedOperationException ignored) { }
+			}
+			token = string(config, "token");
+			if (token.length() < 32) throw new IllegalArgumentException("Bridge token must contain at least 32 characters");
+			port = integer(config, "port", 1024, 65535);
+			ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+			ClientReceiveMessageEvents.CHAT.register((message, signed, sender, type, time) -> addMessage("chat", message));
+			ClientReceiveMessageEvents.GAME.register((message, overlay) -> addMessage(overlay ? "overlay" : "system", message));
+			ClientLifecycleEvents.CLIENT_STOPPING.register(client -> close());
+			startHttp();
+			if (FabricLoader.getInstance().isModLoaded("hotwire")) {
+				// Optional lifecycle integration releases the listening port before a live disable or update.
+				try {
+					Class<?> apiType = Class.forName("dev.moon.hotwire.api.HotwireApi");
+					Class<?> listenerType = Class.forName("dev.moon.hotwire.api.ModLifecycleListener");
+					Object api = apiType.getMethod("getInstance").invoke(null);
+					String slug = branding.getProperty("__APP_SLUG_NAME__");
+					Object listener = java.lang.reflect.Proxy.newProxyInstance(listenerType.getClassLoader(), new Class<?>[] { listenerType }, (proxy, method, args) -> {
+						if (method.getName().equals("toString")) return slug + " lifecycle";
+						if (method.getName().equals("hashCode")) return System.identityHashCode(proxy);
+						if (method.getName().equals("equals")) return proxy == args[0];
+						if (args != null && args.length > 0 && args[0] instanceof java.util.List<?> ids && ids.contains(slug)) {
+							if (method.getName().equals("prepareOff")) close();
+							if (method.getName().equals("finishOn") && server == null) startHttp();
+						}
+						return null;
+					});
+					apiType.getMethod("addLifecycleListener", String.class, listenerType).invoke(api, slug, listener);
+				} catch (ReflectiveOperationException error) {
+					logger.warn("Hotwire lifecycle integration is unavailable; use a full restart to unload the bridge", error);
+				}
+			}
+			logger.info("{} bridge listening on 127.0.0.1:{}; remote actions start disabled", branding.getProperty("__APP_NAME__"), port);
+		} catch (Exception error) {
+			close();
+			throw new IllegalStateException("Remote bridge could not start", error);
+		}
+	}
+
+	private void startHttp() throws IOException {
+		server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 8);
+		workers = Executors.newVirtualThreadPerTaskExecutor();
+		server.setExecutor(workers);
+		server.createContext("/", this::handle);
+		server.start();
+	}
+
+	public void close() {
+		enabled.set(false);
+		controlEpoch.incrementAndGet();
+		if (server != null) { server.stop(0); server = null; }
+		if (workers != null) workers.shutdownNow();
+		if (stateStream != null) { stateStream.close(); stateStream = null; }
+		publishedState = null;
+		if (frameStream != null) { frameStream.close(); frameStream = null; }
+		connection = null;
+		level = null;
+		player = null;
+		menuIdentity = null;
+		screenIdentity = null;
+		messages.clear();
+		icons.close();
+		stackIdentity().clear();
+		remoteInput.release(Minecraft.getInstance());
+		preview.close();
+	}
+
+	private static JsonArray textRuns(Component message) {
+		var runs = new JsonArray();
+		var previous = new net.minecraft.network.chat.Style[] { null };
+		var current = new JsonObject[] { null };
+		message.getVisualOrderText().accept((index, style, codePoint) -> {
+			if (!style.equals(previous[0])) {
+				var run = new JsonObject();
+				run.addProperty("text", "");
+				if (style.getColor() != null) run.addProperty("color", String.format("#%06x", style.getColor().getValue()));
+				run.addProperty("bold", style.isBold());
+				run.addProperty("italic", style.isItalic());
+				run.addProperty("underlined", style.isUnderlined());
+				run.addProperty("strikethrough", style.isStrikethrough());
+				runs.add(run); current[0] = run; previous[0] = style;
+			}
+			current[0].addProperty("text", current[0].get("text").getAsString() + Character.toString(codePoint));
+			return true;
+		});
+		return runs;
+	}
+
+	private void addMessage(String kind, Component message) {
+		var entry = new JsonObject();
+		entry.addProperty("id", ++messageId);
+		entry.addProperty("time", System.currentTimeMillis());
+		entry.addProperty("kind", kind);
+		entry.addProperty("text", message.getString());
+		entry.add("textRich", textRuns(message));
+		messages.addLast(entry);
+		while (messages.size() > 200) messages.removeFirst();
+	}
+
+	private void tick(Minecraft client) {
+		remoteInput.tick(client, enabled.get() && connection == client.getConnection() && level == client.level && player == client.player);
+		if (connection != client.getConnection() || level != client.level || player != client.player) {
+			connection = client.getConnection();
+			level = client.level;
+			player = client.player;
+			session = UUID.randomUUID().toString();
+			stackIdentity().clear();
+			enabled.set(false);
+			controlEpoch.incrementAndGet();
+			remoteInput.release(client);
+			preview.reset();
+			messages.clear();
+			menuIdentity = null;
+			screenIdentity = null;
+		}
+		try { preview.tick(client, session, frames().active(), data -> frames().publish(data)); }
+		catch (RuntimeException error) { logger.error("Game preview capture failed", error); }
+		if (System.nanoTime() - lastSnapshot < 200_000_000L) return;
+		lastSnapshot = System.nanoTime();
+		try {
+			snapshot = JSON.toJson(capture(client));
+			actionError = "";
+		} catch (Exception error) {
+			enabled.set(false);
+			controlEpoch.incrementAndGet();
+			snapshot = "{\"connected\":false,\"error\":\"State capture failed; controls disabled\"}";
+			if (!error.toString().equals(actionError)) logger.error("State capture failed", error);
+			actionError = error.toString();
+		}
+		try { icons.renderPending(client, branding.getProperty("__APP_SLUG_NAME__")); iconError = ""; }
+		catch (RuntimeException error) {
+			if (!error.toString().equals(iconError)) logger.error("Item icon rendering failed", error);
+			iconError = error.toString();
+		}
+		publishState();
+	}
+
+	private JsonObject item(Minecraft client, ItemStack stack) {
+		var data = new JsonObject();
+		data.addProperty("itemId", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+		data.addProperty("count", stack.getCount());
+		data.addProperty("stackKey", stackIdentity().key(stack));
+		data.addProperty("maxStackSize", stack.getMaxStackSize());
+		data.addProperty("name", stack.isEmpty() ? "" : stack.getHoverName().getString());
+		data.addProperty("fingerprint", digest(stack.getItem() + ":" + stack.getCount() + ":" + stack.getComponents()));
+		String iconKey = digest(stack.getItem() + ":" + stack.getComponents());
+		data.addProperty("iconKey", iconKey);
+		icons.request(iconKey, stack);
+		var tooltip = new JsonArray();
+		var richTooltip = new JsonArray();
+		if (!stack.isEmpty()) {
+			for (var line : stack.getTooltipLines(Item.TooltipContext.of(client.level), client.player, TooltipFlag.NORMAL)) {
+				tooltip.add(line.getString());
+				richTooltip.add(textRuns(line));
+			}
+		}
+		data.add("tooltip", tooltip);
+		data.add("tooltipRich", richTooltip);
+		return data;
+	}
+
+	private JsonObject capture(Minecraft client) {
+		var data = new JsonObject();
+		boolean connected = client.player != null && client.level != null && client.getConnection() != null;
+		data.addProperty("connected", connected);
+		data.addProperty("session", session);
+		data.addProperty("capturedAt", System.currentTimeMillis());
+		data.addProperty("name", branding.getProperty("__APP_NAME__"));
+		data.addProperty("version", branding.getProperty("__APP_VERSION__"));
+		data.addProperty("protocolVersion", 10);
+		data.add("capabilities", BridgeCapabilities.snapshot(client));
+		data.addProperty("sequence", ++stateSequence);
+		data.addProperty("paused", client.gui.screen() != null && client.gui.screen().isPauseScreen());
+		data.addProperty("worldPaused", client.isPaused());
+		data.addProperty("multiplayer", !client.hasSingleplayerServer());
+		var chat = new JsonArray();
+		messages.forEach(chat::add);
+		data.add("chat", chat);
+		if (!connected) return data;
+		var currentPlayer = client.player;
+		var stats = new JsonObject();
+		stats.addProperty("name", currentPlayer.getName().getString());
+		stats.addProperty("health", currentPlayer.getHealth());
+		stats.addProperty("maxHealth", currentPlayer.getMaxHealth());
+		stats.addProperty("food", currentPlayer.getFoodData().getFoodLevel());
+		stats.addProperty("level", currentPlayer.experienceLevel);
+		stats.addProperty("xpProgress", currentPlayer.experienceProgress);
+		stats.addProperty("armor", currentPlayer.getArmorValue());
+		stats.addProperty("absorption", currentPlayer.getAbsorptionAmount());
+		stats.addProperty("air", currentPlayer.getAirSupply());
+		stats.addProperty("maxAir", currentPlayer.getMaxAirSupply());
+		stats.addProperty("underwater", currentPlayer.isUnderWater());
+		stats.addProperty("onFire", currentPlayer.isOnFire());
+		stats.addProperty("freezing", currentPlayer.isFullyFrozen());
+		stats.addProperty("sprinting", currentPlayer.isSprinting());
+		stats.addProperty("sneaking", currentPlayer.isCrouching());
+		stats.addProperty("swimming", currentPlayer.isSwimming());
+		stats.addProperty("gliding", currentPlayer.isFallFlying());
+		stats.addProperty("blocking", currentPlayer.isBlocking());
+		var effects = new JsonArray();
+		for (var effect : currentPlayer.getActiveEffects()) {
+			var entry = new JsonObject();
+			entry.addProperty("id", BuiltInRegistries.MOB_EFFECT.getKey(effect.getEffect().value()).toString());
+			entry.addProperty("name", effect.getEffect().value().getDisplayName().getString());
+			entry.addProperty("amplifier", effect.getAmplifier());
+			entry.addProperty("durationTicks", effect.getDuration());
+			entry.addProperty("infinite", effect.isInfiniteDuration());
+			effects.add(entry);
+		}
+		stats.add("effects", effects);
+		stats.addProperty("x", currentPlayer.getX());
+		stats.addProperty("y", currentPlayer.getY());
+		stats.addProperty("z", currentPlayer.getZ());
+		stats.addProperty("dimension", client.level.dimension().identifier().toString());
+		stats.addProperty("selectedSlot", currentPlayer.getInventory().getSelectedSlot());
+		data.add("player", stats);
+		stats.addProperty("yaw", currentPlayer.getYRot());
+		stats.addProperty("pitch", currentPlayer.getXRot());
+		data.add("input", remoteInput.snapshot());
+		var target = new JsonObject();
+		target.addProperty("type", "miss");
+		if (client.hitResult instanceof BlockHitResult hit && hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK) {
+			var block = client.level.getBlockState(hit.getBlockPos()).getBlock();
+			target.addProperty("type", "block");
+			target.addProperty("name", block.getName().getString());
+			target.addProperty("id", BuiltInRegistries.BLOCK.getKey(block).toString());
+			target.addProperty("x", hit.getBlockPos().getX());
+			target.addProperty("y", hit.getBlockPos().getY());
+			target.addProperty("z", hit.getBlockPos().getZ());
+		} else if (client.hitResult instanceof EntityHitResult hit) {
+			target.addProperty("type", "entity");
+			target.addProperty("name", hit.getEntity().getName().getString());
+			target.addProperty("id", hit.getEntity().getUUID().toString());
+		}
+		data.add("target", target);
+		var scoreboard = client.level.getScoreboard();
+		var team = scoreboard.getPlayersTeam(currentPlayer.getScoreboardName());
+		var objective = team != null && team.getColor().isPresent() ? scoreboard.getDisplayObjective(team.getColor().get().displaySlot()) : null;
+		if (objective == null) objective = scoreboard.getDisplayObjective(DisplaySlot.SIDEBAR);
+		var sidebar = new JsonObject();
+		var lines = new JsonArray();
+		if (objective != null) {
+			sidebar.addProperty("title", objective.getDisplayName().getString());
+			var format = objective.numberFormatOrDefault(StyledFormat.SIDEBAR_DEFAULT);
+			scoreboard.listPlayerScores(objective).stream().filter(entry -> !entry.isHidden())
+				.sorted(java.util.Comparator.comparingInt(PlayerScoreEntry::value).reversed().thenComparing(PlayerScoreEntry::owner, String.CASE_INSENSITIVE_ORDER)).limit(15)
+				.forEach(entry -> {
+					var line = new JsonObject();
+					line.addProperty("text", PlayerTeam.formatNameForTeam(scoreboard.getPlayersTeam(entry.owner()), entry.ownerName()).getString());
+					line.addProperty("value", entry.formatValue(format).getString());
+					lines.add(line);
+				});
+		} else sidebar.addProperty("title", "Scoreboard");
+		sidebar.add("lines", lines);
+		data.add("scoreboard", sidebar);
+		var inventory = new JsonArray();
+		for (int index = 0; index < currentPlayer.getInventory().getContainerSize(); index++) {
+			var entry = item(client, currentPlayer.getInventory().getItem(index));
+			entry.addProperty("index", index);
+			if (index < 9) entry.addProperty("hotbarIndex", index);
+			for (int slotIndex = 0; slotIndex < currentPlayer.containerMenu.slots.size(); slotIndex++) {
+				var slot = currentPlayer.containerMenu.slots.get(slotIndex);
+				if (slot.container == currentPlayer.getInventory() && slot.getContainerSlot() == index) { entry.addProperty("slot", slotIndex); break; }
+			}
+			inventory.add(entry);
+		}
+		data.add("inventory", inventory);
+		var inventoryTop = new JsonArray();
+		for (int index = 0; index < currentPlayer.inventoryMenu.slots.size(); index++) {
+			if (index >= InventoryMenu.INV_SLOT_START && index != InventoryMenu.SHIELD_SLOT) continue;
+			var slot = currentPlayer.inventoryMenu.getSlot(index);
+			var entry = item(client, slot.getItem());
+			entry.addProperty("index", index);
+			if (currentPlayer.containerMenu == currentPlayer.inventoryMenu) entry.addProperty("slot", index);
+			entry.addProperty("x", slot.x);
+			entry.addProperty("y", slot.y);
+			if (index == InventoryMenu.RESULT_SLOT) entry.addProperty("role", "craft-result");
+			else if (index >= InventoryMenu.CRAFT_SLOT_START && index < InventoryMenu.CRAFT_SLOT_END) entry.addProperty("role", "craft-input");
+			else entry.addProperty("role", Inventory.EQUIPMENT_SLOT_MAPPING.get(slot.getContainerSlot()).getName());
+			inventoryTop.add(entry);
+		}
+		data.add("inventoryTop", inventoryTop);
+		AbstractContainerMenu menu = currentPlayer.containerMenu;
+		Screen screen = client.gui.screen();
+		if (menuIdentity != menu || screenIdentity != screen) {
+			menuIdentity = menu;
+			screenIdentity = screen;
+			screenGeneration++;
+		}
+		boolean interactive = screen instanceof AbstractContainerScreen<?> handled && handled.getMenu() == menu;
+		var view = new JsonObject();
+		view.addProperty("generation", screenGeneration);
+		view.addProperty("title", screen == null ? "Game" : screen.getTitle().getString());
+		view.addProperty("interactive", interactive);
+		view.addProperty("gameplay", screen == null);
+		view.addProperty("inventory", menu == currentPlayer.inventoryMenu);
+		view.addProperty("containerId", menu.containerId);
+		view.addProperty("stateId", menu.getStateId());
+		view.add("carried", item(client, menu.getCarried()));
+		var slots = new JsonArray();
+		if (interactive) {
+			for (int index = 0; index < menu.slots.size(); index++) {
+				var slot = menu.slots.get(index);
+				var entry = item(client, slot.getItem());
+				entry.addProperty("slot", index);
+				entry.addProperty("x", slot.x);
+				entry.addProperty("y", slot.y);
+				entry.addProperty("active", slot.isActive());
+				entry.addProperty("playerInventory", slot.container == currentPlayer.getInventory());
+				if (slot.container == currentPlayer.getInventory()) entry.addProperty("inventoryIndex", slot.getContainerSlot());
+				if (slot.container == currentPlayer.getInventory() && slot.getContainerSlot() < 9) entry.addProperty("hotbarIndex", slot.getContainerSlot());
+				slots.add(entry);
+			}
+		}
+		view.add("slots", slots);
+		var buttons = new JsonArray();
+		if (interactive) {
+			var children = screen.children();
+			for (int index = 0; index < children.size(); index++) {
+				if (children.get(index) instanceof AbstractButton button && button.visible) {
+					var entry = new JsonObject();
+					entry.addProperty("id", index);
+					entry.addProperty("label", button.getMessage().getString());
+					entry.addProperty("active", button.active);
+					buttons.add(entry);
+				}
+			}
+		}
+		view.add("buttons", buttons);
+		data.add("screen", view);
+		data.add("icons", icons.snapshot());
+		// Include carried items, item components and screen identity so a stale click cannot target a new listing.
+		data.addProperty("revision", digest(session + view + inventory.toString() + stats.get("selectedSlot")));
+		return data;
+	}
+
+	private void handle(HttpExchange exchange) throws IOException {
+		try {
+			var authorization = exchange.getRequestHeaders().getFirst("Authorization");
+			if (authorization == null || !MessageDigest.isEqual(authorization.getBytes(StandardCharsets.UTF_8), ("Bearer " + token).getBytes(StandardCharsets.UTF_8))) {
+				reply(exchange, 401, failure("Unauthorized"));
+				return;
+			}
+			String path = exchange.getRequestURI().getPath();
+			String method = exchange.getRequestMethod();
+			if (method.equals("GET") && (path.equals("/events") || path.equals("/frames"))) {
+				if (path.equals("/events")) publishState();
+				if (path.equals("/frames")) frames().serve(exchange);
+				else events().serve(exchange);
+				return;
+			}
+			if (path.equals("/capabilities") && method.equals("GET")) {
+				var data = JsonParser.parseString(snapshot).getAsJsonObject().getAsJsonObject("capabilities");
+				if (data == null) { reply(exchange, 503, failure("Client is initializing")); return; }
+				reply(exchange, 200, data); return;
+			}
+			if (path.equals("/state") && method.equals("GET")) {
+				var data = JsonParser.parseString(snapshot).getAsJsonObject();
+				data.addProperty("enabled", enabled.get());
+				data.addProperty("controlEpoch", controlEpoch.get());
+				reply(exchange, 200, data);
+				return;
+			}
+			if (path.equals("/preview") && method.equals("POST")) {
+				byte[] bytes = exchange.getRequestBody().readNBytes(1025);
+				if (bytes.length > 1024) throw new IllegalArgumentException("Preview configuration too large");
+				var request = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+				preview.configure(integer(request, "fps", 1, 20));
+				reply(exchange, 200, success());
+				return;
+			}
+			if (path.equals("/stop") && method.equals("POST")) {
+				enabled.set(false);
+				controlEpoch.incrementAndGet();
+				Minecraft.getInstance().execute(() -> remoteInput.release(Minecraft.getInstance()));
+				publishState();
+				reply(exchange, 200, success());
+				return;
+			}
+			if (!method.equals("POST") || !(path.equals("/action") || path.equals("/enable"))) {
+				reply(exchange, 404, failure("Unknown endpoint"));
+				return;
+			}
+			byte[] bytes = exchange.getRequestBody().readNBytes(65_537);
+			if (bytes.length > 65_536) throw new IllegalArgumentException("Request too large");
+			var request = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+			boolean inputRequest = path.equals("/action") && string(request, "action").equals("input");
+			boolean quickRequest = path.equals("/action") && java.util.Set.of("close-screen", "select-hotbar").contains(string(request, "action"));
+			if (!inputRequest && !quickRequest && !busy.compareAndSet(false, true)) {
+				reply(exchange, 409, failure("An action is already pending"));
+				return;
+			}
+			var result = new CompletableFuture<JsonObject>();
+			var phase = new AtomicInteger(0);
+			long deadline = System.nanoTime() + (inputRequest ? 500_000_000L : 2_000_000_000L);
+			long epoch = controlEpoch.get();
+			Minecraft.getInstance().execute(() -> {
+				try {
+					if (!phase.compareAndSet(0, 1) || System.nanoTime() > deadline) {
+						result.complete(failure("Action expired before execution"));
+						return;
+					}
+					if (controlEpoch.get() != epoch) throw new IllegalArgumentException("Controls changed; refresh state");
+					result.complete(perform(Minecraft.getInstance(), path, request));
+					publishState();
+				} catch (Exception error) {
+					result.complete(failure(error instanceof IllegalArgumentException ? error.getMessage() : "Client action failed"));
+					if (!(error instanceof IllegalArgumentException)) logger.error("Client action failed", error);
+				} finally {
+					if (!inputRequest && !quickRequest) busy.set(false);
+				}
+			});
+			try {
+				var response = result.get(2500, TimeUnit.MILLISECONDS);
+				reply(exchange, response.has("error") ? 409 : 200, response);
+			} catch (Exception error) {
+				boolean canceled = phase.compareAndSet(0, 2);
+				reply(exchange, 504, failure(canceled ? "Action canceled before execution" : "Action outcome unknown; inspect state before continuing"));
+			}
+		} catch (IllegalArgumentException | IllegalStateException | com.google.gson.JsonParseException error) {
+			reply(exchange, 400, failure("Invalid request: " + error.getMessage()));
+		} finally {
+			exchange.close();
+		}
+	}
+
+	private JsonObject perform(Minecraft client, String path, JsonObject request) {
+		if (client.player == null || client.level == null || client.getConnection() == null || connection != client.getConnection() || level != client.level || player != client.player) {
+			throw new IllegalArgumentException("Player session changed or disconnected");
+		}
+		if (!session.equals(string(request, "session"))) throw new IllegalArgumentException("Player session changed");
+		if (number(request, "controlEpoch") != controlEpoch.get()) throw new IllegalArgumentException("Controls changed; refresh state");
+		String id = string(request, "id");
+		try { UUID.fromString(id); } catch (Exception error) { throw new IllegalArgumentException("id must be a UUID"); }
+		if (!requestIds.add(id)) throw new IllegalArgumentException("Duplicate action rejected");
+		while (requestIds.size() > 2048) requestIds.removeFirst();
+		if (path.equals("/enable")) {
+			enabled.set(true);
+			return success();
+		}
+		if (!enabled.get()) throw new IllegalArgumentException("Remote actions are disabled");
+		String action = string(request, "action");
+		if (action.equals("input")) {
+			String controller = string(request, "controller");
+			try { UUID.fromString(controller); } catch (IllegalArgumentException error) { throw new IllegalArgumentException("controller must be a UUID"); }
+			long sequence = number(request, "sequence");
+			if (sequence < 0 || sequence > 9_007_199_254_740_991L) throw new IllegalArgumentException("sequence is out of range");
+			int lease = integer(request, "leaseMs", 100, 500);
+			var controls = request.get("controls");
+			if (controls == null || !controls.isJsonArray() || controls.getAsJsonArray().size() > 32) throw new IllegalArgumentException("controls must be an array of at most 32 binding IDs");
+			var requested = new java.util.LinkedHashSet<String>();
+			for (var control : controls.getAsJsonArray()) {
+				if (!control.isJsonPrimitive() || !control.getAsJsonPrimitive().isString() || control.getAsString().isEmpty() || control.getAsString().length() > 128 || !requested.add(control.getAsString())) throw new IllegalArgumentException("Unknown or duplicate input control");
+			}
+			if (request.has("expect")) ActionGuards.check(capture(client), request.get("expect"));
+			remoteInput.update(client, controller, sequence, requested, lease, decimal(request, "yawDelta", -180, 180), decimal(request, "pitchDelta", -90, 90));
+			snapshot = JSON.toJson(capture(client));
+			return success();
+		}
+		boolean desktop = action.equals("container-input");
+		boolean quick = action.equals("close-screen") || action.equals("select-hotbar") || action.equals("key-press");
+		var fresh = capture(client);
+		if (request.has("expect")) ActionGuards.check(fresh, request.get("expect"));
+		else if (!quick && !string(fresh, "revision").equals(string(request, "revision"))) throw new IllegalArgumentException("Screen or inventory changed; review the latest state");
+		var currentPlayer = client.player;
+		var menu = currentPlayer.containerMenu;
+		switch (action) {
+			case "container-input" -> {
+				if (!(client.gui.screen() instanceof AbstractContainerScreen<?> handled) || handled.getMenu() != menu || client.gameMode == null) throw new IllegalArgumentException("No interactive container is open");
+				var raw = request.get("clicks");
+				if (raw == null || !raw.isJsonArray() || raw.getAsJsonArray().size() > 128) throw new IllegalArgumentException("clicks must contain at most 128 native inputs");
+				var slots = new java.util.ArrayList<Integer>();
+				var buttons = new java.util.ArrayList<Integer>();
+				var inputs = new java.util.ArrayList<ContainerInput>();
+				// Validate the complete batch before invoking any native method.
+				for (var element : raw.getAsJsonArray()) {
+					if (!element.isJsonObject()) throw new IllegalArgumentException("Invalid container input");
+					var click = element.getAsJsonObject();
+					int slot = integer(click, "slot", -999, menu.slots.size() - 1);
+					if (slot < 0 && slot != -999 || slot >= 0 && !menu.getSlot(slot).isActive()) throw new IllegalArgumentException("Invalid or inactive slot");
+					ContainerInput input;
+					try { input = ContainerInput.valueOf(string(click, "input")); }
+					catch (IllegalArgumentException error) { throw new IllegalArgumentException("Unknown native container input"); }
+					int button = integer(click, "button", 0, 40);
+					boolean valid = switch (input) {
+						case PICKUP, QUICK_MOVE, THROW, PICKUP_ALL -> button <= 1;
+						case SWAP -> button <= 8 || button == 40;
+						case CLONE -> button == 2;
+						case QUICK_CRAFT -> button <= 10 && AbstractContainerMenu.getQuickcraftHeader(button) <= 2 && AbstractContainerMenu.getQuickcraftType(button) <= 2;
+					};
+					if (!valid) throw new IllegalArgumentException("Invalid button for native container input");
+					slots.add(slot); buttons.add(button); inputs.add(input);
+				}
+				for (int index = 0; index < slots.size(); index++) {
+					if (currentPlayer.containerMenu != menu || client.gui.screen() != handled) break;
+					client.gameMode.handleContainerInput(menu.containerId, slots.get(index), buttons.get(index), inputs.get(index), currentPlayer);
+				}
+			}
+			case "key-press" -> {
+				if (client.gui.screen() != null) throw new IllegalArgumentException("Key presses require the game view");
+				String binding = string(request, "binding");
+				net.minecraft.client.KeyMapping found = null;
+				for (var mapping : client.options.keyMappings) if (mapping.getName().equals(binding)) { found = mapping; break; }
+				if (found == null || found.isUnbound()) throw new IllegalArgumentException("Binding is unavailable or unbound");
+				net.minecraft.client.KeyMapping.click(InputConstants.getKey(found.saveString()));
+			}
+			case "chat", "command" -> {
+				String text = string(request, "text");
+				if (text.isBlank() || text.length() > 256 || text.chars().anyMatch(character -> character < 32 || character == 127 || character == 167)) throw new IllegalArgumentException("Text must be 1-256 characters without control codes");
+				if (action.equals("command")) {
+					if (text.startsWith("/")) throw new IllegalArgumentException("Command text must omit the leading slash");
+					client.getConnection().sendCommand(text);
+				} else {
+					if (text.startsWith("/")) throw new IllegalArgumentException("Use the command action for slash commands");
+					client.getConnection().sendChat(text);
+				}
+			}
+			case "open-inventory" -> {
+				if ((client.gui.screen() != null && !client.gui.screen().isPauseScreen()) || menu != currentPlayer.inventoryMenu) throw new IllegalArgumentException("Close the current screen first");
+				client.gui.setScreen(new InventoryScreen(currentPlayer));
+			}
+			case "pause-game" -> {
+				if (client.gui.screen() != null) throw new IllegalArgumentException("Close the current screen before pausing");
+				client.pauseGame(false);
+			}
+			case "resume-game" -> {
+				if (client.gui.screen() == null || !client.gui.screen().isPauseScreen()) throw new IllegalArgumentException("The pause menu is not open");
+				client.gui.setScreen(null);
+			}
+			case "close-screen" -> {
+				if (!(client.gui.screen() instanceof AbstractContainerScreen<?>)) throw new IllegalArgumentException("No container screen is open");
+				currentPlayer.closeContainer();
+			}
+			case "select-hotbar" -> currentPlayer.getInventory().setSelectedSlot(integer(request, "slot", 0, 8));
+			case "press-button" -> {
+				if (!(client.gui.screen() instanceof AbstractContainerScreen<?>)) throw new IllegalArgumentException("No container screen is open");
+				int index = integer(request, "button", 0, client.gui.screen().children().size() - 1);
+				if (!(client.gui.screen().children().get(index) instanceof AbstractButton button) || !button.active || !button.visible) throw new IllegalArgumentException("Button is unavailable");
+				if (!button.getMessage().getString().equals(string(request, "label"))) throw new IllegalArgumentException("Button changed");
+				button.onPress(new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0));
+			}
+			default -> throw new IllegalArgumentException("Unknown action");
+		}
+		var after = capture(client);
+		snapshot = JSON.toJson(after);
+		var response = success();
+		response.addProperty("id", id);
+		response.addProperty("status", "dispatched");
+		after.addProperty("enabled", enabled.get());
+		after.addProperty("controlEpoch", controlEpoch.get());
+		response.add("state", after);
+		if (desktop) {
+			var carriedChange = new JsonObject();
+			carriedChange.add("before", fresh.getAsJsonObject("screen").getAsJsonObject("carried").get("fingerprint"));
+			carriedChange.add("after", after.getAsJsonObject("screen").getAsJsonObject("carried").get("fingerprint"));
+			response.add("carriedChange", carriedChange);
+			var changes = new JsonArray();
+			var oldSlots = fresh.getAsJsonObject("screen").getAsJsonArray("slots");
+			var newSlots = after.getAsJsonObject("screen").getAsJsonArray("slots");
+			if (fresh.getAsJsonObject("screen").get("generation").equals(after.getAsJsonObject("screen").get("generation"))) {
+				for (int index = 0; index < Math.min(oldSlots.size(), newSlots.size()); index++) {
+					var beforeItem = oldSlots.get(index).getAsJsonObject();
+					var afterItem = newSlots.get(index).getAsJsonObject();
+					if (!beforeItem.get("fingerprint").equals(afterItem.get("fingerprint"))) {
+						var change = new JsonObject();
+						change.addProperty("slot", index);
+						change.add("before", beforeItem.get("fingerprint"));
+						change.add("after", afterItem.get("fingerprint"));
+						changes.add(change);
+					}
+				}
+			}
+			response.add("changes", changes);
+		}
+		return response;
+	}
+
+	private static String string(JsonObject object, String key) {
+		JsonElement value = object.get(key);
+		if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) throw new IllegalArgumentException(key + " must be a string");
+		return value.getAsString();
+	}
+
+	private static long number(JsonObject object, String key) {
+		JsonElement value = object.get(key);
+		if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) throw new IllegalArgumentException(key + " must be an integer");
+		try { return value.getAsBigDecimal().longValueExact(); }
+		catch (ArithmeticException error) { throw new IllegalArgumentException(key + " must be an integer"); }
+	}
+
+	private static int integer(JsonObject object, String key, int min, int max) {
+		long value = number(object, key);
+		if (value < min || value > max) throw new IllegalArgumentException(key + " is out of range");
+		return (int) value;
+	}
+
+	private static double decimal(JsonObject object, String key, double min, double max) {
+		JsonElement value = object.get(key);
+		if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) throw new IllegalArgumentException(key + " must be a number");
+		double number = value.getAsDouble();
+		if (!Double.isFinite(number) || number < min || number > max) throw new IllegalArgumentException(key + " is out of range");
+		return number;
+	}
+
+	private static boolean bool(JsonObject object, String key) {
+		var value = object.get(key);
+		if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) throw new IllegalArgumentException(key + " must be a boolean");
+		return value.getAsBoolean();
+	}
+
+	private static String digest(String value) {
+		try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }
+		catch (java.security.NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
+	}
+
+	private static JsonObject success() {
+		var response = new JsonObject();
+		response.addProperty("ok", true);
+		return response;
+	}
+
+	private static JsonObject failure(String message) {
+		var response = new JsonObject();
+		response.addProperty("error", message);
+		return response;
+	}
+
+	private static void reply(HttpExchange exchange, int status, JsonObject response) throws IOException {
+		byte[] body = JSON.toJson(response).getBytes(StandardCharsets.UTF_8);
+		exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+		exchange.getResponseHeaders().set("Cache-Control", "no-store");
+		exchange.sendResponseHeaders(status, body.length);
+		exchange.getResponseBody().write(body);
+	}
+}

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+AGENT=1 npm version patch --no-git-tag-version
+git add package.json package-lock.json

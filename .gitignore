@@ -1,0 +1,11 @@
+node_modules/
+app/dist/
+mod/.gradle/
+mod/build/
+.env
+.local/
+.build/tools/
+test-results/
+playwright-report/
+*.log
+.DS_Store

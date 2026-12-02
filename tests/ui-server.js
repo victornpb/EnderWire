@@ -1,0 +1,72 @@
+import { createMarketStore } from '../api/market-store.js';
+import { createMarketGame } from './market-fixture.js';
+import { createOrderGame } from './order-fixture.js';
+import assert from 'node:assert/strict';
+import { createGateway } from '../api/server.js';
+import { fixture, framePacket } from './fixture.js';
+
+let state = fixture();
+let ordersGame; let marketGame;
+const auction = { full: false, calls: [] };
+
+const subscribers = new Map();
+const marketStore = createMarketStore();
+const server = createGateway({ marketStore, password: 'foobar', async bridge(path, method, body) {
+	if (path === '/enable') state.enabled = true;
+	if (path === '/stop') { state.enabled = false; state.controlEpoch++; }
+	if (path === '/action' && marketGame) { const result = await marketGame.bridge(path, method, body); for (const subscriber of subscribers.get('/events') || []) subscriber(structuredClone(state)); return result; }
+	if (path === '/action' && ordersGame) { const result = ordersGame.apply(body.action, body); state.sequence = (state.sequence || 0) + 1; for (const subscriber of subscribers.get('/events') || []) subscriber(structuredClone(state)); return { status: 200, body: result }; }
+	if (path === '/action' && body.action === 'chat') state.chat.push({ id: state.chat.length + 1, time: Date.now(), kind: 'chat', text: body.text });
+	if (path === '/action' && body.action === 'pause-game') state.paused = true;
+	if (path === '/action' && body.action === 'resume-game') state.paused = false;
+	if (path === '/action' && body.action === 'select-hotbar') state.player.selectedSlot = body.slot;
+	if (path === '/action') {
+		auction.calls.push({ ...body, time: Date.now() });
+		if (body.action === 'open-inventory') Object.assign(state.screen, { interactive: true, inventory: true, gameplay: false, generation: state.screen.generation + 1 });
+		if (body.action === 'close-screen') Object.assign(state.screen, { interactive: false, inventory: true, gameplay: true, generation: state.screen.generation + 1 });
+		if (body.action === 'container-input') {
+			for (const entry of body.expect || []) assert.deepEqual(entry.path.reduce((value, key) => value?.[key], state), entry.value);
+			const click = body.clicks[0]; const sourceIndex = state.screen.slots[click.slot].inventoryIndex;
+			const source = state.inventory[sourceIndex]; const destination = state.inventory[click.button];
+			state.inventory[click.button] = { ...source, index: click.button, hotbarIndex: click.button };
+			state.inventory[sourceIndex] = { ...destination, index: sourceIndex };
+		}
+		if (body.action === 'command') {
+			for (const entry of body.expect) assert.deepEqual(entry.path.reduce((value, key) => value?.[key], state), entry.value);
+			if (auction.full) state.chat.push({ id: state.chat.at(-1).id + 1, time: Date.now(), kind: 'system', text: 'You have too many listed items' });
+			else { Object.assign(state.inventory[state.player.selectedSlot], { count: 0, fingerprint: 'empty', name: '', itemId: 'minecraft:air' }); state.chat.push({ id: state.chat.at(-1).id + 1, time: Date.now(), kind: 'system', text: 'You listed 64 Deepslate for $ 45K (+$ 900 tax)' }); }
+		}
+	}
+	if (path === '/stop') auction.calls.push({ action: 'stop', time: Date.now() });
+	if (path === '/preview') return { status: 200, body: { ok: true } };
+	if (path === '/action' && body.action === 'container-input') state.screen.stateId++;
+	state.capturedAt = Date.now();
+	state.sequence = (state.sequence || 0) + 1;
+	for (const subscriber of subscribers.get('/events') || []) subscriber(structuredClone(state));
+	return { status: 200, body: path === '/state' ? structuredClone(state) : { ok: true, state: structuredClone(state), changes: [] } };
+}, async stream(path, onData, signal) {
+	if (!subscribers.has(path)) subscribers.set(path, new Set());
+	subscribers.get(path).add(onData);
+	if (path === '/events') onData(structuredClone(state));
+	else onData(framePacket({ session: state.session }));
+	await new Promise(resolve => signal.addEventListener('abort', () => { subscribers.get(path).delete(onData); resolve(); }, { once: true }));
+} });
+const handler = server.listeners('request')[0];
+server.removeAllListeners('request');
+server.on('request', async (request, response) => {
+	if (request.url !== '/__fixture') { handler(request, response); return; }
+	if (request.method === 'POST') {
+		const chunks = []; for await (const chunk of request) chunks.push(chunk);
+		const body = JSON.parse(Buffer.concat(chunks));
+		if (body.state) { await server.dispatch('stop', {}); await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]); ordersGame = null; marketGame = null; state = body.state; auction.calls.length = 0; }
+		if (body.marketRows) marketStore.add(body.marketRows);
+		if (body.marketMode) marketGame = createMarketGame({ state });
+		if (body.ordersMode) ordersGame = createOrderGame({ state, delivered: body.delivered ?? 128 });
+		if (typeof body.full === 'boolean') auction.full = body.full;
+		if (body.chat) state.chat.push({ id: state.chat.at(-1).id + 1, time: Date.now(), kind: 'system', text: body.chat });
+		state.sequence = (state.sequence || 0) + 1;
+		for (const subscriber of subscribers.get('/events') || []) subscriber(structuredClone(state));
+	}
+	response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ state, calls: marketGame ? marketGame.calls : ordersGame ? ordersGame.calls : auction.calls, market: server.market.snapshot(), orders: server.orders.snapshot(), job: server.sell.snapshot() }));
+});
+server.listen(3101, '127.0.0.1');

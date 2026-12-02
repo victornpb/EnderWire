@@ -1,0 +1,102 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { deliveredQuantity, deliveredOrder } from '../shared/orders.js';
+import { runAutoSell } from '../api/auto-sell.js';
+import { createOrderGame } from './order-fixture.js';
+import { randomUUID } from 'node:crypto';
+import { createGateway } from '../api/server.js';
+import { createRemote } from '../app/src/remote.js';
+import { defaultSellTiming } from '../shared/sell-timing.js';
+import { fixture } from './fixture.js';
+
+const target = { itemId: 'minecraft:deepslate', name: 'Deepslate', count: 64, maxStackSize: 64, tooltip: ['Deepslate'] };
+function setup(delivered = 128) {
+	const state = fixture(); state.enabled = true;
+	for (const item of state.inventory) Object.assign(item, { itemId: 'minecraft:air', name: '', count: 0, tooltip: [], fingerprint: 'empty' });
+	Object.assign(state.screen, { interactive: false, inventory: true, gameplay: true, carried: { count: 0 } });
+	return createOrderGame({ state, delivered });
+}
+
+test('delivered quantity parsing handles compact amounts and skips zero or empty orders', () => {
+	assert.equal(deliveredQuantity({ tooltip: ['0/10K Delivered'] }), 0);
+	assert.equal(deliveredQuantity({ tooltip: ['1.2K/10K Delivered'] }), 1200);
+	assert.equal(deliveredQuantity({ tooltip: ['1M/1M Delivered'] }), 1000000);
+	assert.equal(deliveredOrder({ ...target, playerInventory: false, tooltip: ['0/10K Delivered'] }, target.itemId), false);
+	assert.equal(deliveredOrder({ ...target, playerInventory: false, tooltip: ['1M/1M Delivered', 'Empty'] }, target.itemId), false);
+});
+
+test('collection selects delivered matching orders, ignores controls and fills only empty inventory slots', async () => {
+	const game = setup(); Object.assign(game.state.inventory[0], { itemId: 'minecraft:pickaxe', name: 'Tool', count: 1 });
+	const result = await runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', sleep: game.sleep });
+	assert.equal(result.collected, 128); assert.equal(game.state.inventory[0].itemId, 'minecraft:pickaxe');
+	assert.equal(game.state.inventory[1].count, 64); assert.equal(game.state.inventory[2].count, 64);
+	assert.equal(game.state.screen.gameplay, true); assert.equal(game.state.screen.carried.count, 0);
+	assert.ok(game.calls.some(call => call.title === 'Orders -> Your Orders' && call.clicks?.[0].slot === 2));
+	assert.equal(game.calls.some(call => ['Sell', 'Drop'].includes(call.label)), false);
+	assert.equal(game.calls.some(call => call.action === 'command' && call.text.startsWith('ah sell')), false);
+});
+
+test('auto sell collects on exhaustion and returns to listing, then completes when deliveries are empty', async () => {
+	const game = setup();
+	const result = await runAutoSell({ remote: game.remote, target, price: 45000, autoCollect: true, sleep: game.sleep });
+	assert.equal(result.listed, 2); assert.equal(result.collected, 128);
+	assert.equal(game.calls.filter(call => call.action === 'command' && call.text.startsWith('ah sell')).length, 2);
+	assert.equal(game.state.screen.gameplay, true);
+});
+
+test('zero delivered items finish without clicking the zero order or taking items', async () => {
+	const game = setup(0);
+	const result = await runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', sleep: game.sleep });
+	assert.equal(result.collected, 0);
+	assert.equal(game.calls.some(call => call.title === 'Orders -> Your Orders' && [0, 1, 2].includes(call.clicks?.[0].slot)), false);
+});
+
+test('collection stops with a full inventory without overwriting items', async () => {
+	const game = setup();
+	for (const item of game.state.inventory) if (item.index < 36) Object.assign(item, { itemId: 'minecraft:pickaxe', name: 'Tool', count: 1 });
+	const result = await runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', sleep: game.sleep });
+	assert.equal(result.collected, 0); assert.equal(game.calls.some(call => call.text === 'order'), false);
+	assert.ok(game.state.inventory.filter(item => item.index < 36).every(item => item.itemId === 'minecraft:pickaxe'));
+});
+
+test('Stop interrupts collection while carrying an item and Resume returns it before continuing', async () => {
+	const game = setup(); const controller = new AbortController();
+	const stopped = runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', signal: controller.signal, sleep(ms, signal) { if (game.state.screen.carried.count) controller.abort(); signal?.throwIfAborted(); } });
+	await assert.rejects(stopped, error => error.name === 'AbortError');
+	assert.equal(game.state.screen.carried.count, 64);
+	const result = await runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', recoverCarried: true, sleep: game.sleep });
+	assert.equal(result.collected, 128); assert.equal(game.state.screen.carried.count, 0);
+	assert.equal(game.state.inventory.reduce((sum, item) => sum + item.count, 0), 128);
+});
+
+
+test('Orders SDK pushes collection progress, excludes Sell and restores status on reconnect', async t => {
+	const game = setup(); game.menu('Orders -> Your Orders');
+	const server = createGateway({ password: 'foobar', async bridge(path, method, body) {
+		if (path === '/action') return { status: 200, body: game.apply(body.action, body) };
+		if (path === '/stop') { game.state.enabled = false; game.state.controlEpoch++; game.publish(); }
+		return { status: 200, body: structuredClone(game.state) };
+	}, async stream(path, onData, signal) {
+		const close = game.remote.subscribe(onData); onData(structuredClone(game.state));
+		await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true })); close();
+	} });
+	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+	const baseUrl = `http://127.0.0.1:${server.address().port}`;
+	const remote = createRemote({ baseUrl, password: 'foobar' });
+	t.after(async () => { remote.close(); await server.dispatch('stop', {}); await server.orders.settled(); server.closeSockets(); server.closeAllConnections(); server.close(); });
+	let pushed;
+	await remote.connect({ onOrders(value) { pushed = value; } });
+	const timing = { ...defaultSellTiming, menuMs: 10, menuJitterMs: 0, actionMs: 0, actionJitterMs: 0 };
+	const start = await remote.collectOrders({ itemId: target.itemId, name: target.name, tooltip: target.tooltip }, timing);
+	assert.equal(start.running, true);
+	const conflict = await server.dispatch('sell-start', { id: randomUUID() });
+	assert.equal(conflict.status, 409);
+	await server.orders.settled();
+	const status = await remote.orderStatus();
+	assert.equal(status.collected, 128); assert.equal(status.phase, 'complete');
+	assert.equal(pushed.collected, 128); assert.equal(pushed.running, false);
+	remote.close();
+	const restored = createRemote({ baseUrl, password: 'foobar' }); t.after(() => restored.close());
+	await restored.connect({ onOrders(value) { pushed = value; } });
+	assert.equal(pushed.id, start.id); assert.equal(pushed.phase, 'complete');
+});

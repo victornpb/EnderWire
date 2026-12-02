@@ -1,0 +1,61 @@
+export function parsePrice(text) {
+	if (typeof text !== 'string') throw new Error('Enter a price, such as 45000 or 45k');
+	if (text.length > 40) throw new Error('Price is too long');
+	const match = /^(\d+(?:\.\d+)?)([kmb]?)$/i.exec(text.trim());
+	if (!match) throw new Error('Use a number with an optional k, m or b suffix');
+	const multiplier = { '': 1, k: 1000, m: 1_000_000, b: 1_000_000_000 }[match[2].toLowerCase()];
+	const [whole, fraction = ''] = match[1].split('.');
+	const numerator = BigInt(whole + fraction) * BigInt(multiplier);
+	const divisor = 10n ** BigInt(fraction.length);
+	if (numerator % divisor !== 0n || numerator / divisor < 1n || numerator / divisor > 1_000_000_000_000n) throw new Error('Price must be a whole dollar from 1 to 1 trillion');
+	return Number(numerator / divisor);
+}
+
+export function formatAuctionPrice(amount) {
+	if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1_000_000_000_000) throw new Error('Invalid listing price');
+	for (const [suffix, multiplier] of [['b', 1_000_000_000], ['m', 1_000_000], ['k', 1000]]) {
+		if (amount >= multiplier) return String(Math.round(amount / (multiplier / 10)) / 10) + suffix;
+	}
+	return String(amount);
+}
+
+export function calculateAuctionPrice(text, taxPercent, basis) {
+	const amount = parsePrice(text);
+	if (!Number.isFinite(taxPercent) || taxPercent < 0 || taxPercent > 100) throw new Error('Tax must be between 0 and 100 percent');
+	if (!['before', 'after'].includes(basis)) throw new Error('Choose before or after tax');
+	const requested = basis === 'before' ? amount : Math.round(amount / (1 + taxPercent / 100));
+	const listed = parsePrice(formatAuctionPrice(requested));
+	if (listed < 1) throw new Error('Listed price must be at least $1');
+	const tax = Math.round(listed * taxPercent) / 100;
+	return { listed, tax, final: Math.round((listed + tax) * 100) / 100 };
+}
+
+export function sameAuctionItem(item, target) {
+	if (!item || item.itemId !== target.itemId || item.name !== target.name) return false;
+	function description(lines) { return lines.filter(line => !isAuctionValueLine(line)); }
+	return JSON.stringify(description(item.tooltip)) === JSON.stringify(description(target.tooltip));
+}
+
+export function isAuctionValueLine(line) { return /^~\$\s*[\d,.]+[kmbt]?$/i.test(line.trim()); }
+
+export function matchesAuctionItem(item, target) {
+	return Boolean(item && item.index >= 0 && item.index < 36 && item.count > 0 && sameAuctionItem(item, target));
+}
+
+export function countAuctionStacks(inventory, target) {
+	return Math.floor(inventory.filter(item => matchesAuctionItem(item, target)).reduce((count, item) => count + item.count, 0) / target.count);
+}
+
+export function matchesAuctionStack(item, target) {
+	return Boolean(item && item.index >= 0 && item.index < 36 && item.count === target.count && matchesAuctionItem(item, target));
+}
+
+export function auctionChat(entry) {
+	if (entry.kind !== 'system') return null;
+	const text = entry.text.trim();
+	if (text === 'You have too many listed items') return { type: 'full' };
+	const listed = /^You listed ([1-9]\d*) (.+) for \$\s*[\d,.]+[KMB]? \(\+\$\s*[\d,.]+[KMB]? tax\)$/.exec(text);
+	if (listed && Number.isSafeInteger(Number(listed[1]))) return { type: 'listed', count: Number(listed[1]), name: listed[2] };
+	if (/^\S+ bought your .+ for \$\s*[\d,.]+[KMB]?$/.test(text)) return { type: 'purchase' };
+	return null;
+}

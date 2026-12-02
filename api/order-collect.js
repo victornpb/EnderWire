@@ -1,0 +1,109 @@
+import { orderMenus, deliveredOrder, orderPageKey } from '../shared/orders.js';
+import { countAuctionStacks, sameAuctionItem, isAuctionValueLine } from '../shared/auction.js';
+import { expectValue } from '../shared/bridge.js';
+
+export async function collectOrders({ target, read, dispatch, waitFor, onProgress, signal, returnForSale = false }) {
+	let collected = 0;
+	const tried = new Set();
+	function progress(phase) { onProgress({ phase, collected }); }
+	function guards(state, item) {
+		return [expectValue(['screen', 'generation'], state.screen.generation), expectValue(['screen', 'title'], state.screen.title), expectValue(['screen', 'carried', 'count'], 0), expectValue(['screen', 'slots', item.slot, 'itemId'], item.itemId), expectValue(['screen', 'slots', item.slot, 'name'], item.name)];
+	}
+	async function press(state, item) {
+		if (!item) throw new Error('The expected order menu button is unavailable');
+		await dispatch('container-input', { expect: guards(state, item), clicks: [{ slot: item.slot, input: 'PICKUP', button: 0 }] }, 'menu');
+	}
+	async function menu(title) {
+		return (await waitFor(state => state.screen.interactive && state.screen.title === title, undefined, 'Order menu did not open: ' + title)).state;
+	}
+	async function openOwn() {
+		let state = await read();
+		if (state.screen.carried.count) throw new Error('Place the carried stack before opening orders');
+		if (state.screen.interactive) await dispatch('close-screen');
+		else if (state.paused) await dispatch('resume-game');
+		progress('orders-opening');
+		await dispatch('command', { text: 'order' }, 'menu');
+		state = (await waitFor(next => next.screen.interactive && orderMenus.market.test(next.screen.title), undefined, 'The Orders menu did not open')).state;
+		await press(state, state.screen.slots.find(item => !item.playerInventory && item.name === 'Your Orders' && item.itemId === 'minecraft:chest'));
+		return menu(orderMenus.own);
+	}
+	async function nextPage(state) {
+		const next = state.screen.slots.find(item => !item.playerInventory && item.name === 'Next page' && item.itemId === 'minecraft:arrow');
+		if (!next) return null;
+		const generation = state.screen.generation; const before = orderPageKey(state.screen); const title = state.screen.title;
+		await press(state, next);
+		const timeout = 'The order next-page button did not change the page';
+		try {
+			return (await waitFor(nextState => {
+				if (!nextState.screen.interactive || nextState.screen.title !== title) throw new Error('Unexpected order page opened');
+				return nextState.screen.generation !== generation || orderPageKey(nextState.screen) !== before;
+			}, undefined, timeout)).state;
+		} catch (error) {
+			if (error.message === timeout) return null;
+			throw error;
+		}
+	}
+	async function close() {
+		const state = await read();
+		if (!state.screen.interactive) return;
+		await dispatch('close-screen', { expect: [expectValue(['screen', 'generation'], state.screen.generation), expectValue(['screen', 'carried', 'count'], 0)] });
+		await waitFor(next => !next.screen.interactive && !next.screen.carried.count, undefined, 'Order menu did not close');
+	}
+	function readyToSell(state) { return returnForSale && countAuctionStacks(state.inventory, target) > 0; }
+	while (true) {
+		signal?.throwIfAborted();
+		let state = await read();
+		if (!state.inventory.some(item => item.index >= 0 && item.index < 36 && !item.count)) { await close(); return { collected, reason: 'full' }; }
+		state = await openOwn();
+		const pages = new Set(); let order; let orderKey;
+		while (true) {
+			const key = orderPageKey(state.screen); if (pages.has(key)) break; pages.add(key);
+			order = state.screen.slots.find(item => deliveredOrder(item, target.itemId) && !tried.has(key + ':' + item.slot));
+			if (order) { orderKey = key + ':' + order.slot; break; }
+			state = await nextPage(state); if (!state) break;
+		}
+		if (!order) { await close(); return { collected, reason: 'empty' }; }
+		tried.add(orderKey);
+		progress('orders-editing');
+		await press(state, order);
+		state = await menu(orderMenus.edit);
+		const collect = state.screen.slots.find(item => !item.playerInventory && item.name === 'Collect' && item.itemId === 'minecraft:chest');
+		if (!collect || collect.tooltip.includes('Empty')) continue;
+		await press(state, collect);
+		state = await menu(orderMenus.collect);
+		const collectedPages = new Set();
+		while (true) {
+			state = await read();
+			if (state.screen.title !== orderMenus.collect || !state.screen.interactive) {
+				if (readyToSell(state) && (state.screen.gameplay || [orderMenus.edit, orderMenus.own].includes(state.screen.title))) {
+					await close();
+					return { collected, reason: 'ready' };
+				}
+				throw new Error('The collection menu changed');
+			}
+			const destination = state.inventory.find(item => item.index >= 0 && item.index < 36 && !item.count);
+			if (!destination) { await close(); return { collected, reason: 'full' }; }
+			// The bottom row contains Sell/Drop/navigation, not stored order items.
+			const found = state.screen.slots.find(item => !item.playerInventory && item.slot < 45 && item.count && item.itemId === target.itemId);
+			const source = found ? { ...found } : null;
+			if (!source) {
+				if (readyToSell(state)) { await close(); return { collected, reason: 'ready' }; }
+				const key = orderPageKey(state.screen); if (collectedPages.has(key)) break; collectedPages.add(key);
+				state = await nextPage(state); if (!state) break; continue;
+			}
+			progress('orders-taking');
+			await dispatch('container-input', { expect: [...guards(state, source), expectValue(['screen', 'slots', source.slot, 'count'], source.count)], clicks: [{ slot: source.slot, input: 'PICKUP', button: 0 }] });
+			state = (await waitFor(next => next.screen.title === orderMenus.collect && next.screen.carried.count === source.count && sameAuctionItem(next.screen.carried, source), undefined, 'Order item pickup did not complete')).state;
+			const slot = state.screen.slots.find(item => item.playerInventory && item.inventoryIndex === destination.index);
+			if (!slot || state.inventory[destination.index].count) throw new Error('The destination inventory slot is no longer empty');
+			progress('orders-storing');
+			const cursor = state.screen.carried;
+			const expect = [expectValue(['screen', 'generation'], state.screen.generation), expectValue(['screen', 'title'], orderMenus.collect), expectValue(['inventory', destination.index, 'count'], 0), expectValue(['screen', 'carried', 'count'], cursor.count), expectValue(['screen', 'carried', 'itemId'], cursor.itemId), expectValue(['screen', 'carried', 'name'], cursor.name)];
+			for (let index = 0; index < cursor.tooltip.length; index++) if (!isAuctionValueLine(cursor.tooltip[index])) expect.push(expectValue(['screen', 'carried', 'tooltip', index], cursor.tooltip[index]));
+			await dispatch('container-input', { expect, clicks: [{ slot: slot.slot, input: 'PICKUP', button: 0 }] });
+			await waitFor(next => !next.screen.carried.count && next.inventory[destination.index].count === source.count && sameAuctionItem(next.inventory[destination.index], source), undefined, 'Order item placement did not complete');
+			collected += source.count;
+			progress('orders-collected');
+		}
+	}
+}

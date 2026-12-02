@@ -1,0 +1,256 @@
+import { createServer } from 'node:http';
+import { timingSafeEqual, randomBytes } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import { resolve, extname, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { attachSockets, readEvents, readFrames } from './socket.js';
+import { createStreams } from './streams.js';
+import { createSellPreferences } from './sell-preferences.js';
+import { createSellService } from './sell-service.js';
+import { prepareAction } from './actions.js';
+import { createMarketRecorder } from './market-recorder.js';
+import { createMarketService } from './market-service.js';
+import { createMarketStore } from './market-store.js';
+import { createJournal, recordJournal } from './journal.js';
+import { createSessions } from './sessions.js';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const pkg = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
+const __APP_NAME__ = pkg.prodName || pkg.name;
+const __APP_SLUG_NAME__ = pkg.name;
+const __APP_TAGLINE__ = pkg.prodTagline || pkg.description;
+const __APP_VERSION__ = pkg.version;
+
+export function createGateway({ password, bridge, stream, dev = false, sellPreferences, orderPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal() }) {
+	if (typeof password !== 'string' || password.length === 0) throw new Error('PASSWORD must be a nonempty string. Set it in .env.');
+	const attempts = new Map();
+	const sessions = createSessions(sessionPath, password);
+	const cookieName = `${__APP_SLUG_NAME__}_session`;
+	const sessionSeconds = 30 * 24 * 60 * 60;
+	const streams = createStreams({ bridge, stream });
+	const sell = createSellService({ bridge, preferences: sellPreferences, channel: streams.channel });
+	const orders = createSellService({ bridge, preferences: orderPreferences, channel: streams.channel, mode: 'collect' });
+	const marketDatabase = marketStore || createMarketStore();
+	const market = createMarketService({ bridge, channel: streams.channel, store: marketDatabase });
+	let recorder; let journalRecorder;
+	async function dispatch(method, body) {
+		if (method === 'journal') return { status: 200, body: journal.snapshot() };
+		try {
+			const result = await execute(method, body);
+			if (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-catalog', 'market-history'].includes(method) && !(method === 'action' && body?.action === 'input')) {
+				try { journal.event((method === 'action' && typeof body?.action === 'string' ? body.action : method) + (result.status >= 400 ? ' failed: ' + result.body.error : ' requested.'), { kind: result.status >= 400 ? 'error' : 'info' }); } catch (error) { journal.failure('Log recording failed: ' + error.message); }
+			}
+			return result;
+		} catch (error) {
+			try { journal.event(method + ' failed: ' + (error.publicMessage || error.message), { kind: 'error' }); } catch (failure) { journal.failure('Log recording failed: ' + failure.message); }
+			throw error;
+		}
+	}
+	async function execute(method, body) {
+		if (method === 'market-status') return { status: 200, body: market.snapshot() };
+		if (method === 'market-catalog') { try { return { status: 200, body: await market.catalog(body) }; } catch (error) { return { status: 400, body: { error: error.message } }; } }
+		if (method === 'market-history') { try { return { status: 200, body: await market.history(body) }; } catch (error) { return { status: 400, body: { error: error.message } }; } }
+		if (method === 'market-start') {
+			if (sell.active() || orders.active()) return { status: 409, body: { error: 'Stop the current inventory job before searching the market.' } };
+			return { status: 200, body: await market.start(body) };
+		}
+		if (market.active() && ['sell-start', 'sell-resume', 'orders-collect', 'orders-resume'].includes(method)) return { status: 409, body: { error: 'Stop the market search before starting an inventory job.' } };
+		if (method === 'orders-status') return { status: 200, body: orders.snapshot() };
+		if (['orders-collect', 'orders-resume'].includes(method)) {
+			if (sell.active()) return { status: 409, body: { error: 'Stop auto sell before starting a separate order collection.' } };
+			return { status: 200, body: await (method === 'orders-collect' ? orders.start(body) : orders.resume(body)) };
+		}
+		if (orders.active() && ['sell-start', 'sell-resume'].includes(method)) return { status: 409, body: { error: 'Stop order collection before starting auto sell.' } };
+		if (method === 'sell-status') return { status: 200, body: sell.snapshot() };
+		if (method === 'sell-resume') return { status: 200, body: await sell.resume(body) };
+		if (method === 'sell-start') return { status: 200, body: await sell.start(body) };
+		if (method === 'stop') { sell.cancel(); orders.cancel(); market.cancel(); }
+		if ((sell.active() || orders.active() || market.active()) && (method === 'enable' || method === 'action' && !(body?.action === 'input' && Array.isArray(body.controls) && body.controls.length === 0))) return { status: 409, body: { error: 'An inventory job is running. Stop it before issuing manual actions.' } };
+		if (method === 'action') {
+			try { body = prepareAction(body); }
+			catch (error) { return { status: 400, body: { error: error.message } }; }
+		}
+		return bridge(`/${method}`, ['state', 'capabilities'].includes(method) ? 'GET' : 'POST', body);
+	}
+	function sessionId(request) {
+		for (const part of (request.headers.cookie || '').split(';')) {
+			const value = part.trim();
+			if (value.startsWith(cookieName + '=')) return value.slice(cookieName.length + 1);
+		}
+		return '';
+	}
+	function hasSession(request) {
+		const id = sessionId(request);
+		const expires = sessions.get(id);
+		if (expires > Date.now()) return true;
+		if (expires) sessions.delete(id);
+		return false;
+	}
+	function sessionCookie(request, id, seconds) {
+		return `${cookieName}=${id}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${seconds}${request.socket.encrypted ? '; Secure' : ''}`;
+	}
+	function authenticate(address, value) {
+		const now = Date.now();
+		const entry = attempts.get(address);
+		const actual = Buffer.from(typeof value === 'string' ? value : '');
+		const expected = Buffer.from(password);
+		if (actual.length === expected.length && timingSafeEqual(actual, expected)) { attempts.delete(address); return 200; }
+		if (entry?.until > now && entry.failures >= 10) return 429;
+		attempts.set(address, { failures: entry?.until > now ? entry.failures + 1 : 1, until: now + 60_000 });
+		if (attempts.size > 1000) attempts.delete(attempts.keys().next().value);
+		return 401;
+	}
+	const server = createServer(async (request, response) => {
+		response.setHeader('X-Content-Type-Options', 'nosniff');
+		response.setHeader('Referrer-Policy', 'no-referrer');
+		response.setHeader('Cache-Control', 'no-store');
+		response.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
+		function json(status, data) {
+			response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+			response.end(JSON.stringify(data));
+		}
+		try {
+			const url = new URL(request.url, 'http://localhost');
+			if (url.pathname === '/api/health' && request.method === 'GET') {
+				json(200, { ok: true, name: __APP_NAME__, slug: __APP_SLUG_NAME__, tagline: __APP_TAGLINE__, version: __APP_VERSION__ });
+				return;
+			}
+			if (url.pathname.startsWith('/api/')) {
+				const origin = request.headers.origin;
+				if (origin && (!['http:', 'https:'].includes(new URL(origin).protocol) || new URL(origin).host !== request.headers.host)) {
+					json(403, { error: 'Cross-origin requests are not allowed' });
+					return;
+				}
+				if (url.pathname === '/api/session' && request.method === 'GET') { json(200, { authenticated: hasSession(request) }); return; }
+				if (url.pathname === '/api/session' && request.method === 'DELETE') {
+					if (sell.active() || orders.active() || market.active()) { sell.cancel(); orders.cancel(); market.cancel(); try { await bridge('/stop', 'POST', {}); } catch { } }
+					const id = sessionId(request);
+					sessions.delete(id);
+					server.closeSockets.revokeSession(id);
+					response.setHeader('Set-Cookie', sessionCookie(request, '', 0));
+					json(200, { ok: true }); return;
+				}
+				const auth = hasSession(request) ? 200 : authenticate(request.socket.remoteAddress, request.headers['x-password']);
+				if (auth !== 200) { json(auth, { error: auth === 429 ? 'Too many authentication attempts. Wait one minute.' : 'Password is invalid' }); return; }
+				if (url.pathname === '/api/session' && request.method === 'POST') {
+					for (const [id, expires] of sessions) if (expires <= Date.now()) sessions.delete(id);
+					if (sessions.size >= 1000) sessions.delete(sessions.keys().next().value);
+					const id = randomBytes(32).toString('hex');
+					sessions.set(id, Date.now() + sessionSeconds * 1000);
+					response.setHeader('Set-Cookie', sessionCookie(request, id, sessionSeconds));
+					json(200, { ok: true }); return;
+				}
+				if (url.pathname.startsWith('/api/market/icons/') && request.method === 'GET') {
+					const match = /^\/api\/market\/icons\/([a-f0-9]{64})\.png$/.exec(url.pathname);
+					const bytes = match && market.icon(match[1]);
+					if (!bytes) { json(404, { error: 'Market icon not found' }); return; }
+					response.writeHead(200, { 'Content-Type': 'image/png' }); response.end(bytes); return;
+				}
+				const endpoints = { '/api/journal': ['GET', 'journal'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'] };
+				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
+				if (url.pathname === '/api/orders' && request.method === 'POST') endpoints['/api/orders'] = ['POST', 'orders-collect'];
+				if (url.pathname === '/api/market' && request.method === 'POST') endpoints['/api/market'] = ['POST', 'market-start'];
+				const endpoint = endpoints[url.pathname];
+				if (!endpoint) { json(404, { error: 'Unknown endpoint' }); return; }
+				if (request.method !== endpoint[0]) { json(405, { error: 'Method not allowed' }); return; }
+				let body;
+				if (request.method === 'POST') {
+					if (request.headers['content-type']?.split(';')[0] !== 'application/json') { json(415, { error: 'Use application/json' }); return; }
+					const chunks = [];
+					let size = 0;
+					for await (const chunk of request) {
+						size += chunk.length;
+						if (size > 16_384) { json(413, { error: 'Request too large' }); return; }
+						chunks.push(chunk);
+					}
+					try {
+						body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+						if (!body || Array.isArray(body) || typeof body !== 'object') throw new Error();
+					} catch { json(400, { error: 'Expected a JSON object' }); return; }
+				}
+				const result = await dispatch(endpoint[1], body);
+				json(result.status, result.body);
+				return;
+			}
+			if (dev && serverVite) { serverVite.middlewares(request, response); return; }
+			if (request.method !== 'GET' && request.method !== 'HEAD') { json(405, { error: 'Method not allowed' }); return; }
+			const dist = resolve(root, 'app/dist');
+			const path = resolve(dist, `.${decodeURIComponent(url.pathname)}`);
+			if (path !== dist && !path.startsWith(dist + sep)) { json(403, { error: 'Invalid path' }); return; }
+			let file = path;
+			try { if (!(await stat(file)).isFile()) file = resolve(dist, 'index.html'); }
+			catch { file = extname(path) ? null : resolve(dist, 'index.html'); }
+			if (!file) { json(404, { error: 'File not found' }); return; }
+			const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff': 'font/woff' };
+			const content = await readFile(file);
+			response.writeHead(200, { 'Content-Type': `${mime[extname(file)] || 'application/octet-stream'}; charset=utf-8` });
+			response.end(request.method === 'HEAD' ? undefined : content);
+		} catch (error) {
+			if (!response.headersSent) json(error.status || 503, { error: error.publicMessage || 'Bridge unavailable. Load the mod and check MC_GAME_DIR in .env.' });
+			else response.end();
+		}
+	});
+	server.sell = sell;
+	server.orders = orders;
+	server.market = market;
+	server.dispatch = dispatch;
+	server.closeSockets = attachSockets(server, { authenticate, hasSession, sessionId, request: dispatch, channel: streams.channel, sell, orders, market, journal });
+	server.on('listening', () => { journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
+	server.on('close', () => { recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
+	return server;
+}
+
+let serverVite;
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	const dev = process.argv.includes('--dev');
+	const gameDir = process.env.MC_GAME_DIR;
+	async function configuration() {
+		if (!gameDir) throw new Error('Missing MC_GAME_DIR');
+		const config = JSON.parse(await readFile(resolve(gameDir, 'config', `${__APP_SLUG_NAME__}.json`), 'utf8'));
+		if (!Number.isInteger(config.port) || config.port < 1024 || config.port > 65535 || typeof config.token !== 'string' || config.token.length < 32) throw new Error('Invalid bridge configuration');
+		return config;
+	}
+	const server = createGateway({
+		password: process.env.PASSWORD,
+		sessionPath: resolve(root, '.local/sessions.json'),
+		sellPreferences: createSellPreferences(resolve(root, '.local/sell-preferences.json')),
+		orderPreferences: createSellPreferences(resolve(root, '.local/order-preferences.json')),
+		marketStore: createMarketStore(resolve(root, '.local/market')),
+		recordMarket: true,
+		journal: createJournal(resolve(root, '.local/logs')),
+		dev,
+		async bridge(path, method, body) {
+			const config = await configuration();
+			const upstream = await fetch(`http://127.0.0.1:${config.port}${path}`, {
+				method,
+				headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json' },
+				body: body === undefined ? undefined : JSON.stringify(body),
+				signal: AbortSignal.timeout(4000)
+			});
+			return { status: upstream.status, body: await upstream.json() };
+		},
+		async stream(path, onData, signal) {
+			const config = await configuration();
+			const response = await fetch(`http://127.0.0.1:${config.port}${path}`, { headers: { Authorization: `Bearer ${config.token}` }, signal });
+			if (path === '/frames') await readFrames(response, onData);
+			else await readEvents(response, onData);
+		}
+	});
+	if (dev) {
+		const { createServer: createVite } = await import('vite');
+		serverVite = await createVite({ configFile: resolve(root, 'app/vite.config.js'), server: { middlewareMode: true, hmr: { server } }, appType: 'spa' });
+	}
+	const port = Number(process.env.PORT || 3000);
+	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be an integer from 1 to 65535');
+	const host = process.env.HOST || '0.0.0.0';
+	server.listen(port, host, () => console.log(`${__APP_NAME__} ${__APP_VERSION__}: http://${host}:${port}`));
+	for (const signal of ['SIGINT', 'SIGTERM']) {
+		process.once(signal, async () => {
+			try { if (server.sell.active() || server.orders.active() || server.market.active()) { await server.dispatch('stop', {}); await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]); } } catch { }
+			await serverVite?.close();
+			server.closeSockets();
+			server.close();
+			server.closeAllConnections();
+		});
+	}
+}

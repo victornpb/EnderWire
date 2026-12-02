@@ -1,0 +1,31 @@
+{
+	"name": "mcremote",
+	"version": "0.0.11",
+	"description": "Accessible remote controls for a running Minecraft client",
+	"prodName": "MC Remote",
+	"prodTagline": "Your game, within reach",
+	"private": true,
+	"license": "UNLICENSED",
+	"author": "Victor (https://github.com/victornpb)",
+	"type": "module",
+	"scripts": {
+		"setup": "node .build/setup.js",
+		"build": "node .build/build.js",
+		"build:app": "vite build --config app/vite.config.js",
+		"build:mod": "node .build/mod.js",
+		"start": "npm run build && node --env-file=.env api/server.js",
+		"dev": "node --env-file=.env --watch api/server.js --dev",
+		"test": "node --test tests/*.test.js && npm run build && npm run test:ui",
+		"test:ui": "playwright test",
+		"install:mod": "node --env-file=.env .build/install.js"
+	},
+	"dependencies": {
+		"vue": "^3.5.25",
+		"ws": "^8.23.1"
+	},
+	"devDependencies": {
+		"@playwright/test": "^1.57.0",
+		"@vitejs/plugin-vue": "^6.0.2",
+		"vite": "^7.2.4"
+	}
+}

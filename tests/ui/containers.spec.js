@@ -1,0 +1,183 @@
+import { test, expect } from './setup.js';
+import { fixture } from '../fixture.js';
+
+test.beforeEach(async ({ page }) => {
+	const state = fixture(); state.enabled = true;
+	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	await page.goto('/');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await expect(page.getByRole('heading', { name: 'Auction House', exact: true, level: 1 })).toBeVisible();
+});
+
+test('container hover shows the complete in-game tooltip without selecting', async ({ page }) => {
+	await page.getByRole('button', { name: 'Slot 0: Diamond, 16', exact: true }).hover();
+	await expect(page.getByRole('tooltip')).toContainText('Seller: Example');
+	await expect(page.getByRole('tooltip')).toContainText('Price: $40,000');
+	await expect(page.getByRole('heading', { name: 'Selected item', exact: true })).not.toBeVisible();
+	await page.mouse.move(1, 1);
+	await expect(page.getByRole('tooltip')).not.toBeVisible();
+});
+
+test('Interact explains disabled controls and closed inventory, with recovery actions', async ({ page }) => {
+	const state = fixture(); state.enabled = false;
+	state.screen.interactive = false; state.screen.inventory = false;
+	const calls = [];
+	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	await page.route('**/api/enable', route => { state.enabled = true; return route.fulfill({ json: { ok: true, state } }); });
+	await page.route('**/api/action', route => {
+		const body = route.request().postDataJSON(); calls.push(body);
+		if (body.action === 'open-inventory') { state.screen.interactive = true; state.screen.inventory = true; state.screen.generation++; }
+		return route.fulfill({ json: { ok: true, state, changes: [] } });
+	});
+	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+	await page.getByRole('button', { name: 'Interact', exact: true }).click();
+	const feedback = page.getByRole('status', { name: 'Inventory interaction status' });
+	await expect(feedback).toContainText('Controls are disabled');
+	const slot = page.getByRole('group', { name: 'Backpack', exact: true }).getByRole('button').first();
+	await slot.click();
+	expect(calls).toHaveLength(0);
+	expect(await slot.evaluate(element => getComputedStyle(element).cursor)).toBe('not-allowed');
+	await feedback.getByRole('button', { name: 'Enable controls', exact: true }).click();
+	await expect(feedback).toContainText('Inventory is closed');
+	await slot.click();
+	expect(calls).toHaveLength(0);
+	await feedback.getByRole('button', { name: 'Open inventory', exact: true }).click();
+	await expect(feedback).not.toBeVisible();
+	await slot.click();
+	await expect.poll(() => calls.length).toBe(2);
+	expect(calls.map(call => call.action)).toEqual(['open-inventory', 'container-interact']);
+});
+
+test('Interact explains when the inventory view is showing a different open menu', async ({ page }) => {
+	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+	await page.getByRole('button', { name: 'Interact', exact: true }).click();
+	const feedback = page.getByRole('status', { name: 'Inventory interaction status' });
+	await expect(feedback).toContainText('A different menu is open');
+	await expect(feedback.getByRole('button', { name: 'Close menu', exact: true })).toBeEnabled();
+});
+
+test('Interact sends slot-based left, right, and shift-click gestures', async ({ page }) => {
+	const state = fixture(); state.enabled = true;
+	const calls = [];
+	await page.route('**/api/action', route => { calls.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true, state, changes: [] } }); });
+	await page.getByRole('button', { name: 'Interact', exact: true }).click();
+	const slot = page.getByRole('button', { name: 'Slot 0: Diamond, 16', exact: true });
+	await slot.click(); await expect.poll(() => calls.length).toBe(1);
+	await slot.click({ button: 'right' }); await expect.poll(() => calls.length).toBe(2);
+	await slot.click({ modifiers: ['Shift'] }); await expect.poll(() => calls.length).toBe(3);
+	expect(calls.map(call => [call.action, call.button, call.shift])).toEqual([['container-interact', 'left', false], ['container-interact', 'right', false], ['container-interact', 'left', true]]);
+});
+
+test('right-drag records slots in order and releases in the destination', async ({ page }) => {
+	const state = fixture(); state.enabled = true;
+	const calls = [];
+	await page.route('**/api/action', route => { calls.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true, state, changes: [] } }); });
+	await page.getByRole('button', { name: 'Interact', exact: true }).click();
+	const group = page.getByRole('group', { name: 'Container slots', exact: true });
+	const first = await group.getByRole('button').nth(0).boundingBox();
+	const second = await group.getByRole('button').nth(1).boundingBox();
+	const third = await group.getByRole('button').nth(2).boundingBox();
+	await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2); await page.mouse.down({ button: 'right' });
+	await page.mouse.move(second.x + second.width / 2, second.y + second.height / 2);
+	await page.mouse.move(third.x + third.width / 2, third.y + third.height / 2); await page.mouse.up({ button: 'right' });
+	await expect.poll(() => calls.length).toBe(1);
+	expect(calls[0].path.map(point => point.slot)).toEqual([0, 1, 2]);
+	expect(calls[0].button).toBe('right');
+});
+
+test('Interact forwards double-click and hovered hotbar/drop keys as slot actions', async ({ page }) => {
+	const state = fixture(); state.enabled = true;
+	const calls = [];
+	await page.route('**/api/action', route => { calls.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true, state, changes: [] } }); });
+	await page.getByRole('button', { name: 'Interact', exact: true }).click();
+	const slot = page.getByRole('button', { name: 'Slot 0: Diamond, 16', exact: true });
+	await slot.dblclick();
+	await expect.poll(() => calls.length).toBe(2);
+	expect(calls[1].doubleClick).toBe(true);
+	await slot.hover();
+	await page.keyboard.press('3');
+	await expect.poll(() => calls.length).toBe(3);
+	expect(calls[2].key).toBe('hotbar');
+	expect(calls[2].hotbarSlot).toBe(2);
+	await page.keyboard.press('Control+q');
+	await expect.poll(() => calls.length).toBe(4);
+	expect(calls[3].key).toBe('drop');
+	expect(calls[3].control).toBe(true);
+});
+
+test('Interact keeps carried-item hovering local to the browser', async ({ page }) => {
+	const state = fixture(); state.enabled = true;
+	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	const calls = [];
+	await page.route('**/api/action', route => {
+		calls.push(route.request().postDataJSON());
+		state.screen.carried = { ...state.screen.slots[0], fingerprint: 'cursor-diamond' };
+		return route.fulfill({ json: { ok: true, state, changes: [], carriedChange: { before: 'cursor-empty', after: 'cursor-diamond' } } });
+	});
+	await page.getByRole('button', { name: 'Interact', exact: true }).click();
+	await page.getByRole('button', { name: 'Slot 0: Diamond, 16', exact: true }).click();
+	await expect(page.locator('.carried-cursor')).toBeVisible();
+	const group = page.getByRole('group', { name: 'Container slots', exact: true });
+	await group.getByRole('button').nth(1).hover();
+	await group.getByRole('button').nth(2).hover();
+	await page.waitForTimeout(150);
+	expect(calls.length).toBe(1);
+	expect(calls[0].carriedFingerprint).toBe('cursor-empty');
+	expect(calls[0].path).toEqual([{ slot: 0, fingerprint: 'listing1' }]);
+	expect(calls[0].x).toBeUndefined(); expect(calls[0].y).toBeUndefined();
+});
+
+for (const width of [390, 1280]) {
+	test(`carried stack status does not move inventory slots at ${width}px`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 900 });
+		const state = fixture(); state.enabled = true;
+		await page.route('**/api/state', route => route.fulfill({ json: state }));
+		await page.route('**/api/action', route => { state.screen.carried = { ...state.screen.slots[0] }; return route.fulfill({ json: { ok: true, state, changes: [] } }); });
+		await page.getByRole('button', { name: 'Interact', exact: true }).click();
+		const slot = page.getByRole('button', { name: 'Slot 0: Diamond, 16', exact: true });
+		await slot.scrollIntoViewIfNeeded();
+		const before = await slot.boundingBox();
+		await slot.click();
+		await expect(page.locator('.cursor-strip')).toBeVisible();
+		const after = await slot.boundingBox();
+		expect(after).toEqual(before);
+	});
+}
+
+test('new container opens automatically, while an unchanged container does not steal the tab', async ({ page }) => {
+	const state = fixture(); state.enabled = true;
+	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	await page.getByRole('button', { name: 'Chat', exact: true }).click();
+	await page.waitForTimeout(500);
+	await expect(page.getByRole('heading', { name: 'Live chat', exact: true })).toBeVisible();
+	state.screen.generation++;
+	state.screen.title = 'Confirm Purchase';
+	await expect(page.getByRole('heading', { name: 'Confirm Purchase', exact: true, level: 1 })).toBeVisible();
+});
+
+test('inventory has a close button and Escape cancels the carried item through menu close', async ({ page }) => {
+	const state = fixture(); state.enabled = true; state.screen.inventory = true; state.screen.title = 'Inventory'; state.screen.generation++;
+	state.screen.carried = { ...state.inventory[0], count: 8 };
+	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	const calls = [];
+	await page.route('**/api/action', route => { calls.push(route.request().postDataJSON()); state.screen.interactive = false; state.screen.carried.count = 0; return route.fulfill({ json: { ok: true, state } }); });
+	await expect(page.getByRole('button', { name: 'Close inventory', exact: true })).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Cancel / close (Esc)', exact: true })).toBeEnabled();
+	await page.keyboard.press('Escape');
+	await expect.poll(() => calls[0]?.action).toBe('close-screen');
+	await expect(page.getByRole('button', { name: 'Cancel / close (Esc)', exact: true })).not.toBeVisible();
+});
+
+test('hotbar selection is immediate and never emits an attack input', async ({ page }) => {
+	const state = fixture(); state.enabled = true;
+	const calls = [];
+	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	await page.route('**/api/action', route => { const action = route.request().postDataJSON(); calls.push(action); state.player.selectedSlot = action.slot; return route.fulfill({ json: { ok: true, state } }); });
+	await page.getByRole('button', { name: 'Equip hotbar slot 2: empty', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Equip hotbar slot 2: empty', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true })).toBeEnabled({ timeout: 300 });
+	await page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true }).click();
+	await expect.poll(() => calls.length).toBe(2);
+	expect(calls.every(call => call.action === 'select-hotbar')).toBe(true);
+});

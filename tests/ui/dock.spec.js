@@ -1,0 +1,148 @@
+import { test, expect } from '@playwright/test';
+import { fixture } from '../fixture.js';
+
+test.beforeEach(async ({ page, request }) => {
+	const state = fixture(); state.enabled = true; state.screen.interactive = false; state.screen.gameplay = true;
+	state.player.effects = [{ id: 'minecraft:night_vision', name: 'Night Vision', amplifier: 0, durationTicks: 200, infinite: true }];
+	await request.post('/__fixture', { data: { state, full: false } });
+	await page.goto('/');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+});
+
+test('chat follows window orientation while the hotbar always stays horizontal and its header is one row', async ({ page }) => {
+	for (const width of [390, 1440, 390]) {
+		await page.setViewportSize({ width, height: 1000 });
+		await expect(page.locator('.app-shell')).toHaveClass(width > 1000 ? /dock-right/ : /app-shell(?!.*dock-right)/);
+		const body = await page.locator('.app-body').boundingBox();
+		const hud = await page.getByRole('contentinfo', { name: 'Player HUD' }).boundingBox();
+		const chat = await page.getByRole('region', { name: 'Docked chat' }).boundingBox();
+		expect(body.y + body.height).toBeLessThanOrEqual(hud.y + 1);
+		if (width < 1000) {
+			expect(hud.y + hud.height).toBeLessThanOrEqual(chat.y + 1);
+			expect(chat.height).toBeCloseTo(200, 0);
+		} else {
+			expect(body.x + body.width).toBeLessThanOrEqual(chat.x + 1);
+			expect(hud.x + hud.width).toBeLessThanOrEqual(chat.x + 1);
+		}
+		const slots = await page.getByRole('group', { name: 'Hotbar selection', exact: true }).getByRole('button').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().y));
+		expect(new Set(slots).size).toBe(1);
+		const header = page.locator('.dock-heading');
+		const centers = await header.locator(':scope > strong, :scope > select, :scope > button').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().y + element.getBoundingClientRect().height / 2));
+		expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(2);
+		await expect(header.getByRole('checkbox')).toHaveCount(0);
+		await header.getByRole('button', { name: 'Filter chat', exact: true }).click();
+		await expect(page.getByRole('group', { name: 'Chat sources', exact: true }).getByLabel('Event logs', { exact: true })).toBeVisible();
+		await page.keyboard.press('Escape');
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+		await page.screenshot({ path: `.local/dock-auto-${width}.png`, fullPage: true });
+	}
+	await page.getByLabel('Chat position', { exact: true }).selectOption('right');
+	await expect(page.locator('.app-shell')).not.toHaveClass(/dock-right/);
+});
+
+test('drag and keyboard resizing, collapse, position and hotbar choices persist on refresh', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 1000 });
+	await page.getByLabel('Chat position', { exact: true }).selectOption('bottom');
+	let handle = page.getByRole('separator', { name: 'Resize chat', exact: true });
+	const initial = await handle.boundingBox();
+	await page.mouse.move(initial.x + initial.width / 2, initial.y + initial.height / 2);
+	await page.mouse.down(); await page.mouse.move(initial.x + initial.width / 2, initial.y - 100); await page.mouse.up();
+	await expect(handle).toHaveAttribute('aria-valuenow', /3\d/);
+	await page.getByLabel('Chat position', { exact: true }).selectOption('right');
+	handle = page.getByRole('separator', { name: 'Resize chat', exact: true });
+	await handle.focus(); await page.keyboard.press('ArrowLeft');
+	await expect(handle).toHaveAttribute('aria-valuenow', '22');
+	const right = await handle.boundingBox();
+	await page.mouse.move(right.x + right.width / 2, right.y + right.height / 2);
+	await page.mouse.down(); await page.mouse.move(right.x - 100, right.y + right.height / 2); await page.mouse.up();
+	const size = await handle.getAttribute('aria-valuenow');
+	await page.getByRole('button', { name: 'Toggle hotbar', exact: true }).click();
+	await expect(page.getByRole('group', { name: 'Hotbar selection', exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Collapse chat', exact: true }).click();
+	await expect(page.getByRole('separator')).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByRole('button', { name: 'Toggle chat panel', exact: true })).toHaveAttribute('aria-pressed', 'false');
+	await expect(page.getByRole('button', { name: 'Toggle hotbar', exact: true })).toHaveAttribute('aria-pressed', 'false');
+	await expect(page.getByRole('contentinfo', { name: 'Player HUD', exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await expect(page.getByLabel('Chat position', { exact: true })).toHaveValue('right');
+	await expect(page.getByRole('separator')).toHaveAttribute('aria-valuenow', size);
+	await page.getByRole('button', { name: 'Toggle hotbar', exact: true }).click();
+	await page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('effect descriptions and held-item text stay in the status popover', async ({ page }) => {
+	await expect(page.getByText('Night Vision', { exact: true })).toBeHidden();
+	await expect(page.locator('.held-name')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Player status and effects', exact: true }).click();
+	await expect(page.getByText('Night Vision', { exact: false })).toBeVisible();
+	await expect(page.getByText('Infinite', { exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await page.getByLabel('Chat position', { exact: true }).selectOption('right');
+	await page.getByRole('button', { name: 'Player status and effects', exact: true }).click();
+	await expect(page.getByRole('meter', { name: 'Health', exact: true })).toBeVisible();
+});
+
+
+test('dock and hotbar keyboard controls do not send movement to the game', async ({ page, request }) => {
+	await page.getByRole('button', { name: 'World', exact: true }).click();
+	await page.getByRole('separator', { name: 'Resize chat', exact: true }).focus();
+	await page.keyboard.press('ArrowUp');
+	await page.getByRole('button', { name: 'Toggle hotbar', exact: true }).focus();
+	await page.keyboard.press('Space');
+	await expect(page.getByRole('button', { name: 'Toggle hotbar', exact: true })).toHaveAttribute('aria-pressed', 'false');
+	await expect(page.getByRole('contentinfo', { name: 'Player HUD', exact: true })).toHaveCount(0);
+	const game = await (await request.get('/__fixture')).json();
+	expect(game.calls.filter(call => call.action === 'input')).toHaveLength(0);
+});
+
+
+test('compact status and top-bar vitals update and full meters remain available', async ({ page, request }) => {
+	const top = page.locator('.topbar');
+	await expect(top.getByRole('img', { name: 'Health: 18 of 20', exact: true })).toBeVisible();
+	await expect(top.getByRole('img', { name: 'Hunger: 19 of 20', exact: true })).toBeVisible();
+	await expect(top.getByRole('button', { name: 'Cycle player status display', exact: true })).toHaveAttribute('data-status-mode', 'compact');
+	const initial = await page.getByRole('contentinfo', { name: 'Player HUD' }).boundingBox();
+	expect(initial.height).toBeLessThan(60);
+	await top.getByRole('button', { name: 'Cycle player status display', exact: true }).click();
+	await expect(page.getByRole('meter', { name: 'Armor', exact: true })).toBeVisible();
+	await top.getByRole('button', { name: 'Cycle player status display', exact: true }).click();
+	await expect(top.getByRole('button', { name: 'Cycle player status display', exact: true })).toHaveAttribute('data-status-mode', 'hidden');
+	await expect(page.locator('.player-hud .player-vitals')).toHaveCount(0);
+	await expect(page.getByRole('group', { name: 'Hotbar selection', exact: true })).toBeVisible();
+	await top.getByRole('button', { name: 'Cycle player status display', exact: true }).click();
+	const { state } = await (await request.get('/__fixture')).json();
+	state.enabled = true; state.player.health = 3; state.player.food = 4;
+	await request.post('/__fixture', { data: { state } });
+	await expect(top.getByRole('img', { name: 'Health: 3 of 20', exact: true })).toBeVisible();
+	await expect(top.getByRole('img', { name: 'Hunger: 4 of 20', exact: true })).toBeVisible();
+	await page.reload();
+	await expect(top.getByRole('button', { name: 'Cycle player status display', exact: true })).toHaveAttribute('data-status-mode', 'compact');
+});
+
+
+test('top bar toggles the complete hotbar and chat and follows the equipped slot', async ({ page }) => {
+	const top = page.locator('.topbar');
+	await expect(page.locator('.player-hud .hud-toggle')).toHaveCount(0);
+	const hotbar = top.getByRole('button', { name: 'Toggle hotbar', exact: true });
+	await expect(hotbar.locator('img')).toBeVisible();
+	await expect(hotbar).toContainText('1');
+	await page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true }).click();
+	await expect(hotbar).toContainText('3');
+	await expect(hotbar.locator('img')).toHaveCount(0);
+	await hotbar.click();
+	await expect(page.getByRole('contentinfo', { name: 'Player HUD' })).toHaveCount(0);
+	await hotbar.click();
+	await expect(page.getByRole('contentinfo', { name: 'Player HUD' })).toBeVisible();
+	await top.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await expect(page.getByRole('region', { name: 'Docked chat' })).toHaveCount(0);
+	await top.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await expect(page.getByRole('region', { name: 'Docked chat' })).toBeVisible();
+	await page.getByRole('button', { name: 'Chat', exact: true }).click();
+	await top.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await expect(page.getByRole('region', { name: 'Docked chat' })).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: 'Live chat', exact: true })).toHaveCount(0);
+	await page.screenshot({ path: '.local/top-panel-toggles.png', fullPage: true });
+});

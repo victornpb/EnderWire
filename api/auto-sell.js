@@ -1,0 +1,271 @@
+import { orderMenus } from '../shared/orders.js';
+import { collectOrders } from './order-collect.js';
+import { planStackAssembly } from './stack-plan.js';
+import { defaultSellTiming, validateSellTiming } from '../shared/sell-timing.js';
+import { delay } from '../shared/async.js';
+import { matchesAuctionStack, matchesAuctionItem, sameAuctionItem, isAuctionValueLine, countAuctionStacks, auctionChat, formatAuctionPrice } from '../shared/auction.js';
+import { supportsBridge, expectValue } from '../shared/bridge.js';
+
+export async function runAutoSell({ remote, target, price, signal, onProgress = () => {}, onState = () => {}, random = Math.random, sleep = delay, initialListed = 0, initialCollected = 0, recoverCarried = false, autoCollect = false, mode = 'sell', timing = defaultSellTiming }) {
+	if (!target || !Number.isInteger(target.count) || target.count < 1 || typeof target.itemId !== 'string' || typeof target.name !== 'string') throw new Error('Select a stack before starting');
+	if (!Number.isSafeInteger(price) || price < 1 || price > 1_000_000_000_000) throw new Error('Invalid listing price');
+	timing = validateSellTiming(timing);
+	const initial = await remote.state(signal);
+	if (!supportsBridge(initial, ['container-input', 'command', 'select-hotbar', 'open-inventory', 'close-screen'])) throw new Error('Bridge API v1 with guarded inventory and commands is required');
+	if (!initial.connected || !initial.enabled) throw new Error('Enable controls before starting auto sell');
+	const session = initial.session;
+	const epoch = initial.controlEpoch;
+	let chatCursor = Math.max(0, ...initial.chat.map(entry => entry.id));
+	let listed = initialListed;
+	let collected = initialCollected;
+	let collectionReason = '';
+	let blocked = false;
+	let credits = [];
+	let fullSerial = 0;
+	let lastListing;
+	let version = 0;
+	let failure;
+	let remaining = 0;
+	let phase = 'opening';
+	const wake = new Set();
+	let currentSlot = 0;
+	function progress(next, slot = currentSlot, countdown = null) { phase = next; currentSlot = slot; onProgress({ phase, slot, listed, remaining, credits: credits.length, countdown, collected, collectionReason }); }
+	function duration(kind) { return timing[kind + 'Ms'] + Math.floor(random() * (timing[kind + 'JitterMs'] + 1)); }
+	async function waitDelay(kind, ms) {
+		if (!ms) return;
+		progress(phase, currentSlot, { kind, endsAt: Date.now() + ms, durationMs: ms });
+		try { await sleep(ms, signal); signal?.throwIfAborted(); }
+		finally { progress(phase); }
+	}
+	function observe(state) {
+		version++;
+		if (!state || !state.connected || !state.enabled || state.session !== session || state.controlEpoch !== epoch) failure = new Error('Auto sell stopped: connection or controls changed');
+		if (!failure) {
+			remaining = countAuctionStacks(state.inventory, target);
+			for (const entry of state.chat) {
+				if (entry.id <= chatCursor) continue;
+				chatCursor = entry.id;
+				const event = auctionChat(entry);
+				if (event?.type === 'full') { blocked = true; credits = []; fullSerial++; }
+				else if (event?.type === 'purchase' && blocked) credits.push({ readyAt: Date.now() + duration('purchase') });
+				else if (event?.type === 'listed' && event.count === target.count && event.name === target.name) lastListing = { id: entry.id, ...event };
+			}
+		}
+		for (const notify of [...wake]) notify();
+	}
+	async function read() {
+		signal?.throwIfAborted();
+		const state = await remote.state(signal);
+		observe(state);
+		if (failure) throw failure;
+		return state;
+	}
+	function game(state) { if (!state.screen.gameplay || state.screen.carried.count) throw new Error('Auto sell stopped: close menus and place the carried stack'); }
+	function inventory(state) { if (!state.screen.interactive || !state.screen.inventory || state.screen.carried.count) throw new Error('Auto sell stopped: player inventory or carried stack changed'); }
+	async function waitFor(predicate, timeoutMs = timing.responseTimeoutMs, timeoutMessage = 'Auction listing confirmation timed out. Check the game before restarting; no command was retried.') {
+		const deadline = timeoutMs === null ? Infinity : Date.now() + timeoutMs;
+		while (true) {
+			const currentVersion = version;
+			const state = await read();
+			const result = predicate(state);
+			if (result) return { state, result };
+			if (Date.now() >= deadline) throw new Error(timeoutMessage);
+			// read() itself observes a snapshot. Only a later push needs to wake this wait.
+			if (version > currentVersion + 1) continue;
+			await new Promise((resolve, reject) => {
+				let timer;
+				function cleanup() { clearTimeout(timer); wake.delete(notify); signal?.removeEventListener('abort', abort); }
+				function notify() { cleanup(); resolve(); }
+				function abort() { cleanup(); reject(signal.reason); }
+				wake.add(notify); signal?.addEventListener('abort', abort, { once: true });
+				if (Number.isFinite(deadline)) timer = setTimeout(() => { cleanup(); reject(new Error(timeoutMessage)); }, Math.max(0, deadline - Date.now()));
+				if (signal?.aborted) abort();
+			});
+		}
+	}
+	async function dispatch(action, fields = {}, timingKind) {
+		const state = await read();
+		const response = await remote.action(state, action, fields, signal);
+		if (response.state) onState(response.state);
+		const kind = timingKind || (['open-inventory', 'close-screen', 'pause-game', 'resume-game'].includes(action) ? 'menu' : action === 'command' ? 'listing' : 'action');
+		await waitDelay(kind, duration(kind));
+		signal?.throwIfAborted();
+		return response;
+	}
+	function itemGuards(path, item) {
+		const guards = [expectValue([...path, 'count'], item.count)];
+		if (item.count) {
+			guards.push(expectValue([...path, 'itemId'], item.itemId), expectValue([...path, 'name'], item.name));
+			for (let index = 0; index < item.tooltip.length; index++) if (!isAuctionValueLine(item.tooltip[index])) guards.push(expectValue([...path, 'tooltip', index], item.tooltip[index]));
+		}
+		return guards;
+	}
+	function observedItem(item, expected) { return item.count === expected.count && (!item.count || sameAuctionItem(item, expected)); }
+	async function click(state, index, input, button, expected) {
+		const slot = state.screen.slots.find(item => item.playerInventory && item.inventoryIndex === index);
+		if (!state.screen.interactive || !state.screen.inventory || !slot) throw new Error('The player menu changed before an inventory click');
+		const generation = state.screen.generation;
+		const indices = [...new Set([index, ...expected.inventory.map(item => item.index)])];
+		await dispatch('container-input', {
+			expect: [expectValue(['screen', 'generation'], generation), expectValue(['screen', 'inventory'], true), expectValue(['screen', 'interactive'], true), ...itemGuards(['screen', 'carried'], state.screen.carried), ...indices.flatMap(index => itemGuards(['inventory', index], state.inventory[index]))],
+			clicks: [{ slot: slot.slot, input, button }]
+		});
+		const updated = await waitFor(next => {
+			if (!next.screen.interactive || !next.screen.inventory || next.screen.generation !== generation) throw new Error('The player menu changed while waiting for an inventory update');
+			return observedItem(next.screen.carried, expected.carried) && expected.inventory.every(item => observedItem(next.inventory[item.index], item));
+		}, timing.responseTimeoutMs, 'Inventory update timed out after ' + input + ' in slot ' + index + '. Expected slot counts: ' + expected.inventory.map(item => item.index + '=' + item.count).join(', ') + '; cursor=' + expected.carried.count + '. No click was retried.');
+		return updated.state;
+	}
+	async function assemble(state) {
+		while (true) {
+			state = await read(); inventory(state);
+			progress('combining');
+			const plan = await planStackAssembly(state.inventory, target, { signal });
+			if (!plan) return false;
+			for (const step of plan) {
+				progress('combining', step.index);
+				state = await read();
+				const item = state.inventory[step.index]; const carried = state.screen.carried;
+				if (item.count !== step.countBefore || carried.count !== step.cursorBefore || (item.count && !sameAuctionItem(item, target)) || (carried.count && !sameAuctionItem(carried, target))) throw new Error('Items changed while following the stack plan');
+				state = await click(state, step.index, 'PICKUP', step.button, { inventory: [{ ...target, index: step.index, count: step.countAfter }], carried: { ...target, count: step.cursorAfter } });
+			}
+			if (plan.some(step => matchesAuctionStack(state.inventory[step.index], target))) return true;
+		}
+	}
+	function preparedCount(state) {
+		return state.inventory.slice(0, 9).filter(item => matchesAuctionStack(item, target)).length;
+	}
+	async function prepareHotbar() {
+		while (true) {
+			let state = await read(); inventory(state);
+			const needed = Math.min(9, remaining) - preparedCount(state);
+			if (needed <= 0) return;
+			const hotbar = state.inventory.slice(0, 9);
+			const empty = hotbar.filter(item => !item.count);
+			const destination = empty[0] || hotbar.find(item => !matchesAuctionStack(item, target));
+			const backpack = state.inventory.slice(9, 36);
+			const ready = backpack.find(item => matchesAuctionStack(item, target));
+			progress('packing', destination.index);
+			if (ready) {
+				await click(state, ready.index, 'SWAP', destination.index, { inventory: [{ ...ready, index: destination.index }, { ...destination, index: ready.index }], carried: { count: 0 } });
+				continue;
+			}
+			if (target.count === 1 && empty.length) {
+				const pile = [...backpack, ...hotbar].find(item => item.count > 1 && matchesAuctionItem(item, target));
+				if (pile) {
+					const slots = empty.slice(0, Math.min(needed, pile.count));
+					let carried = pile.count;
+					state = await click(state, pile.index, 'PICKUP', 0, { inventory: [{ ...pile, count: 0 }], carried: { ...pile, count: carried } });
+					for (const slot of slots) {
+						progress('packing', slot.index);
+						if (state.inventory[slot.index].count) throw new Error('A hotbar slot changed while splitting the stack');
+						state = await click(state, slot.index, 'PICKUP', 1, { inventory: [{ ...target, index: slot.index }], carried: { ...pile, count: --carried } });
+					}
+					if (carried) {
+						const rest = (carried > 1 && pile.index < 9 && backpack.find(item => !state.inventory[item.index].count)) || pile;
+						if (state.inventory[rest.index].count) throw new Error('The remainder slot changed while splitting the stack');
+						await click(state, rest.index, 'PICKUP', 0, { inventory: [{ ...pile, index: rest.index, count: carried }], carried: { count: 0 } });
+					}
+					continue;
+				}
+			}
+			// Assembly can make a sale stack in any slot. Recount before choosing the next destination.
+			if (!await assemble(state)) throw new Error('Could not prepare the remaining sale stacks');
+		}
+	}
+	async function collect() {
+		const result = await collectOrders({ target, read, dispatch, waitFor, signal, returnForSale: mode === 'sell', onProgress(value) { collected = value.collected + collectedBefore; progress(value.phase); } });
+		collectionReason = result.reason;
+		return result;
+	}
+	let collectedBefore = initialCollected;
+	async function refill() {
+		if (!autoCollect) return false;
+		collectedBefore = collected;
+		await collect();
+		const state = await read();
+		return countAuctionStacks(state.inventory, target) > 0;
+	}
+	const unsubscribe = remote.subscribe(observe);
+	try {
+		let state = await read();
+		if (state.screen.carried.count) {
+			if (!recoverCarried || !state.screen.interactive || (mode === 'collect' ? state.screen.carried.itemId !== target.itemId : !sameAuctionItem(state.screen.carried, target))) throw new Error('Place the carried stack before starting auto sell');
+			const recovered = state.screen.title === orderMenus.collect ? state.screen.carried.count : 0;
+			await dispatch('close-screen', { expect: [expectValue(['screen', 'generation'], state.screen.generation), ...itemGuards(['screen', 'carried'], state.screen.carried)] });
+			collected += recovered; collectedBefore = collected;
+			state = await read();
+		}
+		if (mode === 'collect') { await collect(); progress('complete'); return { listed, collected }; }
+		progress('opening');
+		if (state.screen.interactive && !state.screen.inventory) await dispatch('close-screen');
+		batches: while (true) {
+			state = await read();
+			remaining = countAuctionStacks(state.inventory, target);
+			if (!remaining) { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
+			if (preparedCount(state) < Math.min(9, remaining)) {
+				progress('opening');
+				if (!state.screen.interactive) {
+					if (state.paused) await dispatch('resume-game');
+					await dispatch('open-inventory');
+				}
+				await waitFor(next => {
+					if (next.screen.carried.count || next.screen.interactive && !next.screen.inventory) throw new Error('Auto sell stopped: player inventory or carried stack changed');
+					return next.screen.interactive && next.screen.inventory;
+				}, timing.responseTimeoutMs, 'Player inventory did not open before the timeout.');
+				await prepareHotbar();
+			}
+			state = await read();
+			if (state.screen.interactive) await dispatch('close-screen');
+			else if (state.paused) await dispatch('resume-game');
+			await waitFor(next => next.screen.gameplay && !next.screen.carried.count, timing.responseTimeoutMs, 'Gameplay did not resume before the timeout.');
+			for (let slot = 0; slot < 9; slot++) {
+				state = await read(); game(state);
+				if (!matchesAuctionStack(state.inventory.find(item => item.index === slot), target)) continue;
+				while (true) {
+					state = await read(); game(state);
+					if (!remaining) { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
+					if (!matchesAuctionStack(state.inventory.find(item => item.index === slot), target)) break;
+					if (blocked && !credits.length) {
+						progress('full', slot);
+						await waitFor(next => { game(next); return credits.length > 0 || remaining === 0 || !matchesAuctionStack(next.inventory.find(item => item.index === slot), target); }, null);
+						continue;
+					}
+					if (blocked) {
+						const credit = credits[0];
+						await waitDelay('purchase', Math.max(0, credit.readyAt - Date.now()));
+						state = await read(); game(state);
+						if (credits[0] !== credit) continue;
+						if (!remaining) { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
+						if (!matchesAuctionStack(state.inventory.find(item => item.index === slot), target)) break;
+					}
+					progress('selecting', slot);
+					await dispatch('select-hotbar', { slot });
+					state = await read(); game(state);
+					if (!matchesAuctionStack(state.inventory.find(item => item.index === slot), target)) break;
+					if (state.player.selectedSlot !== slot) throw new Error('Held slot changed; no sell command was sent');
+					if (blocked && !credits.length) continue;
+					if (blocked) credits.shift();
+					const serial = fullSerial;
+					const afterChat = chatCursor;
+					progress('listing', slot);
+					await dispatch('command', { text: 'ah sell ' + formatAuctionPrice(price), expect: [expectValue(['screen', 'gameplay'], true), expectValue(['screen', 'carried', 'count'], 0), expectValue(['player', 'selectedSlot'], slot), ...itemGuards(['inventory', slot], state.inventory[slot])] });
+					progress('awaiting', slot);
+					const outcome = await waitFor(next => {
+						game(next);
+						const held = next.inventory.find(item => item.index === slot);
+						if (lastListing?.id > afterChat && held.count === 0) return 'listed';
+						if (!remaining) return 'complete';
+						if (fullSerial > serial) return 'full';
+						if (!matchesAuctionStack(held, target) && held.count !== 0) throw new Error('Held stack changed while waiting for the auction confirmation. Check the game.');
+						return false;
+					});
+					if (outcome.result === 'complete') { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
+					if (outcome.result === 'full') continue;
+					if (fullSerial === serial) { blocked = false; credits = []; }
+					listed++; progress('listing', slot); break;
+				}
+			}
+		}
+	} finally { unsubscribe(); for (const notify of [...wake]) notify(); }
+}

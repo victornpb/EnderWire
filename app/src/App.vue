@@ -40,14 +40,14 @@
 				<template v-else-if="ui.tab === 'inventory' || ui.tab === 'screen'">
 					<div class="view-actions">
 						<template v-if="ui.tab === 'inventory' || inventoryOpen"><h1>Inventory</h1><button v-if="inventoryOpen" class="game-button" :disabled="!canHoldInput" @click="closeMenu"><UiIcon name="close" />Close inventory</button><button v-else class="game-button" :disabled="!canAct || ui.state.screen?.interactive" @click="act('open-inventory')"><UiIcon name="inventory" />Open inventory</button></template>
-						<template v-else><h1 v-if="ui.state.screen?.interactive">{{ ui.state.screen.title }}</h1><h1 v-else>Auction house / container</h1><button v-if="ui.state.screen?.interactive" class="game-button" :disabled="!canHoldInput" @click="closeMenu">Close menu</button><button v-else class="game-button" :disabled="!canAct" @click="openAuction">Open /ah</button></template>
+						<template v-else><h1 v-if="ui.state.screen?.interactive">{{ ui.state.screen.title }}</h1><h1 v-else>Container</h1><button v-if="ui.state.screen?.interactive" class="game-button" :disabled="!canHoldInput" @click="closeMenu">Close menu</button></template>
 					</div>
 					<div class="feedback-slot">
 						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'disconnected' }" role="status" aria-label="Inventory interaction status"><span>Interaction unavailable: reconnect to the client first.</span></div>
 						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'running' }" role="status" aria-label="Inventory interaction status"><span>Interaction unavailable while a script or auto sell is running.</span><button class="game-button compact-button stop-button" @click="stop">Stop</button></div>
 						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'disabled' }" role="status" aria-label="Inventory interaction status"><span>Controls are disabled. Enable controls to interact with items.</span><button class="game-button compact-button" :disabled="ui.busy" @click="enable">Enable controls</button></div>
 						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'outdated' }" role="status" aria-label="Inventory interaction status"><span>Update the mod to use Interact mode.</span></div>
-						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'closed' }" role="status" aria-label="Inventory interaction status"><span v-if="ui.tab === 'inventory'">Inventory is closed. Open it to interact with items.</span><span v-else>No container is open. Open a container in game or the auction house to interact.</span></div>
+						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && ui.tab === 'inventory' && interactionBlock === 'closed' }" role="status" aria-label="Inventory interaction status">Inventory is closed. Open it to interact with items.</div>
 						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'other-menu' }" role="status" aria-label="Inventory interaction status"><span>A different menu is open. Close it, then open your inventory to interact here.</span><button class="game-button compact-button" :disabled="!canHoldInput" @click="closeMenu">Close menu</button></div>
 						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'busy' }" role="status" aria-label="Inventory interaction status"><span>Waiting for the current action to finish.</span></div>
 						<div class="interaction-feedback ready" :class="{ visible: ui.mode !== 'inspect' && inventoryOpen && !interactionBlock }" role="status" aria-label="Inventory interaction status">Inventory is open and ready.</div>
@@ -59,7 +59,7 @@
 						<h2 class="inventory-label">Inventory</h2>
 						<SlotGrid v-if="playerSlots.length" :items="playerSlots" :icons="icons" label="Player inventory slots" :selected="selectedSlot" :equipped-index="ui.state.player.selectedSlot" layout @select="selectItem" @activate="activateItem" @secondary="rightClickItem" :native="ui.mode === 'interact'" :tooltips="!ui.state.screen?.carried.count && !ui.gesture" :dragged="draggedSlots" @gesture="beginGesture" />
 					</section>
-					<section v-else-if="ui.tab === 'screen' && !inventoryOpen" class="game-panel empty-container"><h2>No container is open</h2><p>Open the auction house or a container in game. Its items and menu buttons will appear here.</p><button class="game-button" :disabled="!canAct" @click="openAuction">Open auction house</button></section>
+					<section v-else-if="ui.tab === 'screen' && !inventoryOpen" class="game-panel empty-container"><h2>No container is open</h2><p>Open a container in game to see its items and menu buttons here.</p></section>
 					<section v-else class="game-panel inventory-panel" :class="{ 'inventory-closed': !inventoryOpen }">
 						<InventoryTop :items="ui.state.inventoryTop || []" :icons="icons" :player-name="ui.state.player.name" :selected="selectedSlot" @select="selectItem" @activate="activateItem" @secondary="rightClickItem" :native="ui.mode === 'interact'" :tooltips="!ui.state.screen?.carried.count && !ui.gesture" :dragged="draggedSlots" @gesture="beginGesture" />
 						<div class="inventory-slots"><h2>Inventory</h2><SlotGrid :items="backpack" :icons="icons" label="Backpack" :selected="selectedSlot" @select="selectItem" @activate="activateItem" @secondary="rightClickItem" :native="ui.mode === 'interact'" :tooltips="!ui.state.screen?.carried.count && !ui.gesture" :dragged="draggedSlots" @gesture="beginGesture" /><div class="hotbar-row"><SlotGrid :items="hotbar" :icons="icons" label="Hotbar" :selected="selectedSlot" :equipped-index="ui.state.player.selectedSlot" hotbar @select="selectItem" @activate="activateItem" @secondary="rightClickItem" :native="ui.mode === 'interact'" :tooltips="!ui.state.screen?.carried.count && !ui.gesture" :dragged="draggedSlots" @gesture="beginGesture" /></div></div>
@@ -445,7 +445,6 @@ async function sendMessage() {
 	const sent = text.startsWith('/') ? await act('command', { text: text.slice(1) }) : await act('chat', { text });
 	if (sent) ui.message = '';
 }
-async function openAuction() { if (await act('command', { text: 'ah' })) changeTab('screen'); }
 async function selectHotbar(slot) { await act('select-hotbar', { slot }); }
 async function closeMenu() { desktop?.cancel(); ui.gesture = null; await act('close-screen'); }
 function remember(item) {

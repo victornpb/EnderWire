@@ -1,3 +1,4 @@
+import { isDonutSmp } from '../shared/donutsmp.js';
 import { createServer } from 'node:http';
 import { timingSafeEqual, randomBytes } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
@@ -47,6 +48,10 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 		}
 	}
 	async function execute(method, body) {
+		if (method === 'market-catalog' || method === 'market-history') {
+			const state = await bridge('/state', 'GET');
+			if (state.status >= 400 || !isDonutSmp(state.body)) return { status: 409, body: { error: 'Connect to DonutSMP to use the Market.' } };
+		}
 		if (method === 'market-status') return { status: 200, body: market.snapshot() };
 		if (method === 'market-catalog') { try { return { status: 200, body: await market.catalog(body) }; } catch (error) { return { status: 400, body: { error: error.message } }; } }
 		if (method === 'market-history') { try { return { status: 200, body: await market.history(body) }; } catch (error) { return { status: 400, body: { error: error.message } }; } }

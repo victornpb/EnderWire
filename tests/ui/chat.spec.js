@@ -8,6 +8,7 @@ test('docked chat keeps message history, filters and sending across full chat an
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await expect(page.locator('.side-view')).toHaveCount(0);
 	const chat = page.getByRole('region', { name: 'Docked chat', exact: true });

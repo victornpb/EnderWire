@@ -1,3 +1,4 @@
+import { isDonutSmp } from '../shared/donutsmp.js';
 import { orderMenus, deliveredOrder } from '../shared/orders.js';
 import { defaultSellTiming, validateSellTiming } from '../shared/sell-timing.js';
 import { randomUUID } from 'node:crypto';
@@ -46,7 +47,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				const initial = await bridge('/state', 'GET');
 				if (initial.status >= 400) throw publicError(initial.body.error || 'Could not read Minecraft state', initial.status);
 				if (attempt !== generation) throw publicError('Auto-sell start was canceled');
-				if (!initial.body.connected) throw publicError('Player is disconnected');
+				if (!isDonutSmp(initial.body)) throw publicError('Connect to DonutSMP to use Auto Sell or Orders.');
 				if (!supportsBridge(initial.body, ['container-input', 'command', 'select-hotbar', 'open-inventory', 'close-screen'])) throw publicError('Bridge API v1 with guarded inventory and commands is required');
 				const source = mode === 'collect' ? initial.body.screen.title === orderMenus.own && initial.body.screen.slots.find(item => deliveredOrder(item, request.selection.itemId)) : initial.body.inventory.find(item => matchesAuctionItem(item, request.selection));
 				if (resumeFrom && initial.body.session !== resumeFrom.session) throw publicError('The player session changed. Select the item again.');
@@ -68,7 +69,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 							latest = state;
 							if (!acknowledged || !state) return;
 							if (attempt !== generation || state.session !== initial.body.session || state.controlEpoch > initial.body.controlEpoch) { finish(publicError('Auto-sell start was canceled')); return; }
-							if (state.connected && state.enabled && state.controlEpoch === initial.body.controlEpoch) finish(null, state);
+							if (isDonutSmp(state) && state.enabled && state.controlEpoch === initial.body.controlEpoch) finish(null, state);
 						}
 						subscription = channel('/events').subscribe(observe);
 						void (async () => {
@@ -91,12 +92,13 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				const observers = new Set();
 				function observe(state) {
 					if (state && current && state.session === current.session && state.sequence < current.sequence) return;
-					current = state;
-					for (const observer of [...observers]) observer(state);
+					current = isDonutSmp(state) ? state : null;
+					if (!current) activeController.abort(new Error('Auto sell stopped: DonutSMP connection lost'));
+					for (const observer of [...observers]) observer(current);
 				}
 				const upstream = channel('/events').subscribe(observe);
 				const remote = {
-					async state(signal) { signal?.throwIfAborted(); if (!current) throw new Error('Minecraft bridge disconnected'); if (current.session !== session || current.controlEpoch !== epoch || !current.enabled) throw new Error('Auto sell stopped: connection or controls changed'); return current; },
+					async state(signal) { signal?.throwIfAborted(); if (!current) throw new Error('Auto sell stopped: DonutSMP connection lost'); if (current.session !== session || current.controlEpoch !== epoch || !current.enabled) throw new Error('Auto sell stopped: connection or controls changed'); return current; },
 					subscribe(observer) { observers.add(observer); return () => observers.delete(observer); },
 					async action(state, action, fields, signal) {
 						signal?.throwIfAborted();
@@ -116,7 +118,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 						publish({ phase: error.name === 'AbortError' ? 'stopped' : 'error', error: error.message });
 						if (!activeController.signal.aborted) {
 							activeController.abort(error);
-							try { await bridge('/stop', 'POST', {}); } catch { }
+							if (current?.session === session) { try { await bridge('/stop', 'POST', {}); } catch { } }
 						}
 					} finally {
 						upstream.close(); observers.clear(); publish({ running: false, countdown: null });

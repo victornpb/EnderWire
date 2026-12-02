@@ -131,3 +131,18 @@ test('Resume waits for enabled push state when the background recorder caches a 
 	assert.equal(game.server.sell.snapshot().running, true);
 	assert.equal(game.calls.filter(call => call.body?.action === 'command').length, 2);
 });
+
+test('DonutSMP operations reject other and unidentified servers without dispatching game actions', async t => {
+	const game = await setup(t);
+	const sellRequest = { selection, form: { price: '45k', tax: 2, basis: 'before', stackSize: 64 } };
+	for (const serverAddress of ['donutsmp.net.example.org', undefined]) {
+		game.state.serverAddress = serverAddress;
+		await assert.rejects(game.server.dispatch('sell-start', { id: randomUUID(), ...sellRequest }), /Connect to DonutSMP/);
+		await assert.rejects(game.server.dispatch('orders-collect', { id: randomUUID(), ...sellRequest }), /Connect to DonutSMP/);
+		await assert.rejects(game.server.dispatch('market-start', { id: randomUUID(), form: { query: 'deepslate', pages: 1, stackSize: null, details: '', auctionSort: 'lowest-price' } }), /Connect to DonutSMP/);
+		for (const method of ['market-catalog', 'market-history']) {
+			assert.equal((await game.server.dispatch(method, {})).status, 409);
+		}
+	}
+	assert.ok(game.calls.every(call => call.path === '/state'));
+});

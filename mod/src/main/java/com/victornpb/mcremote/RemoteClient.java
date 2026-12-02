@@ -318,6 +318,8 @@ public final class RemoteClient implements ClientModInitializer {
 		messages.forEach(chat::add);
 		data.add("chat", chat);
 		if (!connected) return data;
+		var server = client.getCurrentServer();
+		if (server != null) data.addProperty("serverAddress", server.ip);
 		var currentPlayer = client.player;
 		var stats = new JsonObject();
 		stats.addProperty("name", currentPlayer.getName().getString());

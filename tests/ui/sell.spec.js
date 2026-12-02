@@ -11,6 +11,7 @@ test.beforeEach(async ({ page }, testInfo) => {
 	await page.request.post('/__fixture', { data: { state, full: false } });
 	await page.goto('/'); await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await page.getByRole('group', { name: 'Sell backpack', exact: true }).getByRole('button', { name: 'Slot 27: Deepslate, 64', exact: true }).click();
 });
@@ -154,6 +155,7 @@ test('Sell toggles Start and Stop with its enabled state and preserves Resume', 
 	await expect(page.getByRole('button', { name: 'Start new run', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Resume last run', exact: true })).toBeEnabled();
 	await page.reload();
+	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Resume last run', exact: true })).toBeEnabled();
 	await page.getByRole('button', { name: 'Resume last run', exact: true }).click();
@@ -226,6 +228,7 @@ test('all edited Sell fields and Settings state survive refresh without starting
 	await page.getByText('Sell settings', { exact: true }).click();
 	await page.getByLabel('After a purchase random extra', { exact: true }).fill('15000');
 	await page.reload();
+	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await expect(page.getByLabel('Collect delivered orders when sellable inventory runs out')).toBeChecked();
 	await expect(limit).toHaveValue('9');
@@ -245,6 +248,7 @@ test('saved Deepslate selection recognises partial stacks despite different keys
 	for (const [index, count] of [[9, 63], [10, 16], [11, 32], [12, 9], [13, 7]]) Object.assign(state.inventory[index], { itemId: 'minecraft:deepslate', name: 'Deepslate', count, iconKey: 'render-' + count, stackKey: 'native-' + count, fingerprint: 'stack-' + count, tooltip: ['Deepslate', '~$ ' + count * 13], maxStackSize: 64 });
 	await page.request.post('/__fixture', { data: { state, full: false } });
 	await page.reload();
+	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await expect(page.locator('.sell-target')).toContainText('1 matching stacks in inventory');
 	await expect(page.getByRole('button', { name: /^Start (auto sell|new run)$/ })).toBeEnabled();

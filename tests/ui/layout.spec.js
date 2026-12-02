@@ -56,7 +56,10 @@ test('all views fit narrow and wide screens with coordinates only on World', asy
 	for (const width of [320, 390, 768, 1440]) {
 		await page.setViewportSize({ width, height: 900 });
 		for (const name of ['Inventory', 'World', 'Auto Sell', 'Market', 'Orders', 'Chat', 'Scripts']) {
-			await page.getByRole('navigation', { name: 'Remote views' }).getByRole('button', { name, exact: true }).click();
+			if (['Auto Sell', 'Market', 'Orders'].includes(name)) {
+				await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
+				await page.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button', { name, exact: true }).click();
+			} else await page.getByRole('navigation', { name: 'Remote views' }).getByRole('button', { name, exact: true }).click();
 			if (width === 1440 && ['World', 'Auto Sell'].includes(name)) await page.screenshot({ path: `.local/layout-${name.toLowerCase()}-${width}.png`, fullPage: true });
 			await expect(page.locator('.coordinates')).toHaveCount(name === 'World' ? 1 : 0);
 
@@ -70,4 +73,16 @@ test('all views fit narrow and wide screens with coordinates only on World', asy
 		await expect(page.getByRole('alert')).toHaveCount(0);
 		await page.screenshot({ path: `.local/layout-inventory-${width}.png`, fullPage: true });
 	}
+});
+
+test('DonutSMP views disappear when the player switches servers', async ({ page }) => {
+	await page.goto('/');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	const donutTab = page.getByRole('button', { name: 'DonutSMP', exact: true });
+	await donutTab.click();
+	await expect(page.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button')).toHaveCount(3);
+	await page.request.post('/__fixture', { data: { state: { ...fixture(), session: 'other-session', serverAddress: 'example.org' } } });
+	await expect(donutTab).toHaveCount(0);
+	await expect(page.getByRole('navigation', { name: 'Remote views' }).getByRole('button', { name: 'Inventory', exact: true })).toHaveAttribute('aria-current', 'true');
 });

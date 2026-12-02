@@ -22,7 +22,7 @@ export function fixture() {
 	for (const item of items.filter(item => item.slot !== undefined)) Object.assign(slots[item.slot], item, { slot: item.slot });
 	slots[0] = { ...slots[0], itemId: 'minecraft:diamond', name: 'Diamond', count: 16, tooltip: ['Diamond', 'Seller: Example', 'Price: $40,000', 'Click to inspect'], fingerprint: 'listing1', iconKey: 'diamond' };
 	return {
-		connected: true, session: 'test-session', revision: 'revision1', controlEpoch: 0, enabled: false, capturedAt: Date.now(), protocolVersion: 10, paused: false, multiplayer: true,
+		connected: true, serverAddress: 'donutsmp.net', session: 'test-session', revision: 'revision1', controlEpoch: 0, enabled: false, capturedAt: Date.now(), protocolVersion: 10, paused: false, multiplayer: true,
 		capabilities: { version: 1, itemIdentity: 'native-stack-v1', guards: ['equals'], actions: ['chat', 'command', 'open-inventory', 'close-screen', 'pause-game', 'resume-game', 'select-hotbar', 'container-input', 'press-button', 'key-press', 'input'], bindings: ['forward', 'back', 'left', 'right', 'jump', 'sneak', 'sprint', 'attack', 'use'].map(name => ({ id: 'key.' + name, bound: true })) },
 		icons: { diamond, pickaxe },
 		scoreboard: { title: 'DonutSMP', lines: [{ text: 'Money: $1,250,000', value: '' }, { text: 'Shards: 384', value: '' }, { text: 'Playtime: 12h 30m', value: '' }] },

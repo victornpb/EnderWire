@@ -96,3 +96,16 @@ test('Market SDK pushes status, excludes inventory jobs and provides history aft
 	assert.equal(pushed.phase, 'complete'); assert.equal(pushed.results.length, 4);
 	assert.equal((await remote.marketHistory(historyFilter)).observations.length, 4);
 });
+
+test('switching servers interrupts an active market search before the next action', async () => {
+	const game = createMarketGame();
+	const market = createMarketService({ ...game });
+	await market.start({ id: randomUUID(), form, timing: { ...timing, menuMs: 5000 } });
+	assert.equal(game.calls.length, 1);
+	game.state.serverAddress = 'example.org';
+	game.state.session = 'other-session';
+	game.publish();
+	await market.settled();
+	assert.equal(market.snapshot().phase, 'error');
+	assert.equal(game.calls.length, 1);
+});

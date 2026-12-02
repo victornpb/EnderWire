@@ -1,3 +1,4 @@
+import { isDonutSmp } from '../shared/donutsmp.js';
 import { randomUUID } from 'node:crypto';
 import { marketPage, recordMarketPage } from './market-listing.js';
 
@@ -22,7 +23,7 @@ export function createMarketRecorder({ channel, store, isScanning, onStatus = ()
 		visit = undefined; lastKey = undefined;
 	}
 	const subscription = channel('/events').subscribe(state => {
-		if (!state?.connected || marketPage(state.screen) === null) { finish(); session = undefined; ignoredKey = undefined; return; }
+		if (!isDonutSmp(state) || marketPage(state.screen) === null) { finish(); session = undefined; ignoredKey = undefined; return; }
 		store.cachePageIcons(state);
 		if (session && session !== state.session) finish();
 		session = state.session;

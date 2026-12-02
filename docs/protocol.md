@@ -33,7 +33,7 @@ The mod supplies authenticated `/events` text events and `/frames` binary frames
 
 ## State and action guards
 
-Protocol version 10 returns `capabilities`, `protocolVersion`, `sequence`, `connected`, `session`, `capturedAt`, `enabled`, `controlEpoch`, `chat`, `paused`, `worldPaused`, `multiplayer`, and, when connected, `player`, `inventory`, `inventoryTop`, `screen`, `scoreboard`, `icons`, `input`, `target`, and `revision`. `paused` means a pausing client screen is open; `worldPaused` is the actual singleplayer pause state. A multiplayer world keeps running. `screen.gameplay` is true only when no game screen is open.
+Protocol version 10 returns `capabilities`, `protocolVersion`, `sequence`, `connected`, `session`, `capturedAt`, `enabled`, `controlEpoch`, `chat`, `paused`, `worldPaused`, `multiplayer`, and, when connected, `player`, `inventory`, `inventoryTop`, `screen`, `scoreboard`, `icons`, `input`, `target`, and `revision`. `paused` means a pausing client screen is open; `worldPaused` is the actual singleplayer pause state. A multiplayer world keeps running. When the client has a multiplayer server entry, state includes its address as `serverAddress` (host and optional port). Auto Sell, Orders, and the Market require a connected DonutSMP address. `screen.gameplay` is true only when no game screen is open.
 
 Player state includes `health`, `maxHealth`, `food`, `armor`, `absorption`, `level`, fractional `xpProgress`, `air`, `maxAir`, `underwater`, `onFire`, `freezing`, `sprinting`, `sneaking`, `swimming`, `gliding`, `blocking`, `selectedSlot`, position, yaw and pitch. `effects` contains `{id, name, amplifier, durationTicks, infinite}` entries from the client's active effects; amplifier is zero based. These are observed client values.
 

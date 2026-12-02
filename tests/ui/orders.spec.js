@@ -8,6 +8,7 @@ test.beforeEach(async ({ page }) => {
 	await page.request.post('/__fixture', { data: { state, ordersMode: true, delivered: 128 } });
 	await page.goto('/'); await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Orders', exact: true }).click();
 });
 

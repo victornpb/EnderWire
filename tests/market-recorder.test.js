@@ -62,3 +62,14 @@ test('production-style recorder keeps its shared stream alive with no browsers c
 	assert.equal(server.market.snapshot().capture.observed, 3);
 	assert.equal(game.calls.length, 1);
 });
+
+test('auction menus on another server are ignored by the recorder', async t => {
+	const game = createMarketGame();
+	game.state.serverAddress = 'example.org';
+	const store = createMarketStore();
+	const recorder = createMarketRecorder({ channel: game.channel, store, isScanning: () => false, settleMs: 0 });
+	t.after(() => recorder.close());
+	await game.bridge('/action', 'POST', { action: 'command', text: 'ah deepslate' });
+	await game.bridge('/action', 'POST', { action: 'close-screen' });
+	assert.equal((await store.history(filters)).observations.length, 0);
+});

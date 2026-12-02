@@ -1,3 +1,4 @@
+import { isDonutSmp } from '../shared/donutsmp.js';
 import { randomUUID } from 'node:crypto';
 import { defaultSellTiming, validateSellTiming } from '../shared/sell-timing.js';
 import { auctionSorts, validateMarketForm, marketMatches } from '../shared/market.js';
@@ -37,15 +38,17 @@ export function createMarketService({ bridge, channel, store = createMarketStore
 				if (response.status >= 400) throw error('Could not read Minecraft state');
 				const initial = response.body;
 				if (attempt !== generation) throw error('Market search was canceled');
-				if (!initial.connected || !initial.enabled) throw error('Enable controls before searching the market');
+				if (!isDonutSmp(initial)) throw error('Connect to DonutSMP to use the Market.');
+				if (!initial.enabled) throw error('Enable controls before searching the market');
 				if (initial.screen.carried.count) throw error('Place the carried stack before searching the market');
 				if (!supportsBridge(initial, ['command', 'container-input', 'close-screen'])) throw error('The current bridge does not support market browsing');
-				controller = new AbortController(); const signal = controller.signal;
+				controller = new AbortController(); const activeController = controller; const signal = activeController.signal;
 				let current = initial; let failure; let revision = 0; const wake = new Set();
 				function observe(state) {
 					if (state && current && state.session === current.session && state.sequence < current.sequence) return;
 					current = state; revision++;
-					if (!state || !state.connected || !state.enabled || state.session !== initial.session || state.controlEpoch !== initial.controlEpoch) failure = new Error('Market search stopped: connection or controls changed');
+					if (!isDonutSmp(state) || !state.enabled || state.session !== initial.session || state.controlEpoch !== initial.controlEpoch) failure = new Error('Market search stopped: connection or controls changed');
+					if (!isDonutSmp(state)) activeController.abort(failure);
 					for (const resolve of [...wake]) resolve();
 				}
 				function read() { signal.throwIfAborted(); if (failure) throw failure; if (current.screen.carried.count) throw new Error('Market search stopped: an item is on the cursor'); return current; }

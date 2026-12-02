@@ -6,6 +6,7 @@ test.beforeEach(async ({ page }) => {
 	await page.request.post('/__fixture', { data: { state, marketMode: true } });
 	await page.goto('/'); await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Market', exact: true }).click();
 	await page.getByLabel('Item name or type').fill('deepslate');
 	await page.getByLabel('Pages to browse').fill('2');
@@ -25,6 +26,7 @@ test('Market browses pages, filters exact items, sorts by unit price and restore
 	await page.getByLabel('Sort results by').selectOption('total-price');
 	await expect(page.locator('.listing').first()).toContainText('x1');
 	await page.reload();
+	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Market', exact: true }).click();
 	await expect(page.locator('.listing')).toHaveCount(4);
 	await expect(page.getByLabel('Sort results by')).toHaveValue('total-price');
@@ -51,7 +53,8 @@ test('Market fields and enchantment requirements survive refresh without startin
 	await page.getByLabel('Required tooltip lines').fill('Efficiency 5\nMending');
 	await page.getByLabel('Pages to browse').fill('7');
 	await page.getByLabel('Stack size (optional)').fill('1');
-	await page.reload(); await page.getByRole('button', { name: 'Market', exact: true }).click();
+	await page.reload(); await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
+	await page.getByRole('button', { name: 'Market', exact: true }).click();
 	await expect(page.getByLabel('Required tooltip lines')).toHaveValue('Efficiency 5\nMending');
 	await expect(page.getByLabel('Item name or type')).toHaveValue('netherite pickaxe');
 	await expect(page.getByLabel('Pages to browse')).toHaveValue('7');
@@ -92,7 +95,8 @@ test('dense grouped rows compare earlier scans and period filters update analyti
 	await page.getByRole('combobox', { name: 'Period', exact: true }).selectOption('5m');
 	await expect(page.locator('.listing')).toHaveCount(1);
 	await expect(page.locator('.listing').first()).not.toContainText('50%');
-	await page.reload(); await page.getByRole('button', { name: 'Market', exact: true }).click();
+	await page.reload(); await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
+	await page.getByRole('button', { name: 'Market', exact: true }).click();
 	await expect(page.getByRole('combobox', { name: 'Period', exact: true })).toHaveValue('5m');
 	await page.getByRole('combobox', { name: 'Period', exact: true }).selectOption('custom');
 	await expect(page.getByLabel('From date and time')).toBeVisible();

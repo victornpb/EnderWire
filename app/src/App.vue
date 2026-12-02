@@ -32,7 +32,7 @@
 			</div>
 		</header>
 		<div class="toolbar">
-			<nav aria-label="Remote views"><button v-for="tab in tabs" :key="tab.id" class="game-button" :class="{ active: ui.tab === tab.id }" :aria-current="ui.tab === tab.id" @click="changeTab(tab.id)"><UiIcon :name="tab.id" /><span>{{ tab.label }}</span></button></nav>
+			<nav aria-label="Remote views"><button v-for="tab in remoteTabs" :key="tab.id" class="game-button" :class="{ active: ui.tab === tab.id }" :aria-current="ui.tab === tab.id" @click="changeTab(tab.id)"><UiIcon :name="tab.icon || tab.id" /><span>{{ tab.label }}</span></button></nav>
 		</div>
 		<div v-if="ui.journal.error" class="message-bar error" role="alert">{{ ui.journal.error }}</div>
 		<div v-if="ui.error" class="message-bar error" role="alert"><span>{{ ui.error }}</span><button class="text-button" @click="ui.error = ''">Dismiss</button></div>
@@ -41,9 +41,12 @@
 		<div class="workspace" :class="{ 'with-sidebar': hasSidebar, 'board-workspace': boardView }">
 			<section class="main-view" :class="{ 'interaction-blocked': boardView && ui.mode !== 'inspect' && interactionBlock }" :data-tap-mode="boardView ? ui.mode : null">
 				<WorldControls v-if="ui.tab === 'world'" :remote="ui.remote" :state="ui.state" :enabled="canHoldInput" @error="ui.error = $event" @hotbar="selectHotbar" />
-				<SellView v-else-if="ui.tab === 'sell'" :state="ui.state" :icons="icons" :selected="ui.sell.target" :form="ui.sell.form" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" @settings-toggle="editSell('settingsOpen', $event)" @update:timing="editSell('timing', $event)" @resume="resumeSelling" @select="editSell('target', $event)" @update:form="editSell('form', $event)" @start="startSelling" @stop="stop" />
-				<MarketView v-else-if="ui.tab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :watchlist-run="ui.market.watchlistRun" :view="ui.market.view" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @refresh-watchlist="refreshMarketWatchlist" :form="ui.market.form" :run="ui.market.run" :enabled="canAct" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :history-truncated="ui.market.historyTruncated" :sort-by="ui.market.sortBy" :direction="ui.market.direction" @update:form="editMarket('form', $event)" @search="searchMarket" @stop="stop" @history="loadMarketHistory" @latest="ui.market.historyMode = false" @sort="editMarket('sortBy', $event)" @direction="editMarket('direction', $event)" />
-				<OrdersView v-else-if="ui.tab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
+				<template v-else-if="ui.tab === 'donutsmp' && onDonutSmp">
+					<div class="toolbar"><nav aria-label="DonutSMP views"><button v-for="tab in donutTabs" :key="tab.id" class="game-button" :class="{ active: ui.donutTab === tab.id }" :aria-current="ui.donutTab === tab.id" @click="openDonutTab(tab.id)"><UiIcon :name="tab.id" /><span>{{ tab.label }}</span></button></nav></div>
+					<SellView v-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :selected="ui.sell.target" :form="ui.sell.form" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" @settings-toggle="editSell('settingsOpen', $event)" @update:timing="editSell('timing', $event)" @resume="resumeSelling" @select="editSell('target', $event)" @update:form="editSell('form', $event)" @start="startSelling" @stop="stop" />
+					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :watchlist-run="ui.market.watchlistRun" :view="ui.market.view" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @refresh-watchlist="refreshMarketWatchlist" :form="ui.market.form" :run="ui.market.run" :enabled="canAct" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :history-truncated="ui.market.historyTruncated" :sort-by="ui.market.sortBy" :direction="ui.market.direction" @update:form="editMarket('form', $event)" @search="searchMarket" @stop="stop" @history="loadMarketHistory" @latest="ui.market.historyMode = false" @sort="editMarket('sortBy', $event)" @direction="editMarket('direction', $event)" />
+					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
+				</template>
 				<template v-else-if="boardView">
 					<div class="view-actions">
 						<template v-if="containerOpen"><h1>{{ ui.state.screen.title }}</h1><button class="game-button" :disabled="!canHoldInput" @click="closeMenu"><UiIcon name="close" />Close menu</button></template>
@@ -120,6 +123,7 @@ import InventoryTop from './components/InventoryTop.vue';
 import PlayerHud from './components/PlayerHud.vue';
 import WorldControls from './components/WorldControls.vue';
 import TooltipLines from './components/TooltipLines.vue';
+import { isDonutSmp } from '../../shared/donutsmp.js';
 import MarketView from './components/MarketView.vue';
 import OrdersView from './components/OrdersView.vue';
 import SellView from './components/SellView.vue';
@@ -133,9 +137,10 @@ const appName = __APP_NAME__;
 const appTagline = __APP_TAGLINE__;
 document.title = appName;
 const reviewDialog = useTemplateRef('review-dialog');
-const tabs = [{ id: 'world', label: 'World' }, { id: 'inventory', label: 'Inventory' }, { id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }, { id: 'market', label: 'Market' }, { id: 'chat', label: 'Chat' }, { id: 'scripts', label: 'Scripts' }];
+const donutTabs = [{ id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }, { id: 'market', label: 'Market' }];
+const tabs = [{ id: 'world', label: 'World' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP', icon: 'market' }, { id: 'chat', label: 'Chat' }, { id: 'scripts', label: 'Scripts' }];
 const modes = [{ id: 'interact', label: 'Interact' }, { id: 'inspect', label: 'Inspect' }, { id: 'left', label: 'Left click' }, { id: 'right', label: 'Right click' }, { id: 'quick-move', label: 'Shift click' }];
-const ui = reactive({ password: '', remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', lastView: 'inventory', mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 20, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined, script: JSON.stringify([{ action: 'open-inventory' }, { action: 'wait', ms: 1000 }], null, '\t'), review: null, running: false, progress: 0, total: 0 });
+const ui = reactive({ password: '', remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', donutTab: 'sell', lastView: 'inventory', mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 20, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined, script: JSON.stringify([{ action: 'open-inventory' }, { action: 'wait', ms: 1000 }], null, '\t'), review: null, running: false, progress: 0, total: 0 });
 let controller;
 let chatTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -145,6 +150,8 @@ try {
 } catch { }
 const chatPosition = computed(() => ui.viewport.height >= ui.viewport.width || ui.dock.position === 'bottom' ? 'bottom' : 'right');
 function resizeViewport() { ui.viewport.width = innerWidth; ui.viewport.height = innerHeight; }
+const onDonutSmp = computed(() => !ui.offline && isDonutSmp(ui.state));
+const remoteTabs = computed(() => tabs.filter(tab => tab.id !== 'donutsmp' || onDonutSmp.value));
 const dockExpanded = computed(() => !ui.dock.collapsed && ui.tab !== 'chat');
 const dockStyle = computed(() => ({ '--chat-bottom': `${ui.dock.bottom}dvh`, '--chat-side': `${ui.dock.right}vw` }));
 function saveDock() { try { localStorage.setItem(dockKey, JSON.stringify(ui.dock)); } catch { ui.error = 'Dock layout could not be saved in this browser.'; } }
@@ -188,7 +195,7 @@ function editMarketView(key, value) {
 }
 let catalogRequest = 0; let historyRequest = 0; let watchlistGeneration = 0; let marketJobWaiter;
 async function loadMarketCatalog() {
-	if (!ui.remote) return;
+	if (!ui.remote || !onDonutSmp.value) return;
 	const request = ++catalogRequest; ui.market.catalogLoading = true; ui.error = '';
 	try {
 		const bounds = marketPeriodBounds(ui.market.view.period, Date.now(), ui.market.view.from, ui.market.view.to);
@@ -212,9 +219,9 @@ function applyMarket(job) {
 	const capturedAt = ui.market.run.capture?.lastAt;
 	Object.assign(ui.market.run, job, { countdownUntil: job.countdown ? performance.now() + job.countdown.remainingMs : 0 });
 	if (job.id && (!hasMarketDraft || job.running)) editMarket('form', { ...job.form });
-	if (job.capture?.lastAt && job.capture.lastAt !== capturedAt && ui.remote && ui.tab === 'market') { if (ui.market.historyMode) void loadMarketHistory(); else void loadMarketCatalog(); }
+	if (job.capture?.lastAt && job.capture.lastAt !== capturedAt && ui.remote && ui.tab === 'donutsmp' && ui.donutTab === 'market') { if (ui.market.historyMode) void loadMarketHistory(); else void loadMarketCatalog(); }
 	if (wasRunning && !job.running && ui.remote) void loadMarketCatalog();
-	if (job.running && !wasRunning) { ui.market.historyMode = false; changeTab('market'); }
+	if (job.running && !wasRunning) { ui.market.historyMode = false; openDonutTab('market'); }
 	if (!job.running && marketJobWaiter?.id === job.id) { marketJobWaiter.resolve({ ...job }); marketJobWaiter = undefined; }
 }
 async function searchMarket() {
@@ -227,7 +234,7 @@ async function refreshMarketWatchlist(entries) {
 	if (!canAct.value || ui.market.watchlistRun.running || !Array.isArray(entries) || !entries.length) return;
 	const items = [...new Map(entries.filter(entry => typeof entry.itemId === 'string').map(entry => [entry.itemId, entry])).values()];
 	const baseForm = JSON.parse(JSON.stringify(ui.market.form)); const timing = JSON.parse(JSON.stringify(ui.sell.timing)); const generation = ++watchlistGeneration;
-	ui.market.watchlistRun = { running: true, index: 0, total: items.length, current: '' }; ui.error = ''; changeTab('market');
+	ui.market.watchlistRun = { running: true, index: 0, total: items.length, current: '' }; ui.error = ''; openDonutTab('market');
 	try {
 		for (let index = 0; index < items.length; index++) {
 			if (generation !== watchlistGeneration) break;
@@ -235,6 +242,7 @@ async function refreshMarketWatchlist(entries) {
 			ui.market.watchlistRun = { running: true, index: index + 1, total: items.length, current: item.name };
 			editMarket('form', form);
 			const started = await ui.remote.startMarket(form, timing); applyMarket(started);
+			if (generation !== watchlistGeneration) break;
 			const completed = await waitForMarketJob(started.id);
 			if (generation !== watchlistGeneration || completed.phase !== 'complete') break;
 		}
@@ -245,6 +253,7 @@ async function refreshMarketWatchlist(entries) {
 	}
 }
 async function loadMarketHistory() {
+	if (!onDonutSmp.value) return;
 	void loadMarketCatalog();
 	const request = ++historyRequest; ui.market.historyLoading = true; ui.error = '';
 	try {
@@ -322,7 +331,8 @@ const selectionStale = computed(() => {
 	return !current || current.fingerprint !== ui.selected.fingerprint;
 });
 const canClick = computed(() => canAct.value && ui.state.screen?.interactive && selectedSlot.value !== undefined && !selectionStale.value);
-function changeTab(tab) { if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab; ui.gesture = null; ui.tab = tab; ui.selected = null; ui.confirmDrop = false; }
+function openDonutTab(tab) { if (onDonutSmp.value) { ui.donutTab = tab; changeTab('donutsmp'); } }
+function changeTab(tab) { if (tab === 'donutsmp' && !onDonutSmp.value) tab = 'inventory'; if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab; ui.gesture = null; ui.tab = tab; ui.selected = null; ui.confirmDrop = false; }
 function setMode(mode) { ui.gesture = null; ui.mode = mode; }
 function applyState(state) {
 	if (ui.state.session === state.session && state.sequence !== undefined && ui.state.sequence !== undefined && state.sequence < ui.state.sequence) return;
@@ -343,11 +353,14 @@ function applyState(state) {
 		for (const id of seenMessages) if (!active.has(id)) seenMessages.delete(id);
 	}
 	if (ui.mode === 'interact' && state.protocolVersion < 5) setMode('inspect');
+	const wasOnDonutSmp = onDonutSmp.value;
 	const menuClosed = ui.state.screen?.interactive && !state.screen?.interactive;
 	ui.state = state;
+	if (wasOnDonutSmp && !onDonutSmp.value) leaveDonutSmp();
+	if (!wasOnDonutSmp && onDonutSmp.value) showRunningDonutJob();
 	const container = `${state.session}:${state.screen?.generation}`;
 	if (container !== ui.lastContainer) { ui.gesture = null; desktop?.cancel(); }
-	if (state.screen?.interactive && container !== ui.lastContainer && !isRunning.value && !(ui.tab === 'orders' && state.screen.title.startsWith('Orders')) && !(ui.tab === 'market' && state.screen.title.startsWith('Auction (Page '))) changeTab('inventory');
+	if (state.screen?.interactive && container !== ui.lastContainer && !isRunning.value && !(ui.tab === 'donutsmp' && ui.donutTab === 'orders' && state.screen.title.startsWith('Orders')) && !(ui.tab === 'donutsmp' && ui.donutTab === 'market' && state.screen.title.startsWith('Auction (Page '))) changeTab('inventory');
 	if (menuClosed && boardView.value) changeTab('inventory');
 	ui.lastContainer = container;
 }
@@ -360,7 +373,7 @@ function applySell(sell) {
 	ui.sell.previousRun = sell.id && sell.target && sell.form ? { target: sell.target, form: { ...defaultSellForm, ...sell.form } } : null;
 	saveSellDraft();
 	ui.sell.countdownUntil = sell.countdown ? performance.now() + sell.countdown.remainingMs : 0;
-	if (sell.running && !wasRunning) changeTab('sell');
+	if (sell.running && !wasRunning) openDonutTab('sell');
 }
 
 function applyOrders(job) {
@@ -368,7 +381,7 @@ function applyOrders(job) {
 	const wasRunning = ui.orders.run.running;
 	Object.assign(ui.orders.run, job);
 	ui.orders.run.countdownUntil = job.countdown ? performance.now() + job.countdown.remainingMs : 0;
-	if (job.running && !wasRunning) changeTab('orders');
+	if (job.running && !wasRunning) openDonutTab('orders');
 }
 async function clickOrder(item) {
 	const current = ui.state.screen?.slots.find(slot => slot.slot === item.slot && slot.itemId === item.itemId && slot.name === item.name);
@@ -389,6 +402,17 @@ async function resumeOrderCollection() {
 	catch (error) { ui.error = error.message; }
 	finally { ui.busy = false; }
 }
+function showRunningDonutJob() {
+	if (ui.sell.running) openDonutTab('sell');
+	else if (ui.orders.run.running) openDonutTab('orders');
+	else if (ui.market.run.running) openDonutTab('market');
+}
+function leaveDonutSmp() {
+	if (ui.tab === 'donutsmp') changeTab('inventory');
+	ui.orders.selected = null;
+	watchlistGeneration++;
+	if (marketJobWaiter) { marketJobWaiter.resolve({ ...ui.market.run, running: false, phase: 'error' }); marketJobWaiter = undefined; }
+}
 async function connect(restore = false) {
 	ui.connecting = true;
 	ui.loginError = '';
@@ -398,7 +422,7 @@ async function connect(restore = false) {
 			if (!response.ok) throw new Error((await response.json()).error);
 		}
 		const remote = createRemote({});
-		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onJournal(value) { ui.journal = value; }, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { ui.offline = !online; ui.connectionError = online ? '' : error; if (!online) { controller?.abort(); desktop?.cancel(); ui.gesture = null; watchlistGeneration++; if (marketJobWaiter) { marketJobWaiter.resolve({ ...ui.market.run, running: false, phase: 'error' }); marketJobWaiter = undefined; } } } });
+		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onJournal(value) { ui.journal = value; }, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); controller?.abort(); desktop?.cancel(); ui.gesture = null; } } });
 		ui.remote = markRaw(remote);
 		desktop = createContainerController({ remote, getState: () => ui.state, setState: applyState, onBusy: busy => { ui.desktopBusy = busy; }, onError: message => { ui.error = message; ui.gesture = null; } });
 		ui.password = '';

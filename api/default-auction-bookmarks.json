@@ -1,0 +1,364 @@
+[
+	{
+		"query": "Ender Pearl",
+		"filters": {
+			"itemType": {
+				"id": "minecraft:ender_pearl",
+				"name": "Ender Pearl"
+			},
+			"quantity": "",
+			"shulkers": false,
+			"enchantments": [],
+			"ranges": {
+				"price": {
+					"min": "",
+					"max": ""
+				},
+				"unitPrice": {
+					"min": "",
+					"max": ""
+				},
+				"stackPrice": {
+					"min": "",
+					"max": ""
+				},
+				"durability": {
+					"min": "",
+					"max": ""
+				},
+				"selfDestruct": {
+					"min": "",
+					"max": ""
+				}
+			}
+		},
+		"view": {
+			"sort": "unitPrice-asc",
+			"visibility": "dim",
+			"durabilityDisplay": "percent",
+			"marketStats": true
+		},
+		"icon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAA9ElEQVR4Xu2UMQrCMBiFC4KLDu4uLjo5KAji6u7gBbyAq5urg4MX8BgexEt4BvcKgTfko8EmkiaVPnhL++e9L2loUXTqFKjhelFWmXPRxOLoACxa3a+Wp5eTMeeYEywGNwbwrXB02FvWc7k3mxgzt7aSAbBYgbf3y3j+fBgPdlvLLiBvkOwAWNzfLCvtAmoPAIt1hCxWIP0zSHIADQhACxXkC6ANtA+AC0MBuJH8ASSCKJAgtN7r0gqgdrGUHQA/hcsq1o/L++il5ACSFo7PR2OCCFBHHXzpXEoOIClIVgHNOeYEi8Esjg5AsSh6IcXixgH+Rh82HkKWUhva0wAAAABJRU5ErkJggg=="
+	},
+	{
+		"query": "Totem",
+		"filters": {
+			"itemType": {
+				"id": "minecraft:totem_of_undying",
+				"name": "Totem of Undying"
+			},
+			"quantity": "",
+			"shulkers": false,
+			"enchantments": [],
+			"ranges": {
+				"price": {
+					"min": "",
+					"max": ""
+				},
+				"unitPrice": {
+					"min": "",
+					"max": ""
+				},
+				"stackPrice": {
+					"min": "",
+					"max": ""
+				},
+				"durability": {
+					"min": "",
+					"max": ""
+				},
+				"selfDestruct": {
+					"min": "",
+					"max": ""
+				}
+			}
+		},
+		"view": {
+			"sort": "slot",
+			"visibility": "dim",
+			"durabilityDisplay": "percent",
+			"marketStats": true
+		},
+		"icon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAA7klEQVR4Xu2VMQoCMRBFcwMP4UVWCy8hexYbxWvYyB7C2gNY21tYbC2IrBj4RR6EbDSYGPzwms3M/E8mojF/jdRuOR1iYP/HokEI9r8tDbye11EkC5I9wKaZDC80+HHvHW793kF16uO8aBUT4NS1DjTkeX0BdOWzy8pCQ57XF0CDzWFh4SPkeX0Bjtu5JfQIVfd7AfhnQhhExoLG7Cf0LycAr1QD+V2GXA2D8Ny7muwBJBXwKvXo+PPjKmTE1QWNJTZ8PQDlW40ProDzopU9AFcxlnoCSBrIqybJjaXiA+h7vQEkGfhgfXLRkLA+pCd+eQIUe3HHogAAAABJRU5ErkJggg=="
+	},
+	{
+		"query": "Cook",
+		"label": "Cooked Food",
+		"filters": {
+			"itemType": null,
+			"quantity": "",
+			"shulkers": false,
+			"enchantments": [],
+			"ranges": {
+				"price": {
+					"min": "",
+					"max": ""
+				},
+				"unitPrice": {
+					"min": "",
+					"max": ""
+				},
+				"stackPrice": {
+					"min": "",
+					"max": ""
+				},
+				"durability": {
+					"min": "",
+					"max": ""
+				},
+				"selfDestruct": {
+					"min": "",
+					"max": ""
+				}
+			}
+		},
+		"view": {
+			"sort": "unitPrice-asc",
+			"visibility": "hide",
+			"durabilityDisplay": "percent",
+			"marketStats": true
+		},
+		"icon": ""
+	},
+	{
+		"query": "Plank",
+		"label": "Wood Planks",
+		"filters": {
+			"itemType": null,
+			"quantity": "",
+			"shulkers": false,
+			"enchantments": [],
+			"ranges": {
+				"price": {
+					"min": "",
+					"max": ""
+				},
+				"unitPrice": {
+					"min": "",
+					"max": ""
+				},
+				"stackPrice": {
+					"min": "",
+					"max": ""
+				},
+				"durability": {
+					"min": "",
+					"max": ""
+				},
+				"selfDestruct": {
+					"min": "",
+					"max": ""
+				}
+			}
+		},
+		"view": {
+			"sort": "unitPrice-asc",
+			"visibility": "dim",
+			"durabilityDisplay": "percent",
+			"marketStats": true
+		},
+		"icon": ""
+	},
+	{
+		"query": "Log",
+		"label": "Wood Logs",
+		"filters": {
+			"itemType": null,
+			"quantity": "",
+			"shulkers": false,
+			"enchantments": [],
+			"ranges": {
+				"price": {
+					"min": "",
+					"max": ""
+				},
+				"unitPrice": {
+					"min": "",
+					"max": ""
+				},
+				"stackPrice": {
+					"min": "",
+					"max": ""
+				},
+				"durability": {
+					"min": "",
+					"max": ""
+				},
+				"selfDestruct": {
+					"min": "",
+					"max": ""
+				}
+			}
+		},
+		"view": {
+			"sort": "unitPrice-asc",
+			"visibility": "dim",
+			"durabilityDisplay": "percent",
+			"marketStats": true
+		},
+		"icon": ""
+	},
+	{
+		"query": "Iron Ingot",
+		"filters": {
+			"itemType": null,
+			"quantity": 64,
+			"shulkers": false,
+			"enchantments": [],
+			"ranges": {
+				"price": {
+					"min": "",
+					"max": ""
+				},
+				"unitPrice": {
+					"min": "",
+					"max": ""
+				},
+				"stackPrice": {
+					"min": "",
+					"max": ""
+				},
+				"durability": {
+					"min": "",
+					"max": ""
+				},
+				"selfDestruct": {
+					"min": "",
+					"max": ""
+				}
+			}
+		},
+		"view": {
+			"sort": "slot",
+			"visibility": "hide",
+			"durabilityDisplay": "percent",
+			"marketStats": true
+		},
+		"icon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAvklEQVR4Xu2U0QnDIBgGs5S7+OQQjuA0GcltWhC+0B78NcEaLfXge6ipvSMP3bbF4suEEB6v4/Pu3BZAkbbv+9tijGW83wzF3QIooCjn/HHNIRR3C6Dgqqi2agjFtwVIJHixdUTnR8g0AXpF/OLZWVAoj3OubL6AWoiFnqeUyiTUdP47AQw5K+L4e/MG8BVprULdk/AQ849oWEAtpBagc0tkCsnwAGGF6LP3voyCyyKL4QFCIVo3kcXwgMXf8AQ49ve4f1bK2AAAAABJRU5ErkJggg=="
+	},
+	{
+		"query": "glass",
+		"label": "Glass",
+		"filters": {
+			"itemType": {
+				"id": "minecraft:glass",
+				"name": "Glass"
+			},
+			"quantity": 64,
+			"shulkers": false,
+			"enchantments": [],
+			"ranges": {
+				"price": {
+					"min": "",
+					"max": ""
+				},
+				"unitPrice": {
+					"min": "",
+					"max": ""
+				},
+				"stackPrice": {
+					"min": "",
+					"max": ""
+				},
+				"durability": {
+					"min": "",
+					"max": ""
+				},
+				"selfDestruct": {
+					"min": "",
+					"max": ""
+				}
+			}
+		},
+		"view": {
+			"sort": "slot",
+			"visibility": "hide",
+			"durabilityDisplay": "percent",
+			"marketStats": true
+		},
+		"icon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABRklEQVR4Xt2TMUoDQRiFcyW79IJgIYgpAoLewCKVhVhKipA6OYKVrbUHENLmCMklVp7wZPL235n9d/8FNx8Muzs7zPt4zEwmY2X19V3xfXc8/L0PThqsDCqSC1ZCRTzBSi+RPsGKSyQy+H23rzD4nRXRxREgUEOtuV+W202FgQYiWyAMnj0+VJezeX1/hPMZKZIGY2AuK5B+9xGxgsnF1XV9v1RA3zFePj5bieSCSVHAIhXB0P9tgklW4Gm5rv9MoAhvjSeYTG/u6utKDShYD1lPMMk24IECOl8ipAFwu3g+EWgrM4iAebcbOE8BD2EC969vcQKl+28xuga41hTo0oBXgJgHFgJeiS4CCDcFCDbF0HkLjwBqN6tvIifC89JGwB2sqEh6WDHfVGfvYEVFOKcNhAcrqQgOLRtAaFMbg8BbUzzV/50fbWmqLwQa8r4AAAAASUVORK5CYII="
+	},
+	{
+		"query": "Diamond Pickaxe",
+		"filters": {
+			"itemType": null,
+			"quantity": "",
+			"shulkers": false,
+			"enchantments": [
+				"Efficiency 5"
+			],
+			"ranges": {
+				"price": {
+					"min": "",
+					"max": ""
+				},
+				"unitPrice": {
+					"min": "",
+					"max": ""
+				},
+				"stackPrice": {
+					"min": "",
+					"max": ""
+				},
+				"durability": {
+					"min": 50,
+					"max": ""
+				},
+				"selfDestruct": {
+					"min": "",
+					"max": ""
+				}
+			}
+		},
+		"view": {
+			"sort": "slot",
+			"visibility": "hide",
+			"durabilityDisplay": "percent",
+			"marketStats": true
+		},
+		"icon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADfUlEQVR4Xu2V3UtTcRjH+w+y96va5nSburkdN7dz9qJzZ29axKZppeVLoTRzZGEWFEFUdBMElXVVQV1GFDnL9QpBYC9aF11Eae9ERUQF3VTw7fn9RiHHYs7NuvELH8457Hee5/s8v+e3M2vWjGaUodRyBxb7mqGS14Hds+sSXwvdtyPfvxFafxwF/m4o38uZWAKVvJ6jkTdQ0k5OgX8T9IFtKArsQHFwZ+4N6AJbKUEvln4Gqj8B3nsvIQ+/R9XgGDFKPIU/+Ro1978T32AM7oEptA8bKto5+xviHGXcSStV2S5EvwDLCf/wR4RGviJ4+T3xDoHkG7q+peQ/UD3yDSXB3ZwOTyvRgr31HRxl3IwlhA/CEjoAvakbBtNmFJl66LoFOmMchcaN3AjrhC/5nHfldLwTp+IxeAtqiHD2BmzVx2AL96HY1MtNpNhEyTuhNXZATr7geAcfw3PpIU52tRItcGsr4cx3Z28gndrcdWhzr6AZeQXP3SdwXLwF+8BNLDQEscDgn34Da11hrHEG4b77COKdByhLJIlLmKt3Y57eM30Gml3L0Oj0oTfqw9ZoFWwaI8rUelgSFyAkErDfvg3HnWHqRACLDDmYBaVWOyvRIDmwOSJiS0SCVW3gCIkB6sAgdWMEEnVkkSHEUb4/ZTVIIlaIZeiLBXEkFoCgLqTKC38nmG/wgmEduALbwFWaA5kzPkZWYlXXiWZu4GhnDbW+hCovGmegiu89mwMhcZHPAmN8jCmJDdoaVwjba8PoiXpRrjHDobFOCMySz9GLMPefJ84hT2dHnt4xYV3GWuuqRrNrKXbURrAtGuQG7BrLhMAs+WydFab+MyjtP0v35dkZWCV50OQM4ERXM8et9f6x8l9iyZgBYegayoZuUAdyYKDRKeN4VyPRBFd+BVUu/DVgnt7OkwpD1znMDHtWrkurlZILjN6on1oegJTvIMS0gWbrbGAmnB/GIH0YTRmgZ+W6tGLHrV6y08BVoCfioarNEDW2tIFSCR1k4BkZGEPKUAZbUC/Z6Jxb6YzLOBzz0RnXcZTr0okN45QqrxVNYByKVRJe/iczFQPsOGZ0/utEgSfujlgJGiK1liiYfIBsVSdayEApT/5PDUQcxYiKRr7fDJbYotZMf+JfijIDBNvv/2LAolLDrFLxxOx7rvx92sWqZTAD7Huu/H1GudZPalIcgQMPr+AAAAAASUVORK5CYII="
+	},
+	{
+		"query": "Shard Pickaxe",
+		"filters": {
+			"itemType": {
+				"id": "minecraft:netherite_pickaxe",
+				"name": "Shard Pickaxe"
+			},
+			"quantity": "",
+			"shulkers": false,
+			"enchantments": [
+				"Silk Touch"
+			],
+			"ranges": {
+				"price": {
+					"min": "",
+					"max": ""
+				},
+				"unitPrice": {
+					"min": "",
+					"max": ""
+				},
+				"stackPrice": {
+					"min": "",
+					"max": ""
+				},
+				"durability": {
+					"min": 50,
+					"max": ""
+				},
+				"selfDestruct": {
+					"min": 12,
+					"max": ""
+				}
+			}
+		},
+		"view": {
+			"sort": "price-asc",
+			"visibility": "dim",
+			"durabilityDisplay": "percent",
+			"marketStats": true
+		},
+		"icon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADw0lEQVR4Xu2U60+TZxjG/RdoKaXgp1I6CvZgy6Hl7Yq+bSmFWqBgZNoCBVTGsdiCgGO8UA6Ch+iWJdNNu+GUmcXt6yLzELeYbTExMW6LS4xf919cu58HIaaEtNjqF72SK33f5n3u6/fcz2HXrvd6rx0qqB9CSD+CDsNJdBomyRMI02+PMY7jpjPoNZ1H397PkTwua2Lh7YYoBY+jy/gphZ/afD5qnMMx0wJ5KfsA6zM/gcvSbe6vpDu4It3H19I9el/D/MAqTg/ewslgAuOha9SFi4hYvsUJyw0MmxNoKZ3iTq6btoL6CEI0cxZ+afpn7nWQX/hzvH8FCwM3MRa8ygF6Ted48Fj5T4iV/4C2siXy8usDbCioH8YR6kZ5bg0qckVUKTxkNypznbApGvCxKKHfuYip9h8x13kfK823ca15DYHdC2gqjGcOcFjfh8P6AQJwEMB+DmBVeLmFvEYKX0DE9RlmO9ZwOvw7vgvcxWrgN7TsXs4OQCo16cbQWiphrHYFE55VnO16ggvdz6kDi/AXZrAH0lWzbpw22zRi7isYrb2KxfBDnCGIpsJZ+Aom3hxAoy4Gf0kE04IEyR6HK/8YuRdR92XqxPdYCj/CfOcD1KkiqFUNZB/EVzKI+pJeTFaP4hNhEvuVHRDzwxh2XaBOJF4C/AqPapgA+rMH4P2gB8znGhZxtiGOaoUf9rzAZgADYYGXRp7hy5F/OICbOvNqjYzk1gbBvNwgcbOjaFP4NgP2KYNw5nfji8hjAviLt5+9v1rjteTStsGl/Qgx23Fum6KeZn9gS2FH3iE4lG1YjT/Drfn/4Fb10dJ0bvluxxKLWyBqWxG1HUXU2sPvAzb75O+q8/x0PzRjZfYxbs69yLwDDk0daop9mPNGMO+N0g0o8gsp+bsNsQuKdeabmT+oC//yU5DRHrBr3HBovIh7B8lDsOR+CLNc2LbgBkBi5iGux/9GfUGMNuLQtt9vq33Ffh7ssQe5TfJyckXKQlZaGnYyEjN0Lc8+hVc1QhCjKcdtkUNTDzZ7l3AQTiGAPbI9MMiMKQtZFXW0B5poCf4kgCd89r6CyZTjNsVCBY0TjWI3/GIYZTkl0OWo0y/wUg7lIbAjmfx/StmKHLAW2XFADJHbUSbTEUDRjgux41ijPJL+uI1gl9BKbqGWl0Ev06dfIFNZiwQwrwMc5OEGmenNA1SozahUV2LKEyK3U7Ahrc2WNVWoLahSV/HwaU8XjDIzjHLL2wMozdHSepfydqdzzrMuFs7W2yg3Y6+86u0DvHP6HwfwIbYisQvtAAAAAElFTkSuQmCC"
+	}
+]

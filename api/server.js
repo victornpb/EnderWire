@@ -6,6 +6,7 @@ import { resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { attachSockets, readEvents, readFrames } from './socket.js';
 import { createStreams } from './streams.js';
+import { createAuctionHistory } from './auction-history.js';
 import { createSellPreferences } from './sell-preferences.js';
 import { createSellService } from './sell-service.js';
 import { prepareAction } from './actions.js';
@@ -22,7 +23,7 @@ const __APP_SLUG_NAME__ = pkg.name;
 const __APP_TAGLINE__ = pkg.prodTagline || pkg.description;
 const __APP_VERSION__ = pkg.version;
 
-export function createGateway({ password, bridge, stream, dev = false, sellPreferences, orderPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal() }) {
+export function createGateway({ password, bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal() }) {
 	if (typeof password !== 'string' || password.length === 0) throw new Error('PASSWORD must be a nonempty string. Set it in .env.');
 	const attempts = new Map();
 	const sessions = createSessions(sessionPath, password);
@@ -31,6 +32,7 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 	const streams = createStreams({ bridge, stream });
 	const sell = createSellService({ bridge, preferences: sellPreferences, channel: streams.channel });
 	const orders = createSellService({ bridge, preferences: orderPreferences, channel: streams.channel, mode: 'collect' });
+	const auctionHistory = createAuctionHistory(auctionHistoryPreferences);
 	const marketDatabase = marketStore || createMarketStore();
 	const market = createMarketService({ bridge, channel: streams.channel, store: marketDatabase });
 	let recorder; let journalRecorder;
@@ -38,7 +40,7 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 		if (method === 'journal') return { status: 200, body: journal.snapshot() };
 		try {
 			const result = await execute(method, body);
-			if (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-catalog', 'market-history'].includes(method) && !(method === 'action' && body?.action === 'input')) {
+			if (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-catalog', 'market-history', 'auction-history'].includes(method) && !(method === 'action' && body?.action === 'input')) {
 				try { journal.event((method === 'action' && typeof body?.action === 'string' ? body.action : method) + (result.status >= 400 ? ' failed: ' + result.body.error : ' requested.'), { kind: result.status >= 400 ? 'error' : 'info' }); } catch (error) { journal.failure('Log recording failed: ' + error.message); }
 			}
 			return result;
@@ -48,6 +50,7 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 		}
 	}
 	async function execute(method, body) {
+		if (method === 'auction-history') { try { return { status: 200, body: auctionHistory(body) }; } catch (error) { return { status: 400, body: { error: error.message } }; } }
 		if (method === 'market-catalog' || method === 'market-history') {
 			const state = await bridge('/state', 'GET');
 			if (state.status >= 400 || !isDonutSmp(state.body)) return { status: 409, body: { error: 'Connect to DonutSMP to use the Market.' } };
@@ -153,7 +156,7 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 					if (!bytes) { json(404, { error: 'Market icon not found' }); return; }
 					response.writeHead(200, { 'Content-Type': 'image/png' }); response.end(bytes); return;
 				}
-				const endpoints = { '/api/journal': ['GET', 'journal'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'] };
+				const endpoints = { '/api/journal': ['GET', 'journal'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
 				if (url.pathname === '/api/orders' && request.method === 'POST') endpoints['/api/orders'] = ['POST', 'orders-collect'];
 				if (url.pathname === '/api/market' && request.method === 'POST') endpoints['/api/market'] = ['POST', 'market-start'];
@@ -222,6 +225,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		sessionPath: resolve(root, '.local/sessions.json'),
 		sellPreferences: createSellPreferences(resolve(root, '.local/sell-preferences.json')),
 		orderPreferences: createSellPreferences(resolve(root, '.local/order-preferences.json')),
+		auctionHistoryPreferences: createSellPreferences(resolve(root, '.local/auction-history.json')),
 		marketStore: createMarketStore(resolve(root, '.local/market')),
 		recordMarket: true,
 		journal: createJournal(resolve(root, '.local/logs')),

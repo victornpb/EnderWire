@@ -26,7 +26,16 @@ export const test = base.extend({
 					timer = setInterval(push, 400); timers.add(timer);
 				} else {
 					const result = await request(message.method, message.body);
-					ws.send(JSON.stringify({ type: 'response', id: message.id, ...result }));
+					const response = { type: 'response', id: message.id, ...result };
+					if (message.method === 'state' && result.status < 400) {
+						response.stateUpdate = { state: result.body };
+						delete response.body;
+					} else if (result.body.state) {
+						const { state, ...body } = result.body;
+						response.body = body;
+						response.stateUpdate = { state };
+					}
+					ws.send(JSON.stringify(response));
 					await push();
 				}
 				} catch { ws.close(); }

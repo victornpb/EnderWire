@@ -2,7 +2,7 @@ import { orderMenus, deliveredOrder, orderPageKey } from '../shared/orders.js';
 import { sameAuctionItem, isAuctionValueLine } from '../shared/auction.js';
 import { expectValue } from '../shared/bridge.js';
 
-export async function collectOrders({ target, read, dispatch, waitFor, onProgress, signal, returnForSale = false, slotLimit = 0 }) {
+export async function collectOrders({ target, read, dispatch, waitFor, onProgress, signal, paceAction, returnForSale = false, slotLimit = 0 }) {
 	let collected = 0;
 	let filledSlots = 0;
 	const initial = await read();
@@ -128,7 +128,23 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 				state = await nextPage(state); if (!state) break; continue;
 			}
 			progress('orders-taking');
-			await dispatch('container-input', { expect: [...guards(state, source), expectValue(['screen', 'slots', source.slot, 'count'], source.count)], clicks: [{ slot: source.slot, input: 'PICKUP', button: 0 }] });
+			const pickup = {
+				expect: [...guards(state, source), expectValue(['screen', 'slots', source.slot, 'fingerprint'], source.fingerprint), expectValue(['inventory', destination.index, 'count'], 0)],
+				clicks: [{ slot: source.slot, input: 'PICKUP', button: 0 }]
+			};
+			try {
+				await dispatch('container-input', pickup);
+			} catch (error) {
+				if (error.message !== 'Precondition failed: ["screen","carried","count"]') throw error;
+				// The bridge rejected the pickup before clicking. Let the previous placement settle.
+				await paceAction();
+				await waitFor(next => {
+					if (!next.screen.interactive || next.screen.generation !== state.screen.generation || next.screen.title !== orderMenus.collect ||
+						next.screen.slots[source.slot]?.fingerprint !== source.fingerprint || next.inventory[destination.index].count) throw error;
+					return !next.screen.carried.count;
+				}, undefined, 'The cursor did not clear before the next order pickup');
+				await dispatch('container-input', pickup);
+			}
 			state = (await waitFor(next => next.screen.title === orderMenus.collect && next.screen.carried.count === source.count && sameAuctionItem(next.screen.carried, source), undefined, 'Order item pickup did not complete')).state;
 			const slot = state.screen.slots.find(item => item.playerInventory && item.inventoryIndex === destination.index);
 			if (!slot || state.inventory[destination.index].count) throw new Error('The destination inventory slot is no longer empty');

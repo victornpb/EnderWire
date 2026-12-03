@@ -90,6 +90,22 @@ test('continuous mouse movement is flushed while the pointer keeps moving', asyn
 	assert.deepEqual(calls.at(-1).controls, []);
 });
 
+test('mouse movement keeps sending while earlier replies are delayed', async t => {
+	const calls = [];
+	const replies = [];
+	const remote = { input(snapshot, fields) {
+		calls.push(fields);
+		return new Promise(resolve => replies.push(resolve));
+	} };
+	const input = createInputController({ remote, getState: () => state });
+	t.after(() => { input.close(); for (const reply of replies) reply(); });
+	input.look(3, 1);
+	await pause(65);
+	input.look(4, 2);
+	await pause(65);
+	assert.deepEqual(calls.map(call => [call.sequence, call.yawDelta, call.pitchDelta]), [[0, 3, 1], [1, 4, 2]]);
+});
+
 test('a future registered key binding works without another SDK control enum', async () => {
 	const calls = [];
 	const current = { ...state, capabilities: { bindings: [{ id: 'example.new.binding', bound: true }] } };

@@ -181,7 +181,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		}
 	}
 	async function collect() {
-		const result = await collectOrders({ target, read, dispatch, waitFor, signal, returnForSale: mode === 'sell', slotLimit: mode === 'sell' ? collectStackLimit : 0, onProgress(value) { collected = value.collected + collectedBefore; progress(value.phase); } });
+		const result = await collectOrders({ target, read, dispatch, waitFor, signal, paceAction: () => waitDelay('action', duration('action')), returnForSale: mode === 'sell', slotLimit: mode === 'sell' ? collectStackLimit : 0, onProgress(value) { collected = value.collected + collectedBefore; progress(value.phase); } });
 		collectionReason = result.reason;
 		return result;
 	}

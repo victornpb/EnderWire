@@ -1,4 +1,8 @@
 import { WebSocketServer, WebSocket } from 'ws';
+import { validatePreviewSettings } from '../shared/preview.js';
+import { createUpdates } from './socket-updates.js';
+
+const stateRefreshMs = 60_000;
 
 export function attachSockets(server, { authenticate, hasSession, sessionId, request: dispatch, channel, sell, orders, market, journal }) {
 	const sockets = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
@@ -17,14 +21,24 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 			ws.sessionId = sessionId(request);
 			let subscription;
 			let unsubscribeJournal; let unsubscribeSell; let unsubscribeOrders; let unsubscribeMarket;
-			let fps = 10;
+			let preview;
 			let nextFrame = 0;
 			let pending = 0;
+			let inputTail = Promise.resolve();
 			let alive = true;
-			const knownIcons = new Map();
+			const update = createUpdates();
+			let stateOffline = false;
+			let stateResponsePending = false;
+			let nextStateRefresh;
 			let latestState;
 			const timeout = setTimeout(() => ws.close(4401, 'Authentication required'), 5000);
-			const heartbeat = setInterval(() => { if (cookieAuthenticated && !hasSession(request)) { ws.close(4401, 'Session ended'); return; } if (!alive) { ws.terminate(); return; } alive = false; ws.ping(); }, 15_000);
+			const heartbeat = setInterval(() => {
+				if (cookieAuthenticated && !hasSession(request)) { ws.close(4401, 'Session ended'); return; }
+				if (!alive) { ws.terminate(); return; }
+				alive = false;
+				if (!stateOffline && stateRefreshDue(Date.now())) publish('state', latestState);
+				ws.ping();
+			}, 15_000);
 			ws.on('pong', () => { alive = true; });
 			function send(value) {
 				if (ws.readyState !== WebSocket.OPEN) return;
@@ -33,6 +47,7 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 			}
 			function sendFrame(packet) {
 				const now = performance.now();
+				const { fps } = preview;
 				const limited = fps < channel('/frames').rate();
 				if ((limited && now < nextFrame) || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 0) return;
 				const interval = 1000 / fps;
@@ -41,16 +56,25 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 				else nextFrame = Math.max(nextFrame + interval, now + 1);
 				ws.send(packet, { binary: true });
 			}
-			function state(data) {
-				if (latestState?.session === data.session && data.sequence < latestState.sequence) data = latestState;
-				latestState = data;
-				const icons = {};
-				const iconKeys = Object.keys(data.icons || {});
-				for (const key of knownIcons.keys()) if (!Object.hasOwn(data.icons || {}, key)) knownIcons.delete(key);
-				for (const [key, image] of Object.entries(data.icons || {})) {
-					if (knownIcons.get(key) !== image) { icons[key] = image; knownIcons.set(key, image); }
+			function stateRefreshDue(now) {
+				return nextStateRefresh !== undefined && now >= nextStateRefresh && ws.bufferedAmount === 0 && ws.readyState === WebSocket.OPEN;
+			}
+			function publish(type, value) {
+				const isState = type === 'state';
+				const now = isState ? Date.now() : 0;
+				const full = isState && (stateOffline || stateRefreshDue(now));
+				const change = update(type, value, full);
+				if (Object.keys(change).length || (type === 'state' && (stateOffline || stateResponsePending))) send({ type, ...change });
+				if (isState) {
+					if (change.state || nextStateRefresh === undefined) nextStateRefresh = now + stateRefreshMs;
+					stateOffline = false;
+					stateResponsePending = false;
 				}
-				return { ...data, icons, iconKeys };
+			}
+			function currentState(data) {
+				if (latestState?.session === data.session && data.sequence < latestState.sequence) return latestState;
+				latestState = data;
+				return data;
 			}
 			ws.on('message', async (bytes, binary) => {
 				let message;
@@ -61,34 +85,62 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 					const status = cookieAuthenticated ? 200 : authenticate(request.socket.remoteAddress, message.password);
 					if (message.type !== 'auth' || status !== 200) { send({ type: 'error', error: status === 429 ? 'Too many authentication attempts' : 'Password is invalid' }); ws.close(4401, 'Authentication failed'); return; }
 					if (path === '/api/screenshots') {
-						if (!Number.isInteger(message.fps) || message.fps < 1 || message.fps > 20) { ws.close(4400, 'FPS must be an integer from 1 to 20'); return; }
-						fps = message.fps;
+						try { preview = validatePreviewSettings(message); }
+						catch (error) { ws.close(4400, error.message); return; }
 					}
 					authenticated = true; clearTimeout(timeout);
 					send({ type: 'ready' });
-					if (path === '/api/control') { unsubscribeJournal = journal.subscribe(value => send({ type: 'journal', journal: value })); unsubscribeSell = sell.subscribe(value => send({ type: 'sell', sell: value })); unsubscribeOrders = orders.subscribe(value => send({ type: 'orders', orders: value })); unsubscribeMarket = market.subscribe(value => send({ type: 'market', market: value })); }
+					if (path === '/api/control') { unsubscribeJournal = journal.subscribe(value => publish('journal', value)); unsubscribeSell = sell.subscribe(value => publish('sell', value)); unsubscribeOrders = orders.subscribe(value => publish('orders', value)); unsubscribeMarket = market.subscribe(value => publish('market', value)); }
 					subscription = channel(path === '/api/control' ? '/events' : '/frames').subscribe(value => {
-						if (!value) { send({ type: 'offline', error: 'Bridge disconnected. Load the updated mod.' }); return; }
-						if (path === '/api/control') send({ type: 'state', state: state(value) });
+						if (!value) { stateOffline = true; send({ type: 'offline', error: 'Bridge disconnected. Load the updated mod.' }); return; }
+						if (path === '/api/control') publish('state', currentState(value));
 						else sendFrame(value);
-					}, fps);
+					}, preview);
 					return;
 				}
 				if (cookieAuthenticated && !hasSession(request)) { ws.close(4401, 'Session ended'); return; }
 				if (path === '/api/screenshots') {
-					if (message.type !== 'configure' || !Number.isInteger(message.fps) || message.fps < 1 || message.fps > 20) { ws.close(4400, 'FPS must be an integer from 1 to 20'); return; }
-					fps = message.fps; nextFrame = 0;
-					try { await subscription.setFps(fps); send({ type: 'configured', fps }); }
-					catch { send({ type: 'error', error: 'Could not configure preview rate' }); }
+					if (message.type !== 'configure') { ws.close(4400, 'Expected preview settings'); return; }
+					let settings;
+					try { settings = validatePreviewSettings(message); }
+					catch (error) { ws.close(4400, error.message); return; }
+					if (settings.fps !== preview.fps) nextFrame = 0;
+					preview = settings;
+					try { await subscription.configure(settings); send({ type: 'configured', ...settings }); }
+					catch { send({ type: 'error', error: 'Could not configure preview settings' }); }
 					return;
 				}
-				if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'enable', 'stop', 'sell-start', 'sell-resume', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
+				if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'enable', 'stop', 'sell-start', 'sell-resume', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
 				if (pending >= 32) { send({ type: 'response', id: message.id, status: 429, body: { error: 'Too many pending requests' } }); return; }
 				pending++;
 				try {
-					const result = await dispatch(message.method, message.body);
-					const body = message.method === 'state' ? state(result.body) : result.body.state ? { ...result.body, state: state(result.body.state) } : result.body;
-					send({ type: 'response', id: message.id, status: result.status, body });
+					const session = latestState?.session;
+					let result;
+					if (message.method === 'action' && message.body.action === 'input') {
+						// The mod applies relative deltas and held-key changes in arrival order.
+						const input = inputTail.then(() => {
+							if (ws.readyState !== WebSocket.OPEN || (cookieAuthenticated && !hasSession(request))) throw new Error('Input connection closed');
+							return dispatch(message.method, message.body);
+						});
+						inputTail = input.catch(() => {});
+						result = await input;
+					} else result = await dispatch(message.method, message.body);
+					const stateBody = message.method === 'state' && result.status < 400;
+					const data = stateBody ? result.body : result.body.state;
+					let body = result.body;
+					let stateUpdate;
+					if (data) {
+						const current = latestState && session !== latestState.session && data.session !== latestState.session
+							? latestState : currentState(data);
+						stateUpdate = update('state', current);
+						if (Object.keys(stateUpdate).length) stateResponsePending = true;
+						if (stateBody) body = undefined;
+						else {
+							body = { ...body };
+							delete body.state;
+						}
+					}
+					send({ type: 'response', id: message.id, status: result.status, body, stateUpdate });
 				} catch (error) { send({ type: 'response', id: message.id, status: error.status || 503, body: { error: error.publicMessage || 'Bridge unavailable. Load the mod and check MC_GAME_DIR in .env.' } }); }
 				finally { pending--; }
 			});

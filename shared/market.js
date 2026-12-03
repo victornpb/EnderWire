@@ -1,6 +1,7 @@
 export const auctionSorts = Object.freeze([{ id: 'lowest-price', label: 'Lowest Price' }, { id: 'highest-price', label: 'Highest Price' }, { id: 'recently-listed', label: 'Recently Listed' }]);
 
 export const marketSorts = Object.freeze(['unit-price', 'total-price', 'quantity', 'observed-at']);
+export const auctionBookmarkLabelLimit = 40;
 
 export function marketVariantKey({ itemId, name, details }) {
 	return JSON.stringify([itemId, name, details]);

@@ -1,6 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { fixture } from '../fixture.js';
 
-test('browser uses same-port control and screenshot sockets without HTTP polling', async ({ page }) => {
+test('browser uses same-port control and screenshot sockets without HTTP polling', async ({ page, request }) => {
+	const state = fixture();
+	Object.assign(state.screen, { interactive: false, gameplay: true });
+	await request.post('/__fixture', { data: { state } });
+	await page.addInitScript(() => localStorage.setItem('mcremote:show-preview-bitrate', 'true'));
 	const requests = [];
 	const sockets = [];
 	page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/')) requests.push(request.url()); });
@@ -14,7 +19,10 @@ test('browser uses same-port control and screenshot sockets without HTTP polling
 	await expect(page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true })).toHaveAttribute('aria-pressed', 'true');
 	await page.getByRole('button', { name: 'Control', exact: true }).click();
 	await expect(page.getByAltText('Live Minecraft game view')).toBeVisible();
-	await page.waitForTimeout(1100);
+	const displayedFps = page.getByLabel('Displayed preview FPS');
+	await expect(displayedFps).toHaveText('1 FPS');
+	await expect(page.getByLabel('Average preview bitrate')).toHaveText(/^[1-9][0-9]* (kbps|Mbps)$/);
+	await expect(displayedFps).toHaveText('0 FPS');
 	expect(requests.map(url => new URL(url).pathname)).toEqual(['/api/session', '/api/session']);
 	expect(sockets.map(url => url.pathname)).toEqual(['/api/control', '/api/screenshots']);
 	expect(sockets.every(url => url.port === '3101')).toBe(true);

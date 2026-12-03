@@ -9,8 +9,8 @@ import { fixture, framePacket } from './fixture.js';
 import { decodeFrame } from '../app/src/frame.js';
 
 async function waitFor(predicate) {
-	const deadline = Date.now() + 2000;
-	while (!predicate()) { if (Date.now() >= deadline) throw new Error('Timed out waiting for socket update'); await new Promise(resolve => setTimeout(resolve, 5)); }
+	const deadline = performance.now() + 2000;
+	while (!predicate()) { if (performance.now() >= deadline) throw new Error('Timed out waiting for socket update'); await new Promise(resolve => setTimeout(resolve, 5)); }
 }
 
 async function setup(t, action) {
@@ -56,6 +56,80 @@ test('control socket pushes state and sends actions without repeated state reque
 	assert.equal(result.state.icons.diamond, context.state.icons.diamond);
 });
 
+test('control socket sends state changes and journal additions without repeating snapshots', async t => {
+	const context = await setup(t);
+	const socket = new WebSocket(context.baseUrl.replace('http:', 'ws:') + '/api/control');
+	t.after(() => socket.close());
+	const messages = [];
+	const messagesOf = type => messages.filter(message => message.type === type);
+	socket.on('message', bytes => messages.push(JSON.parse(bytes)));
+	await once(socket, 'open');
+	socket.send(JSON.stringify({ type: 'auth', password: 'foobar' }));
+	await waitFor(() => messagesOf('state').length === 1);
+	assert.deepEqual(messagesOf('state')[0].state, context.state);
+
+	const next = structuredClone(context.state);
+	next.sequence++;
+	next.player.health = 12;
+	delete next.icons.diamond;
+	context.push('/events', next);
+	await waitFor(() => messagesOf('state').length === 2);
+	const patch = { set: { sequence: next.sequence, player: next.player }, icons: { set: {}, remove: ['diamond'] } };
+	assert.deepEqual(messagesOf('state')[1], { type: 'state', patch });
+	context.push('/events', next);
+	socket.send(JSON.stringify({ type: 'request', id: 'action', method: 'action', body: {
+		id: 'action', session: next.session, controlEpoch: next.controlEpoch, revision: next.revision, action: 'select-hotbar', slot: 3
+	} }));
+	await waitFor(() => messagesOf('response').length === 1);
+	assert.equal(messagesOf('state').length, 2);
+	assert.deepEqual(messagesOf('response')[0].stateUpdate, {});
+	const journal = messagesOf('journal');
+	assert.ok(journal.at(-1).patch.entries.append.length);
+
+	const restarted = { ...next, session: 'new-session', sequence: 1 };
+	context.push('/events', restarted);
+	await waitFor(() => messagesOf('state').length === 3);
+	assert.deepEqual(messagesOf('state')[2].state, restarted);
+});
+
+test('periodic state refresh restores a full baseline and subsequent events remain deltas', async t => {
+	const now = t.mock.method(Date, 'now', () => 100_000);
+	const context = await setup(t);
+	const socket = new WebSocket(context.baseUrl.replace('http:', 'ws:') + '/api/control');
+	t.after(() => socket.close());
+	const received = [];
+	socket.on('message', bytes => {
+		const message = JSON.parse(bytes);
+		if (message.type === 'state' || message.type === 'offline') received.push(message);
+	});
+	await once(socket, 'open');
+	socket.send(JSON.stringify({ type: 'auth', password: 'foobar' }));
+	await waitFor(() => received.length === 1);
+	const next = { ...context.state, sequence: 2, player: { ...context.state.player, health: 12 } };
+
+	now.mock.mockImplementation(() => 159_999);
+	context.push('/events', next);
+	await waitFor(() => received.length === 2);
+	assert.deepEqual(received[1].patch.set, { sequence: 2, player: next.player });
+
+	now.mock.mockImplementation(() => 160_000);
+	context.push('/events', next);
+	await waitFor(() => received.length === 3);
+	assert.deepEqual(received[2], { type: 'state', state: next });
+
+	const later = { ...next, sequence: 3 };
+	context.push('/events', later);
+	await waitFor(() => received.length === 4);
+	assert.deepEqual(received[3], { type: 'state', patch: { set: { sequence: 3 } } });
+
+	context.push('/events', null);
+	await waitFor(() => received.length === 5);
+	assert.equal(received[4].type, 'offline');
+	context.push('/events', later);
+	await waitFor(() => received.length === 6);
+	assert.deepEqual(received[5], { type: 'state', state: later });
+});
+
 test('control and screenshot sockets share one port and keep screenshot traffic separate', async t => {
 	const context = await setup(t);
 	const remote = createRemote({ baseUrl: context.baseUrl, password: 'foobar' }); t.after(() => remote.close());
@@ -83,32 +157,36 @@ test('multiple viewers share one upstream state subscription', async t => {
 	assert.deepEqual(context.starts, ['/events']);
 });
 
-test('screenshot messages are binary packets and FPS changes configure the shared capture rate', async t => {
+test('screenshot packets stay binary and viewers share the highest requested encoder settings', async t => {
 	const context = await setup(t);
 	const remote = createRemote({ baseUrl: context.baseUrl, password: 'foobar' }); t.after(() => remote.close());
 	await remote.connect();
 	const first = remote.frames({ fps: 2, onFrame: () => {} }); t.after(() => first.close());
 	await waitFor(() => context.subscriptions.has('/frames'));
 	const socket = new WebSocket(context.baseUrl.replace('http:', 'ws:') + '/api/screenshots'); t.after(() => socket.close());
-	await once(socket, 'open'); socket.send(JSON.stringify({ type: 'auth', password: 'foobar', fps: 15 }));
-	await waitFor(() => context.calls.at(-1)?.body.fps === 15);
+	await once(socket, 'open'); socket.send(JSON.stringify({ type: 'auth', password: 'foobar', fps: 30, width: 1277, quality: 1 }));
+	await waitFor(() => context.calls.at(-1)?.body.fps === 30);
 	const received = new Promise(resolve => socket.on('message', (packet, binary) => { if (binary) resolve(packet); }));
 	const packet = framePacket(); context.push('/frames', packet);
 	assert.deepEqual(await received, packet);
-	first.setFps(20);
-	await waitFor(() => context.calls.at(-1)?.body.fps === 20);
+	first.configure({ fps: 47, width: 641, quality: 100 });
+	await waitFor(() => context.calls.at(-1)?.body.fps === 47);
+	assert.deepEqual(context.calls.at(-1).body, { fps: 47, width: 1277, quality: 100 });
 	first.close();
-	await waitFor(() => context.calls.at(-1)?.body.fps === 15);
+	await waitFor(() => context.calls.at(-1)?.body.quality === 1);
+	assert.deepEqual(context.calls.at(-1).body, { fps: 30, width: 1277, quality: 1 });
 	assert.equal(context.starts.filter(path => path === '/frames').length, 1);
 });
 
-test('invalid screenshot FPS never opens a preview stream', async t => {
+test('invalid preview settings never open a preview stream', async t => {
 	const context = await setup(t);
-	const socket = new WebSocket(context.baseUrl.replace('http:', 'ws:') + '/api/screenshots');
-	await once(socket, 'open');
-	const closed = once(socket, 'close');
-	socket.send(JSON.stringify({ type: 'auth', password: 'foobar', fps: 1.5 }));
-	assert.equal((await closed)[0], 4400);
+	for (const invalid of [{ fps: 1.5 }, { width: 1921 }, { quality: '35' }, { quality: 0 }, { quality: 101 }]) {
+		const socket = new WebSocket(context.baseUrl.replace('http:', 'ws:') + '/api/screenshots');
+		await once(socket, 'open');
+		const closed = once(socket, 'close');
+		socket.send(JSON.stringify({ type: 'auth', password: 'foobar', fps: 10, width: 960, quality: 65, ...invalid }));
+		assert.equal((await closed)[0], 4400);
+	}
 	assert.deepEqual(context.starts, ['/events']); assert.equal(context.calls.length, 0);
 });
 
@@ -135,6 +213,30 @@ test('wrong websocket password never adds a bridge stream or dispatches an actio
 	const remote = createRemote({ baseUrl: context.baseUrl, password: 'wrong' }); t.after(() => remote.close());
 	await assert.rejects(remote.connect(), /Password is invalid/);
 	assert.deepEqual(context.starts, ['/events']); assert.equal(context.calls.length, 0);
+});
+
+test('overlapping input requests reach the mod in sequence order', async t => {
+	let finishFirst;
+	const firstReply = new Promise(resolve => { finishFirst = resolve; });
+	const seen = [];
+	const context = await setup(t, async (path, body, state) => {
+		seen.push(body.sequence);
+		if (body.sequence === 0) await firstReply;
+		return { status: 200, body: { ok: true, state } };
+	});
+	const remote = createRemote({ baseUrl: context.baseUrl, password: 'foobar' });
+	t.after(() => { finishFirst(); remote.close(); });
+	await remote.connect();
+	const state = await remote.state();
+	const fields = { controller: 'controller', controls: [], leaseMs: 350, yawDelta: 3, pitchDelta: 1 };
+	const first = remote.input(state, { ...fields, sequence: 0 });
+	const second = remote.input(state, { ...fields, sequence: 1 });
+	await waitFor(() => seen.length === 1);
+	await new Promise(resolve => setTimeout(resolve, 20));
+	assert.deepEqual(seen, [0]);
+	finishFirst();
+	await Promise.all([first, second]);
+	assert.deepEqual(seen, [0, 1]);
 });
 
 test('cross-origin websocket upgrade is rejected', async t => {

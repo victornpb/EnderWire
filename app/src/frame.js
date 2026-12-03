@@ -4,5 +4,5 @@ export function decodeFrame(packet) {
 	if (size < 2 || size > 65_536 || size + 4 >= packet.byteLength) throw new Error('Invalid frame metadata length');
 	const metadata = JSON.parse(new TextDecoder().decode(new Uint8Array(packet, 4, size)));
 	if (typeof metadata.session !== 'string' || !metadata.session || !Number.isSafeInteger(metadata.capturedAt) || metadata.capturedAt < 0) throw new Error('Invalid frame metadata');
-	return { session: metadata.session, capturedAt: metadata.capturedAt, jpeg: new Uint8Array(packet, 4 + size) };
+	return { session: metadata.session, capturedAt: metadata.capturedAt, packetBytes: packet.byteLength, jpeg: new Uint8Array(packet, 4 + size) };
 }

@@ -64,6 +64,7 @@ import static org.lwjgl.sdl.SDLScancode.SDL_SCANCODE_RETURN;
 
 public final class RemoteClient implements ClientModInitializer {
 	private static final Gson JSON = new Gson();
+	private static volatile RemoteClient renderingClient;
 	private final Properties branding = new Properties();
 	private Logger logger;
 	private HttpServer server;
@@ -190,9 +191,11 @@ public final class RemoteClient implements ClientModInitializer {
 		server.setExecutor(workers);
 		server.createContext("/", this::handle);
 		server.start();
+		renderingClient = this;
 	}
 
 	public void close() {
+		if (renderingClient == this) renderingClient = null;
 		enabled.set(false);
 		controlEpoch.incrementAndGet();
 		if (server != null) { server.stop(0); server = null; }
@@ -244,6 +247,16 @@ public final class RemoteClient implements ClientModInitializer {
 		while (messages.size() > 200) messages.removeFirst();
 	}
 
+	public static void capturePreviewFrame() {
+		var remote = renderingClient;
+		if (remote == null) return;
+		var client = Minecraft.getInstance();
+		if (remote.player != client.player || remote.level != client.level || remote.connection != client.getConnection()) return;
+		var frames = remote.frames();
+		try { remote.preview.capture(client, remote.session, frames.active(), frames::publish); }
+		catch (RuntimeException error) { remote.logger.error("Game preview capture failed", error); }
+	}
+
 	private void tick(Minecraft client) {
 		remoteInput.tick(client, enabled.get() && connection == client.getConnection() && level == client.level && player == client.player);
 		if (connection != client.getConnection() || level != client.level || player != client.player) {
@@ -260,8 +273,6 @@ public final class RemoteClient implements ClientModInitializer {
 			menuIdentity = null;
 			screenIdentity = null;
 		}
-		try { preview.tick(client, session, frames().active(), data -> frames().publish(data)); }
-		catch (RuntimeException error) { logger.error("Game preview capture failed", error); }
 		if (System.nanoTime() - lastSnapshot < 200_000_000L) return;
 		lastSnapshot = System.nanoTime();
 		try {
@@ -520,7 +531,7 @@ public final class RemoteClient implements ClientModInitializer {
 				byte[] bytes = exchange.getRequestBody().readNBytes(1025);
 				if (bytes.length > 1024) throw new IllegalArgumentException("Preview configuration too large");
 				var request = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
-				preview.configure(integer(request, "fps", 1, 20));
+				preview.configure(integer(request, "fps", 1, 60), integer(request, "width", 320, 1920), integer(request, "quality", 1, 100));
 				reply(exchange, 200, success());
 				return;
 			}

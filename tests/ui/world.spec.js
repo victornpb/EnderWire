@@ -126,11 +126,82 @@ test('captured keys reach Minecraft and opening a menu keeps the Control view ca
 	]);
 });
 
-test('preview FPS can be changed and persists when returning to Control', async ({ page }) => {
-	await page.getByRole('combobox', { name: 'Preview FPS', exact: true }).selectOption('20');
+test('preview settings persist when returning to Control', async ({ page }) => {
+	const streaming = page.getByRole('button', { name: 'Streaming', exact: true });
+	await streaming.click();
+	const menu = page.getByRole('group', { name: 'Streaming settings', exact: true });
+	const preset = page.getByRole('button', { name: 'Streaming quality', exact: true });
+	const menuBounds = await menu.boundingBox();
+	await expect(preset).toContainText('Balanced motion and sharpness');
+	await expect(preset).toContainText(/960 px.*30 FPS.*30% JPEG.*~12 Mbps/);
+	await preset.click();
+	await expect(page.getByRole('group', { name: 'Streaming quality options', exact: true })).toBeVisible();
+	expect(await menu.boundingBox()).toEqual(menuBounds);
+	const detailed = page.getByRole('button', { name: /Full width for fine detail/ });
+	await expect(detailed).toContainText(/1920 px.*5 FPS.*75% JPEG.*~15 Mbps/);
+	await detailed.click();
+	await expect(preset).toContainText('Full width for fine detail');
+	await expect(page.getByRole('combobox', { name: 'Preview FPS', exact: true })).toHaveCount(0);
+	const apply = page.getByRole('button', { name: 'Apply preview settings', exact: true });
+	await expect(apply).toHaveCount(0);
+	await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('mcremote:preview-settings')))).toEqual({
+		fps: 5, width: 1920, quality: 75, preset: 'detail'
+	});
+	await preset.click();
+	await page.getByRole('button', { name: /^Custom/ }).click();
+	const rate = page.getByRole('combobox', { name: 'Preview FPS', exact: true });
+	const width = page.getByRole('combobox', { name: 'Preview width', exact: true });
+	const quality = page.getByRole('slider', { name: 'Preview JPEG quality', exact: true });
+	await expect(rate).toHaveValue('5');
+	await expect(rate.getByRole('option', { name: '7 FPS', exact: true })).toHaveCount(1);
+	await expect(rate.getByRole('option', { name: '12 FPS', exact: true })).toHaveCount(1);
+	await expect(width).toHaveValue('1920');
+	await expect(quality).toHaveValue('75');
+	const counter = page.getByLabel('Displayed preview FPS');
+	await expect(counter).toHaveText('0 FPS');
+	await expect(page.getByRole('group', { name: 'Streaming settings' }).getByLabel('Displayed preview FPS')).toHaveCount(0);
+	const showCounter = page.getByRole('checkbox', { name: 'Show FPS counter' });
+	const showBitrate = page.getByRole('checkbox', { name: 'Show average bitrate' });
+	const bitrate = page.getByLabel('Average preview bitrate');
+	await expect(bitrate).toHaveCount(0);
+	await showBitrate.check();
+	await expect(bitrate).toHaveText('0 kbps');
+	await showCounter.uncheck();
+	await expect(counter).toHaveCount(0);
+	await rate.selectOption('45');
+	await width.selectOption('1280');
+	await quality.press('End');
+	await quality.press('ArrowLeft');
+	await expect(quality).toHaveAttribute('aria-valuetext', '99%');
+	await expect(page.getByRole('group', { name: 'Streaming settings' }).getByText('99%', { exact: true })).toBeVisible();
+	await apply.click();
+	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
 	await page.getByRole('button', { name: 'Control', exact: true }).click();
-	await expect(page.getByRole('combobox', { name: 'Preview FPS', exact: true })).toHaveValue('20');
+	await streaming.click();
+	await expect(preset).toContainText('Custom');
+	await expect(rate).toHaveValue('45');
+	await expect(width).toHaveValue('1280');
+	await expect(quality).toHaveValue('99');
+	await expect(showCounter).not.toBeChecked();
+	await expect(showBitrate).toBeChecked();
+	await expect(bitrate).toHaveText('0 kbps');
+	await showCounter.check();
+	await expect(counter).toHaveText('0 FPS');
+});
+
+test('saved zero JPEG quality loads at the supported minimum', async ({ page }) => {
+	await page.evaluate(() => localStorage.setItem('mcremote:preview-settings', JSON.stringify({
+		fps: 20, width: 640, quality: 0, preset: 'custom'
+	})));
+	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+	await page.getByRole('button', { name: 'Control', exact: true }).click();
+	await page.getByRole('button', { name: 'Streaming', exact: true }).click();
+	await expect(page.getByRole('combobox', { name: 'Preview FPS' })).toHaveValue('20');
+	await expect(page.getByRole('combobox', { name: 'Preview width' })).toHaveValue('640');
+	const quality = page.getByRole('slider', { name: 'Preview JPEG quality' });
+	await expect(quality).toHaveAttribute('min', '1');
+	await expect(quality).toHaveValue('1');
 });
 
 test('coordinate visibility cycles and persists while the target shows only its name', async ({ page }) => {
@@ -243,4 +314,107 @@ test('touch controls stay in opposite corners with room to aim in phone landscap
 	expect(mine.y).toBeGreaterThan(view.y);
 	expect(stick.x + stick.width).toBeLessThan(view.x + view.width / 2);
 	expect(mine.x).toBeGreaterThan(view.x + view.width / 2);
+});
+
+test('picture-in-picture moves, resizes, and temporarily overrides stream quality', async ({ page }) => {
+	const settings = [];
+	await page.routeWebSocket('**/api/screenshots', ws => {
+		ws.onMessage(bytes => {
+			const { width, fps, quality } = JSON.parse(bytes);
+			settings.push({ width, fps, quality });
+		});
+	});
+	const control = page.getByRole('button', { name: 'Control', exact: true });
+	const inventory = page.getByRole('button', { name: 'Inventory', exact: true });
+	await inventory.click();
+	const saved = { width: 1280, fps: 20, quality: 30 };
+	await page.evaluate(settings => localStorage.setItem('mcremote:preview-settings', JSON.stringify(settings)), saved);
+	await control.click();
+	await expect.poll(() => settings.at(-1)).toEqual(saved);
+
+	await page.getByRole('button', { name: 'Picture-in-picture', exact: true }).click();
+	const pip = page.getByRole('region', { name: 'Game picture-in-picture' });
+	await expect(pip).toBeVisible();
+	await expect.poll(() => settings.at(-1)).toEqual({ width: 480, fps: 5, quality: 20 });
+	await inventory.click();
+	await expect(pip).toBeVisible();
+
+	async function drag(locator, dx, dy) {
+		const box = await locator.boundingBox();
+		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy);
+		await page.mouse.up();
+	}
+	await page.mouse.move(0, 0);
+	const grip = pip.getByRole('button', { name: 'Resize picture-in-picture from bottom-right' });
+	await expect(grip).toHaveCSS('opacity', '0');
+	await pip.hover();
+	await expect(grip).toHaveCSS('opacity', '1');
+	const initial = await pip.boundingBox();
+	await drag(pip, -30, -100);
+	const moved = await pip.boundingBox();
+	expect(moved.x).toBeCloseTo(initial.x - 30);
+	expect(moved.y).toBeCloseTo(initial.y - 100);
+	await drag(pip.getByRole('button', { name: 'Resize picture-in-picture from bottom-right' }), 32, 18);
+	const resized = await pip.boundingBox();
+	expect(resized.width).toBeCloseTo(moved.width + 32);
+	expect(resized.height).toBeCloseTo(moved.height + 18);
+
+	for (const [corner, dx, dy] of [['top-left', 16, 9], ['top-right', -16, 9], ['bottom-left', 16, -9]]) {
+		const before = await pip.boundingBox();
+		await drag(pip.getByRole('button', { name: 'Resize picture-in-picture from ' + corner }), dx, dy);
+		const after = await pip.boundingBox();
+		expect(after.width).toBeCloseTo(before.width - 16);
+		expect(after.height).toBeCloseTo(before.height - 9);
+	}
+
+	await drag(pip, -500, -900);
+	const clamped = await pip.boundingBox();
+	expect(clamped.x).toBe(0);
+	expect(clamped.y).toBe(0);
+
+	await pip.hover();
+	const openStreaming = pip.getByRole('button', { name: 'Open Control streaming settings' });
+	await expect(openStreaming).toHaveCSS('opacity', '1');
+	await openStreaming.click();
+	await expect(pip).toBeHidden();
+	await expect(control).toHaveAttribute('aria-current', 'true');
+	await expect.poll(() => settings.at(-1)).toEqual(saved);
+
+	const menu = page.getByRole('group', { name: 'Streaming settings', exact: true });
+	await expect(menu).toBeVisible();
+	await page.keyboard.press('Escape');
+	await inventory.click();
+	await page.getByRole('button', { name: 'Picture-in-picture', exact: true }).click();
+	await pip.hover();
+	await pip.getByRole('button', { name: 'PiP streaming quality' }).click();
+	const pipQuality = page.getByRole('form', { name: 'Picture-in-picture quality' });
+	const pipBounds = await pip.boundingBox();
+	await expect.poll(async () => {
+		const menuBounds = await pipQuality.boundingBox();
+		return menuBounds.y + menuBounds.height <= pipBounds.y;
+	}).toBe(true);
+	const fps = pipQuality.getByRole('combobox', { name: 'PiP FPS' });
+	await expect(fps.getByRole('option')).toHaveText(['1 FPS', '2 FPS', '5 FPS', '7 FPS', '10 FPS', '12 FPS', '15 FPS', '20 FPS']);
+	await fps.selectOption('12');
+	await pipQuality.getByRole('combobox', { name: 'PiP width' }).selectOption('480');
+	await pipQuality.getByRole('slider', { name: 'PiP JPEG quality' }).press('ArrowRight');
+	await pipQuality.getByRole('button', { name: 'Apply PiP settings' }).click();
+	await expect(pipQuality).toBeHidden();
+	await expect.poll(() => settings.at(-1)).toEqual({ width: 480, fps: 12, quality: 21 });
+	await pip.hover();
+	await pip.getByRole('button', { name: 'PiP streaming quality' }).click();
+	await pipQuality.getByRole('button', { name: 'Reset to default' }).click();
+	await expect(fps).toHaveValue('5');
+	await expect.poll(() => settings.at(-1)).toEqual({ width: 480, fps: 5, quality: 20 });
+	await page.keyboard.press('Escape');
+
+	await pip.hover();
+	await pip.getByRole('button', { name: 'Close picture-in-picture' }).click();
+	await expect(pip).toBeHidden();
+	await expect(inventory).toHaveAttribute('aria-current', 'true');
+	await control.click();
+	await expect.poll(() => settings.at(-1)).toEqual(saved);
+	expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mcremote:preview-settings')))).toEqual(saved);
 });

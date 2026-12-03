@@ -11,6 +11,8 @@
 		</template>
 		<template v-else-if="name === 'filter'"><path d="M3 5h18l-7 8v6l-4 2v-8Z" /></template>
 		<template v-else-if="name === 'collapse'"><path d="m6 14 6-6 6 6" /></template>
+		<template v-else-if="name === 'settings'"><path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6" /></template>
+		<template v-else-if="name === 'expand-screen'"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" /></template>
 		<template v-else-if="name === 'expand'"><path d="m6 10 6 6 6-6" /></template>
 		<template v-else-if="name === 'effects'"><path d="M9 2h6M10 2v6L5 17a3 3 0 0 0 3 4h8a3 3 0 0 0 3-4l-5-9V2M8 14h8" /></template>
 		<template v-else-if="name === 'world'"><circle cx="12" cy="12" r="8" /><path d="M12 1v6M12 17v6M1 12h6M17 12h6" /></template>
@@ -20,6 +22,9 @@
 		<template v-else-if="name === 'market'"><path d="M3 20h18M5 16v-5M10 16V8M15 16v-3M20 16V4M4 7l5-3 6 4 5-6" /></template>
 		<template v-else-if="name === 'orders'"><path d="M5 4h14v18H5ZM9 2h6v4H9ZM8 10h8M8 14h8M8 18h5" /></template>
 		<template v-else-if="name === 'buy'"><path d="M5 8h14l2 13H3L5 8Zm4 0V6a3 3 0 0 1 6 0v2" /></template>
+		<template v-else-if="name === 'bookmark'"><path d="M6 3h12v18l-6-4-6 4V3Z" /></template>
+		<template v-else-if="name === 'edit'"><path d="m14 6 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15l-1 5Z" /></template>
+		<template v-else-if="name === 'grip'"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3" /></template>
 		<template v-else-if="name === 'sell'"><path d="M3 4h8l10 10-7 7L3 10Z" /><circle cx="7" cy="8" r="1" /></template>
 		<template v-else-if="name === 'pause'"><path d="M8 5v14M16 5v14" stroke-width="4" /></template>
 		<template v-else-if="name === 'hourglass'"><path d="M5 3h14M5 21h14M7 3v4c0 2 3 4 5 5-2 1-5 3-5 5v4m10-18v4c0 2-3 4-5 5 2 1 5 3 5 5v4" /><path d="M9 6h6l-3 3zm3 9 3 3H9z" fill="currentColor" stroke="none" /></template>

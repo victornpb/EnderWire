@@ -130,6 +130,29 @@ test('collection stops with a full inventory without overwriting items', async (
 	assert.ok(game.state.inventory.filter(item => item.index < 36).every(item => item.itemId === 'minecraft:pickaxe'));
 });
 
+test('collection retries a cursor-guard rejection after filling the hotbar', async () => {
+	const game = setup(640);
+	const action = game.remote.action;
+	let rejected = false;
+	game.remote.action = (state, name, fields) => {
+		if (!rejected && state.screen.title === 'Orders -> Collect Items' && name === 'container-input' &&
+			fields.clicks[0].slot === 0 && state.inventory.slice(0, 9).every(item => item.count === 64)) {
+			rejected = true;
+			const empty = game.state.screen.carried;
+			game.state.screen.carried = { ...target };
+			game.publish();
+			setImmediate(() => { game.state.screen.carried = empty; game.publish(); });
+			throw new Error('Precondition failed: ["screen","carried","count"]');
+		}
+		return action(state, name, fields);
+	};
+	const result = await runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', sleep: game.sleep });
+	assert.equal(rejected, true);
+	assert.equal(result.collected, 640);
+	assert.equal(game.state.inventory[9].count, 64);
+	assert.equal(game.state.screen.carried.count, 0);
+});
+
 test('Stop interrupts collection while carrying an item and Resume returns it before continuing', async () => {
 	const game = setup(); const controller = new AbortController();
 	const stopped = runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', signal: controller.signal, sleep(ms, signal) { if (game.state.screen.carried.count) controller.abort(); signal?.throwIfAborted(); } });

@@ -44,6 +44,7 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		startMarket: (form, timing, signal) => request('market-start', { id: createRequestId(), form, timing }, signal),
 		marketStatus: signal => request('market-status', undefined, signal),
 		marketCatalog: (filters, signal) => request('market-catalog', filters, signal),
+		auctionHistory: (operation, signal) => request('auction-history', operation, signal),
 		marketHistory: (filters, signal) => request('market-history', filters, signal),
 		orderStatus: signal => request('orders-status', undefined, signal),
 		sellStatus: signal => request('sell-status', undefined, signal),
@@ -102,19 +103,26 @@ export function createInputController({ remote, getState, hasKeyboardCapture = (
 	let pitch = 0;
 	let timer;
 	let lookTimer;
-	let inFlight = false;
+	let inFlight = 0;
 	let dirty = false;
 	let closed = false;
 	let session;
 	let epoch;
-	async function send() {
-		if (inFlight || !dirty && !held.size && !heldKeys.size && !keyboard.length) return;
+	function scheduleLook() {
+		if (!lookTimer) lookTimer = setTimeout(() => {
+			lookTimer = undefined;
+			if (yaw || pitch) void send(true);
+		}, 32);
+	}
+	async function send(allowOverlap = false) {
+		if (inFlight && (!allowOverlap || dirty || keyboard.length || inFlight >= 16)) return;
+		if (!dirty && !yaw && !pitch && !held.size && !heldKeys.size && !keyboard.length) return;
 		clearTimeout(timer); clearTimeout(lookTimer); lookTimer = undefined;
 		const state = getState();
 		if (!state.connected || !state.enabled || state.session !== session || state.controlEpoch !== epoch) {
 			held.clear(); heldKeys.clear(); keyboard.length = 0; yaw = 0; pitch = 0; dirty = false; clearTimeout(timer); return;
 		}
-		inFlight = true;
+		inFlight++;
 		dirty = false;
 		const fields = { controller, sequence: sequence++, controls: [...held], leaseMs: 350, yawDelta: Math.max(-180, Math.min(180, yaw)), pitchDelta: Math.max(-90, Math.min(90, pitch)) };
 		if (hasKeyboardCapture() || keyboard.length || heldKeys.size) fields.keyboard = keyboard.splice(0, 32);
@@ -122,9 +130,11 @@ export function createInputController({ remote, getState, hasKeyboardCapture = (
 		try { await remote.input(state, fields); }
 		catch (error) { held.clear(); heldKeys.clear(); keyboard.length = 0; yaw = 0; pitch = 0; dirty = false; if (!closed) onError(error); }
 		finally {
-			inFlight = false;
-			if (dirty || keyboard.length) timer = setTimeout(send, 0);
-			else if ((held.size || heldKeys.size) && !closed) timer = setTimeout(send, 150);
+			inFlight--;
+			if (dirty || keyboard.length) {
+				if (!inFlight) timer = setTimeout(send, 0);
+			} else if (yaw || pitch) scheduleLook();
+			else if (!inFlight && (held.size || heldKeys.size) && !closed) timer = setTimeout(send, 150);
 		}
 	}
 	function bindSession() {
@@ -166,8 +176,8 @@ export function createInputController({ remote, getState, hasKeyboardCapture = (
 		look(yawDelta, pitchDelta) {
 			if (closed) return;
 			if (!Number.isFinite(yawDelta) || !Number.isFinite(pitchDelta)) throw new Error('Look deltas must be finite numbers');
-			bindSession(); yaw += yawDelta; pitch += pitchDelta; dirty = true;
-			if (!lookTimer) lookTimer = setTimeout(() => { lookTimer = undefined; void send(); }, 50);
+			bindSession(); yaw += yawDelta; pitch += pitchDelta;
+			scheduleLook();
 		},
 		release, releaseControls,
 		close() { closed = true; release(); }

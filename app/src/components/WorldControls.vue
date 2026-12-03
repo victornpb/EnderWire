@@ -1,5 +1,5 @@
 <template>
-	<section class="world-controls" aria-label="Control">
+	<section v-show="active" class="world-controls" aria-label="Control">
 		<header class="world-heading">
 			<h1 class="sr-only">Control</h1>
 			<button v-if="state.player" type="button" class="world-readout coordinates" aria-label="Cycle coordinate visibility" :aria-description="coordinateLabels[ui.coords]" @click="toggleCoords" data-local-keys>
@@ -9,7 +9,8 @@
 				<strong v-else>&bull;&bull;&bull; / &bull;&bull;&bull; / &bull;&bull;&bull;</strong>
 			</button>
 			<div v-if="state.protocolVersion >= 6" class="world-tools">
-				<button class="game-button" :aria-pressed="ui.preview" @click="togglePreview">
+				<button class="game-button" type="button" ref="streaming-trigger" popovertarget="streaming-settings" style="anchor-name: --streaming-settings">Streaming</button>
+				<button class="game-button" type="button" :aria-pressed="ui.preview" @click="togglePreview">
 					<span v-if="ui.preview">Hide screen</span>
 					<span v-else>Show screen</span>
 				</button>
@@ -19,7 +20,38 @@
 					<span v-else-if="ui.controls === 'overlay'">Touch</span>
 					<span v-else>Panel</span>
 				</button>
-				<label>FPS <select v-model.number="ui.fps" :disabled="!ui.preview" aria-label="Preview FPS" @change="setFps"><option v-for="fps in rates" :key="fps" :value="fps">{{ fps }}</option></select></label>
+				<div id="streaming-settings" ref="streaming-menu" class="info-popover streaming-menu" popover role="group" aria-label="Streaming settings" data-local-keys>
+					<form class="preview-settings" @submit.prevent="configurePreview">
+						<div class="preset-picker">
+							<label id="streaming-quality-label" for="streaming-quality">Streaming quality</label>
+							<button id="streaming-quality" ref="quality-trigger" class="preset-trigger" type="button" aria-labelledby="streaming-quality-label" popovertarget="streaming-quality-options" :disabled="!ui.preview">
+								<strong v-if="selectedPreset">{{ selectedPreset.label }}</strong>
+								<strong v-else>Custom</strong>
+								<span v-if="selectedPreset" class="preset-details">{{ selectedPreset.width }} px &middot; {{ selectedPreset.fps }} FPS &middot; {{ selectedPreset.quality }}% JPEG &middot; ~{{ selectedPreset.mbps }} Mbps</span>
+								<span v-else class="preset-details">{{ previewDraft.width }} px &middot; {{ previewDraft.fps }} FPS &middot; {{ previewDraft.quality }}% JPEG</span>
+								<span class="preset-chevron" aria-hidden="true">&#9662;</span>
+							</button>
+							<div id="streaming-quality-options" ref="quality-options" class="info-popover preset-options" popover role="group" aria-label="Streaming quality options">
+								<button v-for="preset in streamPresets" :key="preset.id" type="button" :disabled="!ui.preview" :aria-pressed="previewDraft.preset === preset.id" @click="selectPreviewPreset(preset)">
+									<strong>{{ preset.label }}</strong>
+									<span class="preset-details">{{ preset.width }} px &middot; {{ preset.fps }} FPS &middot; {{ preset.quality }}% JPEG &middot; ~{{ preset.mbps }} Mbps</span>
+								</button>
+								<button type="button" :disabled="!ui.preview" :aria-pressed="previewDraft.preset === 'custom'" @click="selectPreviewPreset(null)">
+									<strong>Custom</strong>
+									<span class="preset-details">Set frame rate, resolution, and quality</span>
+								</button>
+							</div>
+						</div>
+						<template v-if="!selectedPreset">
+							<PreviewQualityFields :draft="previewDraft" label="Preview" :disabled="!ui.preview" />
+							<button class="game-button" type="submit" :disabled="!ui.preview" aria-label="Apply preview settings">Apply</button>
+						</template>
+						<div class="streaming-readout-options">
+							<label><input type="checkbox" v-model="ui.showFps" @change="saveReadoutVisibility('showFps', showFpsKey)"> Show FPS counter</label>
+							<label><input type="checkbox" v-model="ui.showBitrate" @change="saveReadoutVisibility('showBitrate', showBitrateKey)"> Show average bitrate</label>
+						</div>
+					</form>
+				</div>
 				<button class="game-button stop-button" @click="release">Release inputs</button>
 			</div>
 			<div v-if="state.protocolVersion >= 6" class="world-readout target-line">
@@ -32,13 +64,21 @@
 		<div class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-overlay': touchOverlay, 'with-panel': ui.controls === 'panel' }">
 			<section v-if="state.protocolVersion >= 6" class="preview-pane" aria-label="Game view">
 				<div ref="game-view" class="game-view" :class="{ controllable: canControl, captured: ui.captured, 'screen-off': !ui.preview }" @pointerdown="startLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
-					<img v-if="ui.preview && ui.frame?.session === state.session && ui.frame?.image" :src="ui.frame.image" alt="Live Minecraft game view" draggable="false">
+					<img v-if="ui.preview && !pip && ui.frame?.session === state.session && ui.frame?.image" :src="ui.frame.image" alt="Live Minecraft game view" draggable="false" @load="countFrame">
+					<div v-else-if="pip" class="preview-placeholder">Picture-in-picture is open</div>
 					<div v-else-if="ui.preview" class="preview-placeholder">Waiting for game view...</div>
+					<div v-if="ui.preview && !pip && (ui.showFps || ui.showBitrate)" class="preview-readouts">
+						<output v-if="ui.showFps" class="world-readout" aria-label="Displayed preview FPS" aria-live="off">{{ ui.displayedFps }} FPS</output>
+						<output v-if="ui.showBitrate" class="world-readout" aria-label="Average preview bitrate" aria-live="off">
+							<span v-if="ui.bitrateKbps >= 1000">{{ bitrateMbps }} Mbps</span>
+							<span v-else>{{ ui.bitrateKbps }} kbps</span>
+						</output>
+					</div>
 				</div>
 				<p v-if="ui.preview && ui.captureError" class="preview-message error" role="alert">{{ ui.captureError }}</p>
 				<p v-else-if="ui.captured" class="preview-message world-hint">Left click to mine, right click to use, Esc to release.</p>
 				<button v-if="ui.captured" class="game-button cursor-toggle" @click="release">Release cursor (Esc)</button>
-				<button v-else-if="ui.preview" class="game-button cursor-toggle" :disabled="!canControl" @click="captureCursor">Capture cursor</button>
+				<button v-else-if="ui.preview && !pip" class="game-button cursor-toggle" :disabled="!canControl" @click="captureCursor">Capture cursor</button>
 			</section>
 			<section v-if="state.protocolVersion >= 6 && ui.controls !== 'off'" class="input-pane dark-panel" aria-label="Game input">
 				<p v-if="!canControl" class="world-hint">
@@ -75,32 +115,89 @@
 			</section>
 		</div>
 	</section>
+	<Teleport to="body">
+		<GamePip v-if="pip" :quality="pipSettings" :default-quality="defaultPipSettings" :image="ui.frame?.session === state.session ? ui.frame?.image : undefined" @open-streaming="emit('open-streaming')" @close="emit('close-pip')" @quality="configurePip" />
+	</Teleport>
 </template>
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, watch, useTemplateRef } from 'vue';
 import { createInputController } from '../remote.js';
+import { defaultPreviewSettings, previewLimits, validatePreviewSettings } from '../../../shared/preview.js';
 import UiIcon from './UiIcon.vue';
-const props = defineProps({ remote: { type: Object, required: true }, state: { type: Object, required: true }, enabled: Boolean });
-const emit = defineEmits(['error', 'hotbar']);
+import GamePip from './GamePip.vue';
+import PreviewQualityFields from './PreviewQualityFields.vue';
+const props = defineProps({ remote: { type: Object, required: true }, state: { type: Object, required: true }, enabled: Boolean, active: Boolean, pip: Boolean });
+const emit = defineEmits(['error', 'hotbar', 'open-streaming', 'close-pip']);
+const streamingMenu = useTemplateRef('streaming-menu');
+const streamingTrigger = useTemplateRef('streaming-trigger');
 const gameView = useTemplateRef('game-view');
-const rates = [1, 2, 5, 10, 15, 20];
+const qualityTrigger = useTemplateRef('quality-trigger');
+const qualityOptions = useTemplateRef('quality-options');
+const streamPresets = [
+	{ id: 'low-bandwidth', label: 'Low bandwidth, clear image', width: 480, fps: 10, quality: 65, mbps: 1 },
+	{ id: 'smooth-low', label: 'Smooth motion on low bandwidth', width: 480, fps: 30, quality: 65, mbps: 4 },
+	{ id: 'balanced-low', label: 'Smooth motion with more detail', width: 640, fps: 30, quality: 50, mbps: 7 },
+	{ id: 'balanced', label: 'Balanced motion and sharpness', ...defaultPreviewSettings, mbps: 12 },
+	{ id: 'wide', label: 'Wide view at moderate speed', width: 1280, fps: 20, quality: 30, mbps: 12 },
+	{ id: 'full-width', label: 'Full width for slower motion', width: 1920, fps: 10, quality: 15, mbps: 12 },
+	{ id: 'detail', label: 'Full width for fine detail', width: 1920, fps: 5, quality: 75, mbps: 15 }
+];
+const previewKey = `${__APP_SLUG_NAME__}:preview-settings`;
+const showBitrateKey = `${__APP_SLUG_NAME__}:show-preview-bitrate`;
+const showFpsKey = `${__APP_SLUG_NAME__}:show-preview-fps`;
 const fpsKey = `${__APP_SLUG_NAME__}:preview-fps`;
 const coordsKey = `${__APP_SLUG_NAME__}:redact-coordinates`;
-let savedFps = 10;
+const savedPreview = { ...defaultPreviewSettings };
+let savedMode;
 const coordinateLabels = { all: 'All coordinates shown', height: 'Only Y shown', hidden: 'All coordinates hidden' };
 const coordinateModes = Object.keys(coordinateLabels);
+let showFps = true;
+let showBitrate = false;
+try { showBitrate = localStorage.getItem(showBitrateKey) === 'true'; } catch { }
+try { showFps = localStorage.getItem(showFpsKey) !== 'false'; } catch { }
 let coords = 'all';
-try { const value = JSON.parse(localStorage.getItem(fpsKey)); if (rates.includes(value)) savedFps = value; } catch { }
+try {
+	const fps = JSON.parse(localStorage.getItem(fpsKey));
+	if (fps !== null) Object.assign(savedPreview, validatePreviewSettings({ ...savedPreview, fps }));
+} catch { }
+try {
+	const saved = JSON.parse(localStorage.getItem(previewKey));
+	const options = { ...savedPreview, ...saved };
+	if (saved?.quality === 0) options.quality = previewLimits.quality.min;
+	Object.assign(savedPreview, validatePreviewSettings(options));
+	savedMode = saved?.preset;
+	if (saved?.quality === 0) localStorage.setItem(previewKey, JSON.stringify({ ...savedPreview, preset: savedMode }));
+} catch { }
 try {
 	const saved = localStorage.getItem(coordsKey);
 	if (coordinateModes.includes(saved)) coords = saved;
 	else if (saved === 'true') coords = 'hidden';
 } catch { }
-const ui = reactive({ held: [], preview: true, controls: 'overlay', fps: savedFps, coords, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
+const ui = reactive({ held: [], preview: true, controls: 'overlay', ...savedPreview, displayedFps: 0, bitrateKbps: 0, showFps, showBitrate, coords, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
+const pipKey = `${__APP_SLUG_NAME__}:pip-settings`;
+const defaultPipSettings = { width: 480, fps: 5, quality: 20 };
+const pipSettings = reactive({ ...defaultPipSettings });
+try {
+	const saved = JSON.parse(localStorage.getItem(pipKey));
+	if (saved !== null) {
+		const settings = validatePreviewSettings(saved);
+		Object.assign(pipSettings, { ...settings, fps: Math.min(settings.fps, 20) });
+	}
+} catch { }
+const streaming = computed(() => props.state.protocolVersion >= 6 && (props.pip || (props.active && ui.preview)));
+const streamSettings = computed(() => {
+	if (!streaming.value) return null;
+	if (props.pip) return { ...pipSettings };
+	return { fps: ui.fps, width: ui.width, quality: ui.quality };
+});
+const bitrateMbps = computed(() => Math.round(ui.bitrateKbps / 1000));
+const savedPreset = streamPresets.find(({ fps, width, quality }) => fps === savedPreview.fps && width === savedPreview.width && quality === savedPreview.quality);
+const previewDraft = reactive({ ...savedPreview, preset: savedMode === 'custom' ? savedMode : savedPreset?.id ?? 'custom' });
+const selectedPreset = computed(() => streamPresets.find(preset => preset.id === previewDraft.preset));
 const touchOverlay = computed(() => ui.controls === 'overlay' && props.state.protocolVersion >= 6);
 const stick = reactive({ pointer: null, x: 0, y: 0 });
 const keyboardMovement = new Set();
-const canControl = computed(() => props.enabled && props.state.screen?.gameplay === true);
+const canControl = computed(() => props.active && props.enabled && props.state.screen?.gameplay === true);
 const movement = [{ id: 'forward', label: 'Move forward', key: 'W', position: 'forward' }, { id: 'left', label: 'Move left', key: 'A', position: 'left' }, { id: 'back', label: 'Move backward', key: 'S', position: 'back' }, { id: 'right', label: 'Move right', key: 'D', position: 'right' }];
 const actions = [{ id: 'jump', label: 'Jump' }, { id: 'sneak', label: 'Sneak' }, { id: 'sprint', label: 'Sprint' }, { id: 'attack', label: 'Attack / mine' }, { id: 'use', label: 'Use / place' }];
 const nativeKeyboard = computed(() => props.state.capabilities?.keyboardInput === true);
@@ -108,13 +205,20 @@ const input = createInputController({ remote: props.remote, getState: () => prop
 const keys = { KeyW: 'forward', KeyA: 'left', KeyS: 'back', KeyD: 'right', Space: 'jump', ShiftLeft: 'sneak', ShiftRight: 'sneak', ControlLeft: 'sprint', ControlRight: 'sprint' };
 const cameraKeys = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
 let previewStream;
+let previewStatsTimer;
+let displayedFrames = 0;
+let receivedBytes = 0;
 let disposed = false;
 let decoding = false;
 let pendingFrame;
 let capturedElement;
 
 function hasCapture() { return Boolean(gameView.value && document.pointerLockElement === gameView.value); }
-defineExpose({ hasCapture });
+function openStreaming() {
+	streamingTrigger.value?.focus();
+	streamingMenu.value?.showPopover();
+}
+defineExpose({ hasCapture, openStreaming });
 
 function press(name, down) {
 	if (down && !canControl.value) return;
@@ -188,7 +292,7 @@ function capturedDown(event) { if (ui.captured && canControl.value && [0, 2].inc
 function capturedUp(event) { if (ui.captured && [0, 2].includes(event.button)) press(event.button === 0 ? 'attack' : 'use', false); }
 function capturedWheel(event) { if (ui.captured && canControl.value && event.deltaY) { event.preventDefault(); emit('hotbar', (props.state.player.selectedSlot + (event.deltaY > 0 ? 1 : 8)) % 9); } }
 function startLook(event) {
-	if (!canControl.value || ui.captured || ui.pointer !== null || event.button !== 0) return;
+	if (props.pip || !canControl.value || ui.captured || ui.pointer !== null || event.button !== 0) return;
 	event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); ui.pointer = event.pointerId; ui.x = event.clientX; ui.y = event.clientY;
 }
 function dragLook(event) {
@@ -264,18 +368,19 @@ function keyUp(event) {
 }
 function visibility() { if (document.hidden) release(); }
 async function showFrame(frame) {
-	if (disposed || !ui.preview || frame.session !== props.state.session) return;
+	if (disposed || !streaming.value || document.hidden || frame.session !== props.state.session) return;
+	receivedBytes += frame.packetBytes;
 	pendingFrame = frame;
 	if (decoding) return;
 	decoding = true;
 	try {
-		while (pendingFrame && !disposed && ui.preview) {
+		while (pendingFrame && !disposed && streaming.value) {
 			const next = pendingFrame; pendingFrame = undefined;
 			const url = URL.createObjectURL(new Blob([next.jpeg], { type: 'image/jpeg' }));
 			let used = false;
 			try {
 				const image = new Image(); image.src = url; await image.decode();
-				if (!disposed && ui.preview && next.session === props.state.session && !document.hidden) {
+				if (!disposed && streaming.value && next.session === props.state.session && !document.hidden) {
 					if (ui.frame) URL.revokeObjectURL(ui.frame.image);
 					ui.frame = { session: next.session, image: url }; used = true;
 				}
@@ -284,12 +389,58 @@ async function showFrame(frame) {
 		}
 	} finally { decoding = false; }
 }
+function saveReadoutVisibility(field, key) {
+	try { localStorage.setItem(key, String(ui[field])); } catch { }
+}
+function countFrame() {
+	if (ui.preview && !document.hidden) displayedFrames++;
+}
 function subscribeFrames() {
 	previewStream?.close(); previewStream = undefined; pendingFrame = undefined;
-	if (ui.preview && !document.hidden) previewStream = props.remote.frames({ fps: ui.fps, onFrame: showFrame, onError: error => emit('error', error) });
+	clearInterval(previewStatsTimer);
+	displayedFrames = 0;
+	receivedBytes = 0;
+	ui.displayedFps = 0;
+	ui.bitrateKbps = 0;
+	if (!streaming.value || document.hidden) return;
+	previewStream = props.remote.frames({ ...streamSettings.value, onFrame: showFrame, onError: error => emit('error', error) });
+	let sampledAt = performance.now();
+	const bitrateSamples = [];
+	previewStatsTimer = setInterval(() => {
+		const now = performance.now();
+		const elapsed = now - sampledAt;
+		ui.displayedFps = Math.round(displayedFrames * 1000 / elapsed);
+		bitrateSamples.push({ bytes: receivedBytes, elapsed });
+		if (bitrateSamples.length > 4) bitrateSamples.shift();
+		const bytes = bitrateSamples.reduce((total, sample) => total + sample.bytes, 0);
+		const duration = bitrateSamples.reduce((total, sample) => total + sample.elapsed, 0);
+		ui.bitrateKbps = Math.round(bytes * 8 / duration);
+		displayedFrames = 0;
+		receivedBytes = 0;
+		sampledAt = now;
+	}, 1000);
 }
-function setFps() { try { localStorage.setItem(fpsKey, JSON.stringify(ui.fps)); } catch { } previewStream?.setFps(ui.fps); }
-function togglePreview() { if (ui.preview) release(); ui.preview = !ui.preview; subscribeFrames(); }
+function selectPreviewPreset(preset) {
+	previewDraft.preset = preset?.id ?? 'custom';
+	if (preset) {
+		Object.assign(previewDraft, validatePreviewSettings(preset));
+		configurePreview();
+	}
+	qualityOptions.value.hidePopover();
+	qualityTrigger.value.focus();
+}
+function configurePreview() {
+	const settings = validatePreviewSettings(previewDraft);
+	Object.assign(ui, settings);
+	try { localStorage.setItem(previewKey, JSON.stringify({ ...settings, preset: previewDraft.preset })); } catch { }
+}
+function configurePip(draft) {
+	const settings = validatePreviewSettings(draft);
+	if (settings.fps > 20) return;
+	Object.assign(pipSettings, settings);
+	try { localStorage.setItem(pipKey, JSON.stringify(settings)); } catch { }
+}
+function togglePreview() { if (ui.preview) release(); ui.preview = !ui.preview; }
 function toggleCoords() {
 	ui.coords = coordinateModes[(coordinateModes.indexOf(ui.coords) + 1) % coordinateModes.length];
 	try { localStorage.setItem(coordsKey, ui.coords); } catch { }
@@ -300,6 +451,11 @@ function cycleControls() {
 	else if (ui.controls === 'panel') ui.controls = 'overlay';
 	else ui.controls = 'off';
 }
+watch(streamSettings, settings => {
+	if (settings && previewStream) previewStream.configure(settings);
+	else subscribeFrames();
+});
+watch(() => props.pip, active => { if (active) release(); });
 function frameVisibility() { subscribeFrames(); }
 // Menus and connection changes can happen without any browser pointer event.
 watch(() => props.enabled, active => { if (!active) release(); });
@@ -326,7 +482,7 @@ onMounted(() => {
 	subscribeFrames();
 });
 onUnmounted(() => {
-	disposed = true; release(); previewStream?.close(); input.close();
+	disposed = true; release(); previewStream?.close(); clearInterval(previewStatsTimer); input.close();
 	if (ui.frame) URL.revokeObjectURL(ui.frame.image);
 	window.removeEventListener('keydown', capturedKeyDown, true);
 	window.removeEventListener('keyup', capturedKeyUp, true);
@@ -345,10 +501,31 @@ onUnmounted(() => {
 </script>
 <style scoped>
 .world-controls { display: flex; flex: 1; flex-direction: column; gap: var(--gap-xs); min-height: 0; container-type: inline-size; }
-.world-heading, .world-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-xs) var(--gap-sm); min-width: 0; }
+.world-heading, .world-tools, .preview-readouts { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-xs) var(--gap-sm); min-width: 0; }
 .world-heading { justify-content: space-between; }
-.world-tools > button { padding-inline: var(--gap-sm); font-size: var(--control-label-size); }
-.world-tools > label { display: flex; align-items: center; gap: var(--gap-xs); color: var(--muted); font-size: var(--control-label-size); }
+.world-tools > button, .streaming-menu button { padding-inline: var(--gap-sm); font-size: var(--control-label-size); }
+@supports (top: anchor(bottom)) {
+	.streaming-menu { position-anchor: --streaming-settings; inset: auto; top: anchor(bottom); left: anchor(left); margin-top: var(--gap-xs); position-try-fallbacks: flip-inline, flip-block; }
+}
+.streaming-menu { inline-size: min(var(--tooltip-max-width), calc(100vw - 2 * var(--gap))); box-sizing: border-box; background: var(--input); padding: var(--gap); }
+.preview-settings { display: grid; gap: var(--gap-sm); }
+.preset-picker { display: grid; gap: var(--gap-xs); }
+.preset-picker label { color: var(--muted); }
+.preset-trigger { position: relative; width: 100%; text-align: start; background: var(--input); border: 1px solid var(--line); anchor-name: --streaming-quality; }
+.streaming-menu .preset-trigger { padding: var(--gap-sm); padding-inline-end: var(--touch); }
+.preset-chevron { position: absolute; inset-block-start: var(--gap-sm); inset-inline-end: var(--gap-sm); }
+.preset-details { display: block; color: var(--muted); font-size: var(--status-size); line-height: 1.5; }
+.preset-options { inline-size: min(var(--tooltip-max-width), calc(100vw - 2 * var(--gap))); box-sizing: border-box; max-block-size: 42dvh; padding: 0; background: var(--input); }
+.preset-options:popover-open { display: grid; }
+@supports (top: anchor(bottom)) {
+	.preset-options { position-anchor: --streaming-quality; inset: auto; top: anchor(bottom); left: anchor(left); inline-size: anchor-size(width); margin-block-start: var(--gap-xs); position-try-fallbacks: flip-block, flip-inline; }
+}
+.preset-options button { text-align: start; background: var(--input); border: 0; padding-block: var(--gap-sm); }
+.preset-options button + button { border-top: 1px solid var(--line); }
+.preset-options button[aria-pressed="true"], .preset-options button:hover, .preset-options button:focus-visible { background: var(--dark-panel); }
+.streaming-readout-options { display: grid; gap: var(--gap-xs); padding-block-start: var(--gap-sm); border-top: 1px solid var(--line); }
+.streaming-readout-options label { display: flex; align-items: center; justify-content: flex-start; gap: var(--gap-sm); min-height: var(--touch); }
+.streaming-readout-options input { flex: none; width: 1em; height: 1em; min-height: 0; margin: 0; padding: 0; }
 .world-readout { display: inline-flex; align-items: center; gap: var(--gap-xs); padding-inline: var(--gap-xs); border: 1px solid var(--line); background: var(--dark-panel); color: var(--text); font-size: var(--status-size); white-space: nowrap; }
 .world-readout :deep(svg) { width: var(--status-size); height: var(--status-size); }
 .readout-label, .world-hint { color: var(--muted); }
@@ -431,6 +608,7 @@ onUnmounted(() => {
 .game-view.screen-off { background: var(--world-screen-off); border-color: var(--world-screen-off); }
 .game-view.controllable { cursor: crosshair; }
 .game-view.captured { cursor: none; }
+.preview-readouts { position: absolute; inset-block-start: var(--gap-xs); inset-inline-start: var(--gap-xs); pointer-events: none; }
 .game-view img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .preview-placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); }
 .control-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }

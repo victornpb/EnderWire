@@ -2,50 +2,57 @@
 	<section class="buy-view" aria-labelledby="buy-title" data-local-keys>
 		<div class="dark-panel buy-panel">
 			<div class="panel-heading"><h1 id="buy-title">Buy Auction</h1><button v-if="page !== null" class="game-button" type="button" :disabled="!enabled" @click="$emit('close')">Close auction</button></div>
-			<form class="buy-search" @submit.prevent="search">
+			<form class="buy-search" @submit.prevent="submitSearch">
 				<label>Item name <input v-model="filters.query" type="search" maxlength="80" placeholder="Search DonutSMP auction" required></label>
 				<button class="game-button" :disabled="!enabled || !filters.query.trim()">Search</button>
+				<button class="filter-button search-shortcut" type="button" @click="showSavedSearches('bookmarks')">Bookmarks</button>
+				<button v-if="page === null && !searchHistory.entries.length" class="filter-button search-shortcut" type="button" @click="showSavedSearches('recent')">Recent searches</button>
+				<button v-if="page === null && activeFilters" class="filter-clear" type="button" @click="clearFilters">Clear filters</button>
 			</form>
-			<p v-if="page === null && !searchHistory.entries.length" class="buy-empty">Search for an item to open the live auction.</p>
+			<div v-show="page !== null && savedSearchGroups.length" ref="suggestions-mount"></div>
+			<p v-if="page === null && !savedSearchGroups.length" class="buy-empty">Search for an item to open the live auction.</p>
 		</div>
-		<component :is="listings.length ? 'details' : 'section'" v-if="searchHistory.entries.length" class="recent-searches">
-			<summary v-if="listings.length">Recent searches</summary>
-			<h2 v-else>Recent searches</h2>
-			<ul>
-				<li v-for="(entry, index) in searchHistory.entries" :key="entry.query">
-					<button class="recent-search" type="button" :aria-label="'Repeat search for ' + entry.query" :aria-describedby="'auction-recent-filters-' + index" :disabled="!enabled" @click="repeatSearch(entry)">
-						<span class="item-slot buy-icon recent-slot" aria-hidden="true">
-							<img v-if="entry.icon" :src="entry.icon" alt="">
-							<UiIcon v-else name="inventory" />
-							<span v-if="entry.filters.quantity !== ''" class="recent-count">{{ entry.filters.quantity }}</span>
-						</span>
-						<span class="recent-details">
-							<strong>{{ entry.query }}</strong>
-							<span :id="'auction-recent-filters-' + index" class="recent-filters">
-								<span v-if="entry.filters.itemType && entry.filters.itemType.name.toLowerCase() !== entry.query.toLowerCase()">{{ entry.filters.itemType.name }}</span>
-								<span v-if="entry.filters.quantity !== ''" class="sr-only">Qty {{ entry.filters.quantity }}</span>
-								<span v-if="entry.filters.shulkers">Exclude shulkers</span>
-								<span v-for="enchantment in entry.filters.enchantments" :key="enchantment">{{ enchantment }}</span>
-								<template v-for="column in rangeColumns" :key="column.id">
-									<span v-if="entry.filters.ranges[column.id].min !== ''">{{ column.range.label }} &ge; {{ entry.filters.ranges[column.id].min }}</span>
-									<span v-if="entry.filters.ranges[column.id].max !== ''">{{ column.range.label }} &le; {{ entry.filters.ranges[column.id].max }}</span>
-								</template>
-							</span>
-						</span>
-					</button>
-					<button class="text-button recent-remove" type="button" :aria-label="'Remove recent search for ' + entry.query" :title="'Remove recent search for ' + entry.query" @click="removeRecentSearch(entry.query)"><UiIcon name="close" /></button>
-				</li>
-			</ul>
-		</component>
+		<Teleport :to="suggestionsMount || 'body'" :disabled="page === null || !suggestionsMount">
+			<div v-if="savedSearchGroups.length" class="saved-suggestions" :class="{ 'near-search': page !== null }">
+				<section v-for="group in savedSearchGroups" :key="group.id" class="saved-group" :aria-labelledby="'auction-suggestions-' + group.id">
+					<div class="saved-heading">
+						<h2 :id="'auction-suggestions-' + group.id">{{ group.label }}</h2>
+						<button class="text-button saved-more" type="button" :aria-label="'Show all ' + group.label.toLowerCase()" @click="showSavedSearches(group.id)">More</button>
+					</div>
+					<AuctionSavedSearchList :group="group" :entries="page === null ? group.entries : group.entries.slice(0, 3)" :range-columns="rangeColumns" :enabled="enabled" :compact="page !== null" @open="repeatSearch" @remove="removeSavedSearch" />
+				</section>
+			</div>
+		</Teleport>
+		<dialog ref="saved-search-dialog" class="dark-panel saved-dialog" aria-labelledby="auction-saved-title" @close="searchHistory.dialogGroup = ''">
+			<template v-if="activeSavedGroup">
+				<div class="panel-heading">
+					<h2 id="auction-saved-title">{{ activeSavedGroup.label }}</h2>
+					<div class="saved-dialog-actions">
+						<button v-if="activeSavedGroup.id === 'recent' && activeSavedGroup.entries.length" class="filter-clear" type="button" @click="clearRecentSearches">Clear all recents</button>
+						<button class="text-button" type="button" aria-label="Close saved searches" @click="savedSearchDialog.close()"><UiIcon name="close" /></button>
+					</div>
+				</div>
+				<AuctionSavedSearchList v-if="activeSavedGroup.entries.length" :group="activeSavedGroup" :entries="activeSavedGroup.entries" :range-columns="rangeColumns" :enabled="enabled" :bookmarkable="activeSavedGroup.id === 'recent'" :reorderable="activeSavedGroup.id === 'bookmarks'" full @open="repeatSearch" @remove="removeSavedSearch" @bookmark="bookmarkSavedSearch" @move="moveBookmark" @label="labelBookmark" />
+				<p v-else class="buy-empty">No saved entries.</p>
+			</template>
+		</dialog>
+		<p v-if="searchHistory.failed" class="buy-empty" role="status">Saved searches could not sync with the server.</p>
 		<div v-if="page !== null" class="dark-panel buy-panel">
 			<div class="buy-filters" role="group" aria-label="Listing filters">
 				<div class="filter-toolbar">
-					<button class="filter-button" type="button" :aria-expanded="filters.displayOptions" aria-controls="auction-display-options" @click="filters.displayOptions = !filters.displayOptions">Display options</button>
-					<button v-if="filters.sort !== 'slot'" class="filter-clear" type="button" @click="filters.sort = 'slot'">Restore auction order</button>
+					<button class="filter-button" type="button" :aria-expanded="filters.panel === 'display'" aria-controls="auction-display-options" @click="openFilterPanel('display', 'auction-display-options', $event)">Display options</button>
+					<button v-if="activeSortColumn" class="filter-chip" type="button" :aria-label="'Remove sorting by ' + activeSortColumn.label + ', ' + sortDirection(activeSortColumn)" title="Restore auction order" @click="filters.sort = 'slot'">
+						{{ activeSortColumn.label }} <span v-if="filters.sort === activeSortColumn.asc">&uarr;</span><span v-else>&darr;</span> &times;
+					</button>
 					<button v-if="filters.itemType" class="filter-chip" type="button" :aria-label="'Remove item type ' + filters.itemType.name" @click="filters.itemType = null">{{ filters.itemType.name }} &times;</button>
 					<button v-if="filters.quantity !== ''" class="filter-chip" type="button" :aria-label="'Remove quantity ' + filters.quantity" @click="filters.quantity = ''">Qty {{ filters.quantity }} &times;</button>
 					<button v-for="option in filters.enchantments" :key="option" class="filter-chip" type="button" :aria-label="'Remove ' + option" @click="toggleEnchantment(option)">{{ option }} &times;</button>
-					<button v-if="activeFilters && !showPageSummary" class="filter-clear" type="button" @click="clearFilters">Clear filters</button>
+					<button v-if="filters.shulkers" class="filter-chip" type="button" aria-label="Remove Exclude shulkers filter" @click="filters.shulkers = false">Exclude shulkers &times;</button>
+					<button v-for="column in activeRangeColumns" :key="column.id" class="filter-chip" type="button" :aria-label="'Remove ' + column.label + ' filter'" :title="'Remove ' + column.label + ' filter'" @click="filters.ranges[column.id] = { min: '', max: '' }">{{ column.label }} <AuctionRangeValue :range="filters.ranges[column.id]" :format="column.range" /> &times;</button>
+					<button v-if="activeFilters" class="filter-clear" type="button" @click="clearFilters">Clear filters</button>
+					<button v-if="bookmarkQuery" class="filter-button bookmark-button" type="button" :aria-pressed="Boolean(currentBookmark)" @click="toggleBookmark">
+						<UiIcon name="bookmark" /><span v-if="currentBookmark">Bookmarked</span><span v-else>Bookmark view</span>
+					</button>
 				</div>
 				<div id="auction-item-types" class="filter-panel" popover @toggle="syncFilterPanel">
 					<input v-model="filters.typeSearch" type="search" aria-label="Find item types" placeholder="Find an item type">
@@ -76,12 +83,21 @@
 						</fieldset>
 					</div>
 				</div>
-				<div v-show="filters.displayOptions" id="auction-display-options" class="filter-panel">
-					<div class="filter-ranges">
-						<label><input v-model="marketStats.enabled" type="checkbox" @change="saveMarketStats"> Show market stats</label>
+				<div id="auction-display-options" class="filter-panel display-menu" popover @toggle="syncFilterPanel">
+					<div class="display-fields">
+						<label>Sort by
+							<select v-model="filters.sort" aria-label="Sort by">
+								<option value="slot">Auction order</option>
+								<optgroup v-for="column in columns" :key="column.id" :label="column.label">
+									<option :value="column.asc">{{ column.label }} &uarr;</option>
+									<option :value="column.desc">{{ column.label }} &darr;</option>
+								</optgroup>
+							</select>
+						</label>
 						<label>Filtered listings <select v-model="filters.visibility" aria-label="Filtered listings"><option value="hide">Hide</option><option value="dim">Dim</option></select></label>
 						<label>Durability display <select v-model="filters.durabilityDisplay" aria-label="Durability display" @change="saveDurabilityDisplay"><option value="percent">Percentage</option><option value="points">Remaining / max</option><option value="both">Both</option></select></label>
 					</div>
+					<label class="display-check"><input v-model="marketStats.enabled" type="checkbox" @change="saveMarketStats"> Show market stats</label>
 				</div>
 			</div>
 			<nav class="buy-pagination" aria-label="Auction pagination top">
@@ -100,7 +116,7 @@
 										<button class="column-button column-sort" type="button" :aria-label="'Sort by ' + column.label" :title="'Sort by ' + column.label" @click="sortColumn(column)">
 											<span class="sort-icon" aria-hidden="true"></span>
 										</button>
-										<button class="column-button column-filter" type="button" :aria-label="'Filter by ' + column.label" :title="'Filter by ' + column.label" :aria-expanded="filters.panel === column.panel" :aria-controls="column.panelId" :class="{ active: column.isFiltered() }" @click="openColumnFilter(column, $event)">
+										<button class="column-button column-filter" type="button" :aria-label="'Filter by ' + column.label" :title="'Filter by ' + column.label" :aria-expanded="filters.panel === column.panel" :aria-controls="column.panelId" :class="{ active: column.isFiltered() }" @click="openFilterPanel(column.panel, column.panelId, $event)">
 											<span class="filter-icon" aria-hidden="true"></span>
 										</button>
 									</div>
@@ -189,17 +205,19 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, reactive, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, useTemplateRef, watch } from 'vue';
 import { auctionEnchantments, auctionPage, marketMatches, marketVariantKey, readAuctionListing } from '../../../shared/market.js';
+import AuctionRangeValue from './AuctionRangeValue.vue';
+import AuctionSavedSearchList from './AuctionSavedSearchList.vue';
 import UiIcon from './UiIcon.vue';
 
-const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, enabled: Boolean, loadMarketStats: { type: Function, required: true }, loadMarketIcon: { type: Function, required: true } });
+const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, enabled: Boolean, loadMarketStats: { type: Function, required: true }, loadMarketIcon: { type: Function, required: true }, requestHistory: { type: Function, required: true } });
 const emit = defineEmits(['search', 'click-slot', 'close']);
 
 const durabilityKey = `${__APP_SLUG_NAME__}:auction-durability-display`;
 const marketStatsKey = `${__APP_SLUG_NAME__}:auction-show-market-stats`;
 const searchHistoryKey = `${__APP_SLUG_NAME__}:auction-recent-searches`;
-const recentSearchLimit = 8;
+const recentSearchLimit = 20;
 let durabilityDisplay = 'percent';
 let showMarketStats = false;
 try {
@@ -208,33 +226,41 @@ try {
 	showMarketStats = localStorage.getItem(marketStatsKey) === 'true';
 } catch { }
 const columns = [
-	{ id: 'quantity', label: 'Qty', asc: 'quantity', desc: 'quantity-desc', value: row => row.quantity, isFiltered: () => filters.quantity !== '' || filters.shulkers },
-	{ id: 'item', label: 'Item', asc: 'item', desc: 'item-desc', value: row => row.name, panel: 'types', panelId: 'auction-item-types', isFiltered: () => filters.itemType !== null },
-	{ id: 'price', label: 'Price', asc: 'price', desc: 'price-desc', value: row => row.price, range: { label: 'Price ($)', unit: 'price' } },
-	{ id: 'unitPrice', label: 'Per item', asc: 'unitPrice', desc: 'unitPrice-desc', value: row => row.unitPrice, range: { label: 'Per item ($)', unit: 'price per item' } },
-	{ id: 'stackPrice', label: 'Per stack', asc: 'stackPrice', desc: 'stackPrice-desc', value: row => row.stackPrice, range: { label: 'Per stack ($)', unit: 'price per stack' } },
-	{ id: 'enchantments', label: 'Enchantments', asc: 'enchantments', desc: 'enchantments-desc', value: row => row.enchantments.length ? row.enchantments.join(', ') : null, panelId: 'auction-enchantments', isFiltered: () => filters.enchantments.length > 0 },
-	{ id: 'durability', label: 'Durability', asc: 'lowest-durability', desc: 'highest-durability', value: row => row.durability?.percent * 100, range: { label: 'Durability (%)', unit: 'durability percent', max: 100 } },
-	{ id: 'selfDestruct', label: 'Self-destruct', asc: 'shortest', desc: 'longest', value: row => row.selfDestruct?.seconds / 3600, range: { label: 'Self-destruct (hours)', unit: 'self-destruct hours' } }
+	{ id: 'quantity', label: 'Qty', value: row => row.quantity, isFiltered: () => filters.quantity !== '' || filters.shulkers },
+	{ id: 'item', label: 'Item', value: row => row.name, panel: 'types', panelId: 'auction-item-types', isFiltered: () => filters.itemType !== null },
+	{ id: 'price', label: 'Price', value: row => row.price, range: { label: 'Price ($)', unit: 'price', prefix: '$' } },
+	{ id: 'unitPrice', label: 'Per item', value: row => row.unitPrice, range: { label: 'Per item ($)', unit: 'price per item', prefix: '$', suffix: '/item' } },
+	{ id: 'stackPrice', label: 'Per stack', value: row => row.stackPrice, range: { label: 'Per stack ($)', unit: 'price per stack', prefix: '$', suffix: '/stack' } },
+	{ id: 'enchantments', label: 'Enchantments', value: row => row.enchantments.length ? row.enchantments.join(', ') : null, panelId: 'auction-enchantments', isFiltered: () => filters.enchantments.length > 0 },
+	{ id: 'durability', label: 'Durability', value: row => row.durability?.percent * 100, range: { label: 'Durability (%)', unit: 'durability percent', max: 100, suffix: '%' } },
+	{ id: 'selfDestruct', label: 'Self-destruct', value: row => row.selfDestruct?.seconds / 3600, range: { label: 'Self-destruct (hours)', unit: 'self-destruct hours', suffix: 'h', plus: true } }
 ].map(column => ({
+	asc: column.id + '-asc',
+	desc: column.id + '-desc',
 	panel: column.id,
 	panelId: 'auction-more-filters',
-	isFiltered: () => {
-		const { min, max } = filters.ranges[column.id];
-		return Number.isFinite(min) || Number.isFinite(max);
-	},
+	isFiltered: () => hasRange(filters.ranges[column.id]),
 	...column
 }));
 const rangeColumns = columns.filter(column => column.range);
 const emptyRanges = () => Object.fromEntries(rangeColumns.map(column => [column.id, { min: '', max: '' }]));
-const filters = reactive({ query: '', itemType: null, shulkers: false, quantity: '', visibility: 'hide', sort: 'slot', ranges: emptyRanges(), enchantments: [], durabilityDisplay, panel: '', displayOptions: false, typeSearch: '', enchantmentSearch: '' });
+const filters = reactive({ query: '', itemType: null, shulkers: false, quantity: '', visibility: 'hide', sort: 'slot', ranges: emptyRanges(), enchantments: [], durabilityDisplay, panel: '', typeSearch: '', enchantmentSearch: '' });
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
 const trend = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 const marketStats = reactive({ enabled: showMarketStats, loading: false, failed: false, byVariant: new Map() });
-const searchHistory = reactive({ entries: loadRecentSearches(), activeQuery: '' });
+const searchHistory = reactive({ entries: [], bookmarks: [], activeQuery: '', trackRecent: false, dialogGroup: '', failed: false });
+const suggestionsMount = useTemplateRef('suggestions-mount');
+const savedSearchDialog = useTemplateRef('saved-search-dialog');
+const searchGroups = computed(() => [
+	{ id: 'recent', label: 'Recent searches', openLabel: 'Repeat search for ', removeLabel: 'Remove recent search for ', entries: searchHistory.entries },
+	{ id: 'bookmarks', label: 'Bookmarked views', openLabel: 'Open bookmark for ', removeLabel: 'Remove bookmark for ', entries: searchHistory.bookmarks }
+]);
+const savedSearchGroups = computed(() => searchGroups.value.filter(group => group.entries.length));
+const activeSavedGroup = computed(() => searchGroups.value.find(group => group.id === searchHistory.dialogGroup));
 const iconRequests = new AbortController();
-function loadRecentSearches() {
+let historyQueue = Promise.resolve();
+function loadLegacySearches() {
 	try {
 		const entries = JSON.parse(localStorage.getItem(searchHistoryKey));
 		if (Array.isArray(entries)) return entries.filter(entry => typeof entry?.query === 'string' &&
@@ -259,39 +285,88 @@ const searchFilters = computed(() => ({
 	enchantments: [...filters.enchantments],
 	ranges: Object.fromEntries(rangeColumns.map(column => [column.id, { ...filters.ranges[column.id] }]))
 }));
-function persistRecentSearches() {
-	try { localStorage.setItem(searchHistoryKey, JSON.stringify(searchHistory.entries)); } catch { }
+const searchSettings = computed(() => ({
+	filters: searchFilters.value,
+	view: { sort: filters.sort, visibility: filters.visibility, durabilityDisplay: filters.durabilityDisplay, marketStats: marketStats.enabled }
+}));
+const activeSortColumn = computed(() => columns.find(column => sortDirection(column)));
+const bookmarkQuery = computed(() => searchHistory.activeQuery || filters.query.trim());
+const currentBookmark = computed(() => {
+	const query = bookmarkQuery.value.toLowerCase();
+	const { filters, view } = searchSettings.value;
+	return searchHistory.bookmarks.find(entry => entry.query.toLowerCase() === query &&
+		JSON.stringify(entry.filters) === JSON.stringify(filters) && JSON.stringify(entry.view) === JSON.stringify(view));
+});
+function syncRecentSearches(operation) {
+	historyQueue = historyQueue.then(async () => {
+		const { entries, bookmarks } = await props.requestHistory(operation);
+		searchHistory.entries = entries;
+		searchHistory.bookmarks = bookmarks || [];
+		searchHistory.failed = false;
+		return true;
+	}).catch(() => {
+		searchHistory.failed = true;
+		return false;
+	});
+	return historyQueue;
 }
-function saveRecentSearch(query, selection, icon) {
-	const existing = searchHistory.entries.find(entry => entry.query.toLowerCase() === query.toLowerCase());
-	const previous = searchHistory.entries.filter(entry => entry !== existing);
-	const savedIcon = existing?.filters.itemType?.id === selection.itemType?.id ? existing?.icon : '';
-	searchHistory.entries = [{ query, filters: selection, icon: icon || savedIcon || '' }, ...previous].slice(0, recentSearchLimit);
-	persistRecentSearches();
+function saveRecentSearch(query, settings, icon) {
+	void syncRecentSearches({ operation: 'save', query, ...settings, icon });
 }
-function removeRecentSearch(query) {
-	if (searchHistory.activeQuery === query) searchHistory.activeQuery = '';
-	searchHistory.entries = searchHistory.entries.filter(entry => entry.query !== query);
-	persistRecentSearches();
+function removeSavedSearch({ id, query }) {
+	if (id) {
+		void syncRecentSearches({ operation: 'unbookmark', id });
+		return;
+	}
+	if (searchHistory.activeQuery === query) searchHistory.trackRecent = false;
+	void syncRecentSearches({ operation: 'remove', query });
 }
-async function loadRecentIcons() {
-	for (const entry of searchHistory.entries) {
+function clearRecentSearches() {
+	searchHistory.trackRecent = false;
+	void syncRecentSearches({ operation: 'clear' });
+}
+function moveBookmark(id, targetId) {
+	void syncRecentSearches({ operation: 'move-bookmark', id, targetId });
+}
+function labelBookmark(id, label) {
+	void syncRecentSearches({ operation: 'label-bookmark', id, label });
+}
+function toggleBookmark() {
+	if (currentBookmark.value) {
+		removeSavedSearch(currentBookmark.value);
+		return;
+	}
+	void bookmarkSavedSearch({ query: bookmarkQuery.value, ...searchSettings.value, icon: recentSearchIcon.value });
+}
+async function bookmarkSavedSearch({ query, filters, view, icon }) {
+	const saved = await syncRecentSearches({ operation: 'bookmark', query, filters, view, icon });
+	if (saved && !icon) await loadSavedSearchIcons();
+}
+async function loadRecentSearches() {
+	if (!await syncRecentSearches({ operation: 'list' })) return;
+	for (const entry of loadLegacySearches()) {
+		if (!await syncRecentSearches({ ...entry, operation: 'import' })) return;
+	}
+	try { localStorage.removeItem(searchHistoryKey); } catch { }
+	await loadSavedSearchIcons();
+}
+async function loadSavedSearchIcons() {
+	for (const entry of [...searchHistory.entries, ...searchHistory.bookmarks]) {
 		if (iconRequests.signal.aborted) return;
 		if (entry.icon) continue;
 		const itemId = entry.filters.itemType?.id;
 		try {
-			const icon = await props.loadMarketIcon(itemId || entry.query, iconRequests.signal);
-			const current = searchHistory.entries.find(candidate => candidate.query === entry.query);
-			if (icon && !iconRequests.signal.aborted && current && !current.icon && current.filters.itemType?.id === itemId) {
-				current.icon = icon;
-				persistRecentSearches();
-			}
+			const icon = await props.loadMarketIcon(entry.filters.itemType?.name || entry.query, itemId, iconRequests.signal);
+			if (icon && !iconRequests.signal.aborted) await syncRecentSearches({ operation: 'icon', id: entry.id, query: entry.query, itemId, icon });
 		} catch { }
 	}
 }
 
-const hasMoreFilters = computed(() => filters.shulkers || filters.quantity !== '' || rangeColumns.some(column => column.isFiltered()));
-const activeFilters = computed(() => hasMoreFilters.value || filters.itemType !== null || filters.enchantments.length > 0);
+function hasRange({ min, max }) {
+	return Number.isFinite(min) || Number.isFinite(max);
+}
+const activeRangeColumns = computed(() => rangeColumns.filter(column => column.isFiltered()));
+const activeFilters = computed(() => filters.shulkers || filters.quantity !== '' || activeRangeColumns.value.length > 0 || filters.itemType !== null || filters.enchantments.length > 0);
 
 let openPanel;
 let filterButton;
@@ -318,26 +393,26 @@ function positionFilterPanel() {
 onMounted(() => {
 	window.addEventListener('scroll', positionFilterPanel, true);
 	window.addEventListener('resize', positionFilterPanel);
-	void loadRecentIcons();
+	void loadRecentSearches();
 });
 onUnmounted(() => {
 	iconRequests.abort();
 	window.removeEventListener('scroll', positionFilterPanel, true);
 	window.removeEventListener('resize', positionFilterPanel);
 });
-async function openColumnFilter(column, event) {
+async function openFilterPanel(panel, panelId, event) {
 	const button = event.currentTarget;
 	const wasOpen = filterButton === button && openPanel?.matches(':popover-open');
 	closeFilterPanel();
 	if (wasOpen) return;
-	filters.panel = column.panel;
+	filters.panel = panel;
 	filterButton = button;
 	await nextTick();
 	if (filterButton !== button || !button.isConnected) return;
-	openPanel = button.ownerDocument.getElementById(column.panelId);
+	openPanel = button.ownerDocument.getElementById(panelId);
 	openPanel.showPopover({ source: button });
 	positionFilterPanel();
-	[...openPanel.querySelectorAll('input')].find(input => input.getClientRects().length)?.focus({ preventScroll: true });
+	[...openPanel.querySelectorAll('input, select')].find(control => control.getClientRects().length)?.focus({ preventScroll: true });
 }
 function sortDirection(column) {
 	if (filters.sort === column.asc) return 'ascending';
@@ -345,7 +420,9 @@ function sortDirection(column) {
 	return undefined;
 }
 function sortColumn(column) {
-	filters.sort = filters.sort === column.asc ? column.desc : column.asc;
+	if (filters.sort === column.asc) filters.sort = column.desc;
+	else if (filters.sort === column.desc) filters.sort = 'slot';
+	else filters.sort = column.asc;
 }
 function selectType(type) {
 	filters.itemType = type;
@@ -364,6 +441,10 @@ function toggleEnchantment(option) {
 function clearFilters() {
 	Object.assign(filters, { itemType: null, enchantments: [], shulkers: false, quantity: '', ranges: emptyRanges() });
 }
+function submitSearch() {
+	if (page.value === null) clearFilters();
+	search();
+}
 function search() {
 	const query = filters.query.trim();
 	if (!props.enabled || !query) return;
@@ -371,12 +452,27 @@ function search() {
 	filters.typeSearch = '';
 	filters.enchantmentSearch = '';
 	searchHistory.activeQuery = query;
-	saveRecentSearch(query, searchFilters.value);
+	searchHistory.trackRecent = true;
+	saveRecentSearch(query, searchSettings.value);
 	emit('search', query);
 }
 function repeatSearch(entry) {
+	if (savedSearchDialog.value.open) savedSearchDialog.value.close();
 	Object.assign(filters, JSON.parse(JSON.stringify(entry.filters)), { query: entry.query });
+	if (entry.view) {
+		const { sort, visibility, durabilityDisplay, marketStats: showStats } = entry.view;
+		Object.assign(filters, { sort, visibility, durabilityDisplay });
+		marketStats.enabled = showStats;
+		saveDurabilityDisplay();
+		saveMarketStats();
+	}
 	search();
+}
+async function showSavedSearches(groupId) {
+	closeFilterPanel();
+	searchHistory.dialogGroup = groupId;
+	await nextTick();
+	savedSearchDialog.value?.showModal();
 }
 
 const origin = computed(() => ({
@@ -440,10 +536,10 @@ const recentSearchIcon = computed(() => {
 		? row.itemId === itemType.id
 		: marketMatches(row, { query, stackSize: null, details: '' }));
 	const icon = props.icons[listing?.iconKey];
-	return icon?.startsWith('data:image/png;base64,') ? icon : '';
+	return icon?.length <= 8192 && icon.startsWith('data:image/png;base64,') ? icon : '';
 });
-watch([searchFilters, recentSearchIcon], ([selection, icon]) => {
-	if (page.value !== null && searchHistory.activeQuery) saveRecentSearch(searchHistory.activeQuery, selection, icon);
+watch([searchSettings, recentSearchIcon], ([settings, icon]) => {
+	if (page.value !== null && searchHistory.trackRecent) saveRecentSearch(searchHistory.activeQuery, settings, icon);
 });
 
 const statsRequest = computed(() => {
@@ -490,7 +586,7 @@ const visibleEnchantments = computed(() => {
 	return enchantmentOptions.value.filter(option => option.toLowerCase().includes(query));
 });
 const filteredRows = computed(() => {
-	const activeRanges = rangeColumns.filter(column => column.isFiltered());
+	const activeRanges = activeRangeColumns.value;
 	return listings.value.map(row => {
 		const stats = marketStats.enabled ? marketStats.byVariant.get(marketVariantKey(row)) : null;
 		const median = stats ? stats.median * row.quantity : null;
@@ -513,7 +609,7 @@ const matchingCount = computed(() => filteredRows.value.filter(row => !row.filte
 const showPageSummary = computed(() => listings.value.length > 0 && matchingCount.value === 0);
 const pageItemTypes = computed(() => itemTypes.value.filter(type => type.count > 0));
 const rows = computed(() => {
-	const column = columns.find(column => sortDirection(column));
+	const column = activeSortColumn.value;
 	const direction = column && filters.sort === column.desc ? -1 : 1;
 	return filteredRows.value.filter(row => filters.visibility === 'dim' || !row.filtered).sort((a, b) => {
 		if (!column) return a.slot - b.slot;
@@ -551,22 +647,19 @@ const visibleColumns = computed(() => {
 .buy-search, .buy-pagination { display: flex; align-items: end; flex-wrap: wrap; gap: var(--gap-sm) var(--gap); }
 .buy-search label { flex: 1 1 var(--market-field-width); display: grid; gap: var(--gap-xs); }
 .buy-search input { width: 100%; min-width: 0; }
-.recent-searches { justify-self: center; width: min(100%, var(--buy-suggestions-width)); font-size: var(--market-label-size); text-align: center; }
-.recent-searches:where(section) { padding-block: var(--gap-sm); }
-.recent-searches summary { color: var(--muted); cursor: pointer; }
-.recent-searches h2 { margin: 0; color: var(--muted); font-size: inherit; }
-.recent-searches ul { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap-sm); list-style: none; padding: 0; margin: var(--gap-sm) 0 0; }
-.recent-searches li { display: flex; align-items: center; max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--market-stripe); }
-.recent-searches li:hover, .recent-searches li:focus-within { background: var(--market-hover); }
-.recent-search { display: flex; flex: 1; align-items: center; gap: var(--gap-sm); min-width: 0; padding: var(--gap-xs) var(--gap-sm) var(--gap-xs) var(--gap-xs); border: 0; background: transparent; text-align: left; overflow-wrap: anywhere; }
-.recent-search:hover strong { color: var(--accent); }
-.recent-details { display: grid; min-width: 0; gap: var(--gap-xs); }
-.recent-slot.buy-icon { position: relative; display: grid; place-items: center; width: var(--dock-control); height: var(--dock-control); color: var(--bg); }
-.recent-count { position: absolute; right: var(--gap-xs); bottom: 0; color: var(--white); font: var(--font-count); font-size: var(--control-label-size); text-shadow: var(--count-shadow); }
-.recent-remove { flex: 0 0 var(--dock-control); min-height: var(--dock-control); margin-inline-end: var(--gap-xs); padding: 0; border-radius: var(--radius-sm); color: var(--muted); }
-.recent-remove:hover, .recent-remove:focus-visible { background: var(--market-hover); color: var(--text); }
-.recent-filters { display: flex; flex-wrap: wrap; gap: var(--gap-xs) var(--gap-sm); color: var(--muted); }
-.recent-filters:empty { display: none; }
+.buy-search .search-shortcut { min-height: var(--touch); }
+.saved-suggestions { display: grid; justify-self: center; gap: var(--gap); width: min(100%, var(--buy-suggestions-width)); font-size: var(--market-label-size); }
+.saved-suggestions.near-search { --saved-search-align: start; width: 100%; gap: var(--gap-sm); }
+.saved-group { display: grid; gap: var(--gap-xs); min-width: 0; }
+.saved-heading { display: flex; align-items: center; justify-content: center; gap: var(--gap-sm); }
+.near-search .saved-heading { justify-content: flex-start; }
+.saved-heading h2 { margin: 0; color: var(--muted); font-size: inherit; }
+.saved-more { min-height: var(--market-dense-icon); padding: 0 var(--gap-xs); color: var(--accent); }
+.saved-dialog { position: fixed; inset: 0; margin: auto; width: min(var(--buy-suggestions-width), calc(100% - 2 * var(--gap))); max-height: 80dvh; overflow-y: auto; color: var(--text); font-size: var(--market-label-size); }
+.saved-dialog[open] { display: grid; gap: var(--gap-sm); }
+.saved-dialog h2 { margin: 0; }
+.saved-dialog-actions { display: flex; align-items: center; gap: var(--gap-xs); }
+.saved-dialog::backdrop { background: var(--modal-backdrop); }
 .buy-table-scroll { min-width: 0; overflow-x: auto; overflow-y: hidden; }
 .buy-filters, .buy-pagination, .buy-table { font-size: var(--market-label-size); }
 .buy-filters { display: grid; gap: var(--gap-sm); min-width: 0; }
@@ -609,6 +702,13 @@ const visibleColumns = computed(() => {
 	border-radius: var(--radius-sm);
 }
 .filter-panel[popover]:not(:popover-open) { display: none; }
+.filter-panel.display-menu { max-height: 60dvh; gap: var(--gap-sm); padding: var(--gap-sm); }
+.display-fields { display: grid; gap: var(--gap-xs); }
+.display-fields label { justify-content: space-between; gap: var(--gap); }
+.display-fields select { min-height: var(--dock-control); padding: var(--gap-xs); }
+.display-check { border-top: 1px solid var(--line); padding-block: var(--gap-sm) var(--gap-xs); }
+.bookmark-button { display: inline-flex; align-items: center; gap: var(--gap-xs); margin-inline-start: auto; }
+.bookmark-button svg { width: 1em; height: 1em; }
 .filter-panel input[type='search'] { width: 100%; }
 .buy-filter-group {
 	display: flex;

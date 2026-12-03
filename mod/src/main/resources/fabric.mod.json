@@ -9,6 +9,7 @@
 	"license": "UNLICENSED",
 	"environment": "client",
 	"entrypoints": { "client": ["com.victornpb.mcremote.RemoteClient"] },
+	"mixins": ["mcremote.mixins.json"],
 	"depends": {
 		"fabricloader": ">=0.20.1",
 		"minecraft": "26.3",

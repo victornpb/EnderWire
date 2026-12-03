@@ -42,7 +42,7 @@
 				<template v-if="ui.tab === 'donutsmp' && onDonutSmp">
 					<div class="toolbar"><nav aria-label="DonutSMP views"><button v-for="tab in donutTabs" :key="tab.id" class="game-button" :class="{ active: ui.donutTab === tab.id }" :aria-current="ui.donutTab === tab.id" @click="openDonutTab(tab.id)"><UiIcon :name="tab.id" /><span>{{ tab.label }}</span></button></nav></div>
 					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" />
-					<SellView v-else-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @open-control-panel="changeTab('control-panel')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
+					<SellView v-else-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" @refresh-auction="refreshSellAuction" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @open-control-panel="changeTab('control-panel')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :watchlist-run="ui.market.watchlistRun" :view="ui.market.view" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @refresh-watchlist="refreshMarketWatchlist" :form="ui.market.form" :run="ui.market.run" :enabled="canAct" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :history-truncated="ui.market.historyTruncated" :sort-by="ui.market.sortBy" :direction="ui.market.direction" @update:form="editMarket('form', $event)" @search="searchMarket" @stop="stop" @history="loadMarketHistory" @latest="ui.market.historyMode = false" @sort="editMarket('sortBy', $event)" @direction="editMarket('direction', $event)" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
@@ -88,7 +88,7 @@
 							<button class="game-button stop-button" @click="stop"><UiIcon name="stop" />Stop</button>
 						</div>
 					</Teleport>
-					<SellTimingSettings :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting" @update:timing="editSell('timing', $event)" />
+					<SellTimingSettings :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
 				</section>
 			</section>
 			<aside v-if="hasSidebar" class="side-view">
@@ -150,7 +150,7 @@ import SellView from './components/SellView.vue';
 import SellTimingSettings from './components/SellTimingSettings.vue';
 import { marketPeriodBounds } from '../../shared/market-period.js';
 import { defaultSellTiming } from '../../shared/sell-timing.js';
-import { defaultAuctionSlots, defaultSellForm, restoreSellConfig } from '../../shared/auction.js';
+import { defaultAuctionSlots, defaultSellForm, restoreSellConfig, sameAuctionItem } from '../../shared/auction.js';
 import { createRequestId } from './request-id.js';
 import { createRemote, createInputController } from './remote.js';
 import { createContainerController } from './container.js';
@@ -321,7 +321,7 @@ function saveSellDraft() {
 	} catch { ui.error = 'Browser storage is unavailable. Sell fields cannot be saved on this device.'; }
 }
 function editSell(field, value) {
-	if ((ui.sell.running || ui.sell.starting) && field !== 'settingsOpen') return;
+	if ((ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction) && field !== 'settingsOpen') return;
 	const target = field === 'timing' ? ui.sell : ui.sellConfig;
 	target[field] = JSON.parse(JSON.stringify(value));
 	saveSellDraft();
@@ -336,8 +336,10 @@ const inventoryOpen = computed(() => Boolean(ui.state.screen?.interactive && ui.
 const containerOpen = computed(() => Boolean(ui.state.screen?.interactive && !ui.state.screen.inventory));
 const hasSidebar = computed(() => Boolean(ui.selected && boardView.value));
 const updated = computed(() => ui.state.protocolVersion >= 2);
-const isRunning = computed(() => ui.sell.running || ui.orders.run.running || ui.market.run.running || ui.market.watchlistRun.running);
+const isRunning = computed(() => ui.sell.running || ui.sell.refreshingAuction || ui.orders.run.running || ui.market.run.running || ui.market.watchlistRun.running);
 const canAct = computed(() => Boolean(!ui.guest && ui.state.connected && ui.state.enabled && !ui.offline && !ui.busy && !ui.desktopBusy && !isRunning.value));
+const canRefreshSellAuction = computed(() => typeof ui.sell.refreshingAuction === 'boolean'
+	&& (canAct.value || Boolean(ui.sell.running && !ui.guest && ui.state.enabled && !ui.offline && ui.sell.session === ui.state.session)));
 const canLaunchSell = computed(() => Boolean(!ui.guest && ui.state.connected && !ui.offline && !ui.busy && !ui.desktopBusy && !isRunning.value));
 const interactionBlock = computed(() => {
 	if (ui.offline || !ui.state.connected) return 'disconnected';
@@ -465,7 +467,11 @@ function applySell(sell) {
 	if (sell.id === ui.sell.id && sell.version < ui.sell.version) return;
 	const wasRunning = ui.sell.running;
 	const draft = hasSavedDraft && !sell.running ? { timing: ui.sell.timing } : {};
-	Object.assign(ui.sell, sell, draft);
+	// A running gateway can outlive a frontend reload. Its managed job still owns the slot snapshot.
+	const auction = sell.auction && !Object.hasOwn(sell.auction, 'session')
+		? { ...sell.auction, session: sell.session, total: sell.settings.total }
+		: sell.auction;
+	Object.assign(ui.sell, sell, draft, { auction });
 	if (sell.directives && (sell.running || wasRunning || (!hasSavedDraft && sell.session === ui.state.session))
 		&& (!wasRunning || !sell.running || sell.directives.some((item, index) => item.enabled !== ui.sellConfig.directives[index]?.enabled))) syncSellConfig(sell);
 	ui.sell.countdownUntil = sell.countdown ? performance.now() + sell.countdown.remainingMs : 0;
@@ -473,7 +479,12 @@ function applySell(sell) {
 }
 
 function syncSellConfig(sell) {
-	Object.assign(ui.sellConfig, restoreSellConfig(sell.directives, sell.settings));
+	const directives = sell.directives.map(item => {
+		if (item.icon) return item;
+		const draft = ui.sellConfig.directives.find(draft => draft.id === item.id && sameAuctionItem(draft.selection, item.selection));
+		return draft?.icon ? { ...item, icon: draft.icon } : item;
+	});
+	Object.assign(ui.sellConfig, restoreSellConfig(directives, sell.settings));
 	saveSellDraft();
 }
 
@@ -611,9 +622,18 @@ async function startSelling() {
 	if (!canLaunchSell.value || (!ui.state.enabled && !restartJobId)) return;
 	ui.busy = true; ui.sell.starting = true; ui.error = '';
 	try {
-		applySell(await ui.remote.startSell({ directives: ui.sellConfig.directives, settings: ui.sellConfig.settings, timing: ui.sell.timing, restartJobId }));
+		// Item images are captured by the gateway so start requests stay within the socket payload limit.
+		const directives = ui.sellConfig.directives.map(({ icon, ...item }) => item);
+		applySell(await ui.remote.startSell({ directives, settings: ui.sellConfig.settings, timing: ui.sell.timing, restartJobId }));
 	} catch (error) { ui.error = error.message; }
 	finally { ui.sell.starting = false; ui.busy = false; }
+}
+async function refreshSellAuction() {
+	if (!canRefreshSellAuction.value || ui.sell.refreshingAuction) return;
+	ui.error = '';
+	const request = ui.sell.running ? { jobId: ui.sell.id } : { session: ui.state.session, settings: ui.sellConfig.settings, timing: ui.sell.timing };
+	try { applySell(await ui.remote.refreshSellAuction(request)); }
+	catch (error) { ui.error = error.message; }
 }
 async function toggleSelling({ id, enabled }) {
 	if (!ui.sell.running) {
@@ -764,7 +784,7 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window
 	--buy-dim-opacity: .3; --buy-icon-size: 42px; --buy-row-padding: 2px; --buy-meter-width: 76px; --market-field-width: 120px; --market-label-size: 12px; --market-dense-icon: 24px; --market-row-height: 32px; --market-item-width: 230px; --market-mobile-item-width: 140px; --market-chart-height: 90px; --market-distribution-height: 270px; --market-size-card-width: 220px; --market-size-track-height: 6px; --market-stripe: #ffffff04; --market-hover: #ffffff0c; --market-icon-size: 36px; --market-meta-size: 11px;
 	--buy-row-hover: color-mix(in srgb, var(--accent) 18%, var(--dark-panel));
 	--sell-disabled-opacity: .6;
-	--auction-slot-size: 36px; --auction-slot-icon-size: 22px; --auction-chevron-size: 7px;
+	--auction-slot-size: 36px; --auction-slot-icon-size: 28px; --auction-item-brightness: 1.25; --auction-spare-color: #c0c0c0; --auction-control-size: 32px; --auction-footer-height: 44px; --auction-body-height: 280px; --auction-step-size: 12px; --auction-spinner-size: 16px; --auction-step-height: 25px; --auction-step-status-size: 10px; --auction-timeline-height: 150px; --auction-collection-color: #d4b2ff;
 	color-scheme: dark;
 	--bg: #252525; --text: #eee; --muted: #b5b5b5; --white: #fff; --accent: #ffff8b; --accent-dim: #8c8c66; --error: #ff8c8c; --online: #90e780;
 	--buy-suggestions-width: 600px;

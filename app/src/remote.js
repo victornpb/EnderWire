@@ -8,7 +8,7 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 	const subscribers = new Set();
 	async function request(path, body, signal) {
 		if (live) return live.request(path, body, signal);
-		const endpoint = path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
+		const endpoint = path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : path === 'sell-refresh' ? 'sell/refresh' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
 		return requestHttp(endpoint, body, signal);
 	}
 	async function requestHttp(endpoint, body, signal) {
@@ -44,6 +44,7 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		enable: (state, signal) => request('enable', guard(state), signal),
 		stop: () => request('stop', {}),
 		startSell: (config, signal) => request('sell-start', { ...config, id: createRequestId() }, signal),
+		refreshSellAuction: config => request('sell-refresh', config),
 		toggleSell: (jobId, directiveId, enabled) => request('sell-toggle', { jobId, directiveId, enabled }),
 		resumeSell: (jobId, timing, signal) => request('sell-resume', { id: createRequestId(), jobId, timing }, signal),
 		collectOrders: (selection, timing, signal) => request('orders-collect', { id: createRequestId(), selection, timing }, signal),

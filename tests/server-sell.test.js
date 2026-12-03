@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createGateway } from '../api/server.js';
+import { appendSellActivity } from '../api/sell-directives.js';
 import { createRemote } from '../app/src/remote.js';
 import { defaultSellTiming } from '../shared/sell-timing.js';
 import { fixture } from './fixture.js';
@@ -221,6 +222,40 @@ test('the global empty-slots hotbar policy applies to every sell directive', asy
 	assert.ok(status.directives.every(item => !Object.hasOwn(item.form, 'hotbarMode')));
 });
 
+for (const prepared of [false, true]) {
+	test(`a six-stack listing round ${prepared ? 'uses the prepared hotbar without opening inventory' : 'stages the hotbar with one inventory visit'}`, async t => {
+		const game = await setup(t);
+		const config = configureDirectives(game, { deepslate: 6, total: 6 });
+		config.directives = [{ ...config.directives[0], slots: 6, selection: { ...config.directives[0].selection } }];
+		if (prepared) {
+			for (let index = 0; index < 6; index++) {
+				Object.assign(game.state.inventory[index], game.state.inventory[9 + index], { index });
+				Object.assign(game.state.inventory[9 + index], { itemId: 'minecraft:air', count: 0 });
+			}
+			game.publish();
+		}
+		const snapshots = [];
+		t.after(game.server.sell.subscribe(status => snapshots.push(status)));
+		await game.server.sell.start({ ...config, id: randomUUID() });
+		await game.server.sell.settled();
+		const status = game.server.sell.snapshot();
+		assert.equal(status.listed, 6);
+		const calls = game.calls.map(call => call.body?.action);
+		assert.equal(calls.filter(action => action === 'open-inventory').length, prepared ? 0 : 1);
+		assert.equal(calls.filter(action => action === 'close-screen').length, prepared ? 0 : 1);
+		assert.deepEqual(status.activity.map(step => step.kind), prepared
+			? ['listing-batch', 'run-complete']
+			: ['inventory-open', 'stage-hotbar', 'inventory-close', 'listing-batch', 'run-complete']);
+		const batch = status.activity.find(step => step.kind === 'listing-batch');
+		assert.deepEqual(batch.progress, { current: 6, total: 6 });
+		const firstSlot = game.calls.find(call => call.body?.action === 'select-hotbar').body.slot;
+		assert.ok(snapshots.some(snapshot => snapshot.activity.some(step => step.id === batch.id
+			&& step.progress?.phase === 'selecting' && step.progress.slot === firstSlot)));
+		assert.ok(snapshots.some(snapshot => snapshot.activity.some(step => step.id === batch.id
+			&& step.progress?.phase === 'listing' && step.price === 45000)));
+	});
+}
+
 test('each managed sale replenishes its own allocation after its item sells', async t => {
 	const game = await setup(t);
 	const remote = createRemote({ baseUrl: game.baseUrl, password: 'foobar' });
@@ -236,6 +271,12 @@ test('each managed sale replenishes its own allocation after its item sells', as
 	assert.equal(status().directiveStatus.anvil.listed, 1);
 	await remote.toggleSell(started.id, 'anvil', true);
 	await waitFor(() => status().directiveStatus.anvil.listed === 2);
+	const anvilActivity = status().activity.filter(step => step.directiveId === 'anvil');
+	assert.deepEqual(anvilActivity.filter(step => ['listing-batch', 'purchase'].includes(step.kind)).map(step => [step.kind, step.status]), [
+		['listing-batch', 'completed'], ['purchase', 'completed'], ['listing-batch', 'completed']
+	]);
+	assert.equal(new Set(anvilActivity.map(step => step.id)).size, anvilActivity.length);
+	assert.equal(status().activity.filter(step => step.directiveId === 'deepslate' && step.kind === 'listing-batch').length, 1);
 	assert.equal(status().directiveStatus.deepslate.listed, 1);
 	game.chat('Buyer bought your Deepslate for $ 45K');
 	await game.server.sell.settled();
@@ -258,10 +299,20 @@ test('a directive can use a completed directive allocation when borrowing is ena
 test('checking Your Items counts active and empty slots, skips Locked, and guards the chest click', async t => {
 	const game = await setup(t);
 	const config = configureDirectives(game, { anvils: 2, total: 3, borrow: true, inspect: true });
+	const snapshots = [];
+	const unsubscribe = game.server.sell.subscribe(status => snapshots.push(status));
+	t.after(unsubscribe);
 	await game.server.sell.start({ ...config, id: randomUUID() });
 	const status = () => game.server.sell.snapshot();
 	await waitFor(() => status().phase === 'full' && status().auction?.empty === 0);
 	assert.equal(status().auction.used, 2);
+	const scan = status().activity[0];
+	assert.equal(scan.kind, 'inspect');
+	assert.equal(scan.status, 'completed');
+	assert.ok(snapshots.some(snapshot => snapshot.phase === 'checking-auction'
+		&& snapshot.activity[0]?.id === scan.id && snapshot.activity[0].status === 'working'));
+	assert.ok(snapshots.some(snapshot => snapshot.activity.some(step => step.kind === 'listing-batch'
+		&& step.directiveId === 'anvil' && step.progress?.phase === 'selecting')));
 	assert.equal(status().auction.free, 0);
 	assert.equal(status().directiveStatus.deepslate.occupied, 1);
 	assert.equal(status().directiveStatus.deepslate.listed, 0);
@@ -284,6 +335,61 @@ test('Your Items opens once per listing round and refreshes after a slot wait', 
 	game.purchase('Anvil', '1K');
 	await waitFor(() => status().phase === 'full' && status().listed === 3);
 	assert.deepEqual(commands(), ['ah', 'ah sell 1k', 'ah sell 1k', 'ah', 'ah sell 1k']);
+});
+
+test('successive purchases share one activity even with an upcoming step', () => {
+	const purchase = { directiveId: 'deepslate', status: 'completed' };
+	let activity = appendSellActivity([], 'purchase', purchase);
+	activity = appendSellActivity(activity, 'relist-delay', { status: 'queued' });
+	activity = appendSellActivity(activity, 'purchase', { ...purchase, directiveId: 'anvil' });
+	assert.deepEqual(activity, [
+		{ id: 1, kind: 'purchase', directiveId: null, count: 2, status: 'completed' },
+		{ id: 2, kind: 'relist-delay', status: 'queued' }
+	]);
+	activity = appendSellActivity(activity, 'list', { status: 'completed' });
+	activity = appendSellActivity(activity, 'purchase', purchase);
+	assert.deepEqual(activity.map(step => step.kind), ['purchase', 'list', 'purchase', 'relist-delay']);
+});
+test('refreshing auction slots scans Your Items without starting a sell job', async t => {
+	const game = await setup(t);
+	const remote = createRemote({ baseUrl: game.baseUrl, password: 'foobar' });
+	const { settings, timing } = configureDirectives(game, { total: 3 });
+	const result = await remote.refreshSellAuction({ session: game.state.session, settings, timing });
+	assert.equal(result.refreshingAuction, true);
+	assert.deepEqual(result.activity, [{ id: 1, kind: 'inspect', status: 'working' }]);
+	await game.server.sell.settled();
+	const status = game.server.sell.snapshot();
+	assert.equal(status.phase, 'idle');
+	assert.equal(status.refreshingAuction, false);
+	assert.equal(status.auctionError, '');
+	assert.deepEqual(status.activity, [{ id: 1, kind: 'inspect', status: 'completed' }]);
+	assert.equal(status.auction.used, 1);
+	assert.equal(status.auction.free, 1);
+	assert.deepEqual(game.calls.filter(call => call.body?.action === 'command').map(call => call.body.text), ['ah']);
+	assert.equal(game.state.screen.gameplay, true);
+});
+
+test('refreshing auction slots wakes a waiting sell job with automatic inspection disabled', async t => {
+	const game = await setup(t);
+	const config = configureDirectives(game, { total: 3 });
+	game.setFull(true);
+	const remote = createRemote({ baseUrl: game.baseUrl, password: 'foobar' });
+	await remote.connect();
+	t.after(() => remote.close());
+	const result = await remote.startSell(config);
+	const status = () => game.server.sell.snapshot();
+	await waitFor(() => status().phase === 'full');
+	assert.equal(status().auction.scanned, false);
+	const steps = () => status().activity.filter(step => step.directiveId === 'deepslate');
+	assert.equal(steps().find(step => step.kind === 'listing-batch').status, 'skipped');
+	const wait = steps().find(step => step.kind === 'wait-slot');
+	assert.equal(wait.status, 'working');
+	await remote.refreshSellAuction({ jobId: result.id });
+	await waitFor(() => status().phase === 'full' && status().auction.scanned);
+	assert.equal(status().running, true);
+	assert.equal(status().refreshingAuction, false);
+	assert.deepEqual(steps().find(step => step.id === wait.id), { ...wait, status: 'skipped' });
+	assert.equal(game.calls.filter(call => call.body?.text === 'ah').length, 1);
 });
 
 test('Your Items advances only after a fully unlocked page and handles a title without a page number', async t => {

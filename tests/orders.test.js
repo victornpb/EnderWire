@@ -27,7 +27,18 @@ test('delivered quantity parsing handles compact amounts and skips zero or empty
 
 test('collection selects delivered matching orders, ignores controls and fills only empty inventory slots', async () => {
 	const game = setup(); Object.assign(game.state.inventory[0], { itemId: 'minecraft:pickaxe', name: 'Tool', count: 1 });
-	const result = await runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', sleep: game.sleep });
+	const progress = [];
+	const result = await runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', sleep: game.sleep,
+		onProgress({ stepProgress }) { if (stepProgress) progress.push(stepProgress); }
+	});
+	assert.deepEqual(progress.filter(state => ['orders-taking', 'orders-storing', 'orders-collected'].includes(state.phase)), [
+		{ phase: 'orders-taking', current: 0, total: 35, count: 0 },
+		{ phase: 'orders-storing', current: 0, total: 35, count: 0 },
+		{ phase: 'orders-collected', current: 1, total: 35, count: 64 },
+		{ phase: 'orders-taking', current: 1, total: 35, count: 64 },
+		{ phase: 'orders-storing', current: 1, total: 35, count: 64 },
+		{ phase: 'orders-collected', current: 2, total: 35, count: 128 }
+	]);
 	assert.equal(result.collected, 128); assert.equal(game.state.inventory[0].itemId, 'minecraft:pickaxe');
 	assert.equal(game.state.inventory[1].count, 64); assert.equal(game.state.inventory[2].count, 64);
 	assert.equal(game.state.screen.gameplay, true); assert.equal(game.state.screen.carried.count, 0);

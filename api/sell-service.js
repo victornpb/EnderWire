@@ -1,14 +1,15 @@
 import { isDonutSmp } from '../shared/donutsmp.js';
 import { orderMenus, deliveredOrder } from '../shared/orders.js';
-import { defaultSellTiming, validateSellTiming } from '../shared/sell-timing.js';
+import { defaultSellTiming, sellDelayMs, validateSellTiming } from '../shared/sell-timing.js';
 import { randomUUID } from 'node:crypto';
 import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultAuctionSlots, defaultSellForm, matchesAuctionItem, restoreSellConfig, sameAuctionItem, validateAuctionSlots } from '../shared/auction.js';
 import { runAutoSell } from './auto-sell.js';
-import { runSellDirectives } from './sell-directives.js';
+import { appendSellActivity, auctionSlots, finishSellActivity, inspectAuction, runSellDirectives } from './sell-directives.js';
+import { delay } from '../shared/async.js';
 import { supportsBridge } from '../shared/bridge.js';
 
 export function createSellService({ bridge, channel, preferences, run = runAutoSell, mode = 'sell' }) {
-	let job = { mode, collected: 0, collectionReason: '', id: null, version: 0, running: false, phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '', target: null, form: { ...defaultSellForm }, price: null, timing: { ...defaultSellTiming }, countdown: null };
+	let job = { mode, collected: 0, collectionReason: '', id: null, version: 0, running: false, activity: [], refreshingAuction: false, auctionError: '', phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '', target: null, form: { ...defaultSellForm }, price: null, timing: { ...defaultSellTiming }, countdown: null };
 	const saved = preferences?.read();
 	if (saved) {
 		Object.assign(job, { target: saved.target, form: { ...defaultSellForm, ...saved.form }, timing: saved.timing });
@@ -37,9 +38,34 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 		catch (error) { throw publicError(error.message, 400); }
 		return { price, form: { price: form.price, tax: form.tax, basis: form.basis, stackSize: form.stackSize, autoCollect: form.autoCollect === true, collectStackLimit } };
 	}
+	function connectToGame(initial, activeController) {
+		const session = initial.session;
+		const epoch = initial.controlEpoch;
+		let current = initial;
+		const observers = new Set();
+		function observe(state) {
+			if (state && current && state.session === current.session && state.sequence < current.sequence) return;
+			current = isDonutSmp(state) ? state : null;
+			if (!current) activeController.abort(new Error('Auto sell stopped: DonutSMP connection lost'));
+			for (const observer of [...observers]) observer(current);
+		}
+		const upstream = channel('/events').subscribe(observe);
+		const remote = {
+			async state(signal) { signal?.throwIfAborted(); if (!current) throw new Error('Auto sell stopped: DonutSMP connection lost'); if (current.session !== session || current.controlEpoch !== epoch || !current.enabled) throw new Error('Auto sell stopped: connection or controls changed'); return current; },
+			subscribe(observer) { observers.add(observer); return () => observers.delete(observer); },
+			async action(state, action, fields, signal) {
+				signal?.throwIfAborted();
+				const result = await bridge('/action', 'POST', { ...fields, id: randomUUID(), session: state.session, controlEpoch: state.controlEpoch, revision: state.revision, action });
+				if (result.status >= 400) throw new Error(result.body.error || 'Minecraft action failed');
+				if (result.body.state && result.body.state.session === state.session && current?.session === state.session) observe(result.body.state);
+				return result.body;
+			}
+		};
+		return { remote, sameSession: () => current?.session === session, close() { upstream.close(); observers.clear(); } };
+	}
 	const service = {
 		snapshot,
-		active() { return starting || job.running; },
+		active() { return starting || job.running || job.refreshingAuction; },
 		subscribe(listener) { listeners.add(listener); listener(snapshot()); return () => listeners.delete(listener); },
 		toggle(request) {
 			const directive = activeDirectives?.find(item => item.id === request?.directiveId);
@@ -54,7 +80,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 			if (!request || typeof request.id !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(request.id)) throw publicError('Invalid auto-sell request', 400);
 			const managed = mode === 'sell' && request.directives !== undefined;
 			if (accepted.has(request.id)) { if (job.id === request.id) return snapshot(); throw publicError('Duplicate auto-sell start rejected'); }
-			if (starting || job.running) throw publicError('Auto sell is already running');
+			if (service.active()) throw publicError('An auto-sell action is already running');
 			const restarting = request.restartJobId !== undefined;
 			if (restarting && (mode !== 'sell' || request.restartJobId !== job.id || !['stopped', 'error'].includes(job.phase))) throw publicError('There is no stopped auto-sell job to replace');
 			let timing; let settings;
@@ -135,60 +161,97 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				}
 				if (!initial.body.enabled) throw publicError('Enable controls before starting auto sell');
 				if (attempt !== generation) throw publicError('Auto-sell start was canceled');
-				const configured = directives?.map(({ target, id, slots, enabled, form }) => ({ selection: target, id, slots, enabled, form }));
+				const configured = directives?.map(({ target, id, slots, enabled, form }) => {
+					const previous = job.directives?.find(item => item.id === id && sameAuctionItem(item.selection, target));
+					const icon = initial.body.icons?.[target.iconKey] ?? previous?.icon;
+					return { selection: target, id, slots, enabled, form, icon };
+				});
 				activeDirectives = directives;
 				if (managed && ledger?.session !== initial.body.session) ledger = { session: initial.body.session, cursor: Math.max(0, ...initial.body.chat.map(entry => entry.id)), listings: [] };
 				preferences?.save({ target, form, timing, directives: configured, settings, ledger });
 				controller = new AbortController();
 				const activeController = controller;
-				const session = initial.body.session;
-				const epoch = initial.body.controlEpoch;
-				let current = initial.body;
-				const observers = new Set();
-				function observe(state) {
-					if (state && current && state.session === current.session && state.sequence < current.sequence) return;
-					current = isDonutSmp(state) ? state : null;
-					if (!current) activeController.abort(new Error('Auto sell stopped: DonutSMP connection lost'));
-					for (const observer of [...observers]) observer(current);
-				}
-				const upstream = channel('/events').subscribe(observe);
-				const remote = {
-					async state(signal) { signal?.throwIfAborted(); if (!current) throw new Error('Auto sell stopped: DonutSMP connection lost'); if (current.session !== session || current.controlEpoch !== epoch || !current.enabled) throw new Error('Auto sell stopped: connection or controls changed'); return current; },
-					subscribe(observer) { observers.add(observer); return () => observers.delete(observer); },
-					async action(state, action, fields, signal) {
-						signal?.throwIfAborted();
-						const result = await bridge('/action', 'POST', { ...fields, id: randomUUID(), session: state.session, controlEpoch: state.controlEpoch, revision: state.revision, action });
-						if (result.status >= 400) throw new Error(result.body.error || 'Minecraft action failed');
-						if (result.body.state && result.body.state.session === state.session && current?.session === state.session) observe(result.body.state);
-						return result.body;
-					}
-				};
+				const { remote, sameSession, close } = connectToGame(initial.body, activeController);
 				accepted.add(request.id); if (accepted.size > 2048) accepted.delete(accepted.values().next().value);
-				publish({ mode, collected: resumeFrom?.collected || 0, collectionReason: '', session: initial.body.session, timing, countdown: null, id: request.id, running: true, phase: 'opening', listed: resumeFrom?.listed || 0, remaining: target ? countAuctionStacks(initial.body.inventory, target) : directives.reduce((sum, item) => sum + (item.enabled ? item.remaining : 0), 0), credits: 0, slot: 0, error: '', target, form, price: single?.price ?? null, directives: configured, settings, directiveStatus: resumeFrom?.directiveStatus ?? {}, auction: null, activeDirectiveId: null });
+				publish({ mode, collected: resumeFrom?.collected || 0, collectionReason: '', session: initial.body.session, timing, countdown: null, id: request.id, running: true, phase: mode === 'sell' ? 'preparing' : 'opening', listed: resumeFrom?.listed || 0, remaining: target ? countAuctionStacks(initial.body.inventory, target) : directives.reduce((sum, item) => sum + (item.enabled ? item.remaining : 0), 0), credits: 0, slot: 0, error: '', target, form, price: single?.price ?? null, directives: configured, settings, directiveStatus: resumeFrom?.directiveStatus ?? {}, activity: resumeFrom?.activity ?? [], auction: null, auctionError: '', activeDirectiveId: null, activityDirectiveId: null });
 				const result = snapshot();
 				finished = Promise.resolve().then(async () => {
 					try {
 						const signal = activeController.signal;
 						function onProgress(progress) { if (!signal.aborted) publish(progress); }
-						if (managed) await runSellDirectives({ remote, directives, settings, timing, signal, ledger, events, recoverCarried, run, onProgress });
+						if (managed) await runSellDirectives({ remote, directives, settings, timing, signal, ledger, events, recoverCarried, run, onProgress, activity: job.activity, refreshRequested: () => job.refreshingAuction });
 						else await run({ ...form, initialCollected: resumeFrom?.collected || 0, mode, timing, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target, price: single.price, signal, onProgress });
 					} catch (error) {
-						publish({ phase: error.name === 'AbortError' ? 'stopped' : 'error', error: error.message });
+						const working = job.activity.find(step => step.status === 'working');
+						const finished = working ? finishSellActivity(job.activity, working.id, 'skipped') : job.activity;
+						const activity = finished.map(step => step.status === 'queued' ? { ...step, status: 'skipped' } : step);
+						const stopped = error.name === 'AbortError';
+						publish({
+							phase: stopped ? 'stopped' : 'error', error: error.message,
+							activity: managed ? appendSellActivity(activity, stopped ? 'run-stopped' : 'run-error', { status: 'completed' }) : activity
+						});
 						if (!activeController.signal.aborted) {
 							activeController.abort(error);
-							if (current?.session === session) { try { await bridge('/stop', 'POST', {}); } catch { } }
+							if (sameSession()) { try { await bridge('/stop', 'POST', {}); } catch { } }
 						}
 					} finally {
-						upstream.close(); observers.clear(); activeDirectives = null; publish({ running: false, countdown: null });
-						const lastJob = ['stopped', 'error'].includes(job.phase) ? { id: job.id, version: job.version, session: job.session, phase: job.phase, listed: job.listed, remaining: job.remaining, error: job.error, collected: job.collected, collectionReason: job.collectionReason, directiveStatus: job.directiveStatus } : null;
+						close(); activeDirectives = null; publish({ running: false, countdown: null, refreshingAuction: false });
+						const lastJob = ['stopped', 'error'].includes(job.phase) ? { id: job.id, version: job.version, session: job.session, phase: job.phase, listed: job.listed, remaining: job.remaining, error: job.error, collected: job.collected, collectionReason: job.collectionReason, directiveStatus: job.directiveStatus, activity: job.activity } : null;
 						preferences?.save({ target: job.target, form: job.form, timing: job.timing, directives: job.directives, settings: job.settings, ledger, lastJob });
 					}
 				});
 				return result;
 			} finally { starting = false; }
 		},
+		refreshAuction(request) {
+			if (job.running) {
+				if (!activeDirectives || request?.jobId !== job.id) throw publicError('The active sell job changed');
+				if (!job.refreshingAuction && job.phase !== 'checking-auction') {
+					publish({ refreshingAuction: true, auctionError: '' });
+					events.dispatchEvent(new Event('change'));
+				}
+				return snapshot();
+			}
+			if (request?.jobId !== undefined || starting) throw publicError('The active sell job changed');
+			if (job.refreshingAuction) return snapshot();
+			let total; let timing;
+			try {
+				({ total } = validateAuctionSlots(request?.settings));
+				timing = validateSellTiming(request.timing);
+			} catch (error) { throw publicError(error.message, 400); }
+			controller = new AbortController();
+			const activeController = controller;
+			const { signal } = activeController;
+			const activity = appendSellActivity(job.activity, 'inspect');
+			const scanId = activity.at(-1).id;
+			publish({ refreshingAuction: true, auctionError: '', activity });
+			finished = Promise.resolve().then(async () => {
+				let connection;
+				try {
+					const initial = await bridge('/state', 'GET');
+					signal.throwIfAborted();
+					if (initial.status >= 400) throw new Error(initial.body.error || 'Could not read Minecraft state');
+					if (!isDonutSmp(initial.body) || !initial.body.enabled || initial.body.session !== request.session) throw new Error('Connect to DonutSMP and enable controls before refreshing auction slots');
+					if (!supportsBridge(initial.body, ['container-input', 'command', 'close-screen'])) throw new Error('Bridge API v1 is required to refresh auction slots');
+					connection = connectToGame(initial.body, activeController);
+					const result = await inspectAuction({ remote: connection.remote, timing, signal, paceMenu: () => delay(sellDelayMs(timing, 'menu'), signal) });
+					signal.throwIfAborted();
+					ledger = { session: initial.body.session, listings: result.listings, cursor: result.cursor };
+					publish({ auction: auctionSlots(ledger, total, { scanned: true, empty: result.empty }), activity: finishSellActivity(job.activity, scanId, 'completed') });
+				} catch (error) {
+					publish({
+						activity: finishSellActivity(job.activity, scanId, 'skipped'),
+						...(error.name !== 'AbortError' && { auctionError: error.message })
+					});
+				} finally {
+					connection?.close();
+					publish({ refreshingAuction: false });
+				}
+			});
+			return snapshot();
+		},
 		async resume(request) {
-			if (!request || request.jobId !== job.id || !(job.target || job.directives?.length) || !['stopped', 'error'].includes(job.phase) || starting || job.running) throw publicError('There is no stopped auto-sell job to resume');
+			if (!request || request.jobId !== job.id || !(job.target || job.directives?.length) || !['stopped', 'error'].includes(job.phase) || service.active()) throw publicError('There is no stopped auto-sell job to resume');
 			const previous = snapshot();
 			if (previous.directives) return service.start({ id: request.id, directives: previous.directives, settings: previous.settings, timing: request.timing ?? previous.timing }, previous);
 			return service.start({ id: request.id, selection: { itemId: previous.target.itemId, name: previous.target.name, tooltip: previous.target.tooltip }, form: previous.form, timing: request.timing ?? previous.timing }, previous);

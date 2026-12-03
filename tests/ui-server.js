@@ -7,7 +7,10 @@ import { fixture, framePacket } from './fixture.js';
 
 let state = fixture();
 let ordersGame; let marketGame;
-const auction = { full: false, calls: [] };
+const auction = { full: false, calls: [], playerSlots: null };
+function auctionMenu(title, slots) {
+	Object.assign(state.screen, { title, slots, interactive: true, inventory: false, gameplay: false, generation: state.screen.generation + 1 });
+}
 
 const subscribers = new Map();
 const marketStore = createMarketStore();
@@ -23,17 +26,33 @@ const server = createGateway({ marketStore, password: 'foobar', async bridge(pat
 	if (path === '/action') {
 		auction.calls.push({ ...body, time: Date.now() });
 		if (body.action === 'open-inventory') Object.assign(state.screen, { interactive: true, inventory: true, gameplay: false, generation: state.screen.generation + 1 });
+		if (body.action === 'close-screen' && auction.playerSlots) {
+			Object.assign(state.screen, { title: 'Game', slots: auction.playerSlots });
+			auction.playerSlots = null;
+		}
 		if (body.action === 'close-screen') Object.assign(state.screen, { interactive: false, inventory: true, gameplay: true, generation: state.screen.generation + 1 });
 		if (body.action === 'container-input') {
 			for (const entry of body.expect || []) assert.deepEqual(entry.path.reduce((value, key) => value?.[key], state), entry.value);
-			const click = body.clicks[0]; const sourceIndex = state.screen.slots[click.slot].inventoryIndex;
-			const source = state.inventory[sourceIndex]; const destination = state.inventory[click.button];
-			state.inventory[click.button] = { ...source, index: click.button, hotbarIndex: click.button };
-			state.inventory[sourceIndex] = { ...destination, index: sourceIndex };
+			const click = body.clicks[0];
+			if (auction.playerSlots && state.screen.title === 'Auction House') {
+				assert.equal(click.slot, 0);
+				auctionMenu('Your Items', [
+					{ ...state.inventory[9], slot: 0 },
+					{ slot: 1, itemId: 'minecraft:gray_stained_glass_pane', name: 'List', count: 1, tooltip: ['List', 'Click to sell an item'] }
+				]);
+			} else {
+				const sourceIndex = state.screen.slots[click.slot].inventoryIndex;
+				const source = state.inventory[sourceIndex]; const destination = state.inventory[click.button];
+				state.inventory[click.button] = { ...source, index: click.button, hotbarIndex: click.button };
+				state.inventory[sourceIndex] = { ...destination, index: sourceIndex };
+			}
 		}
 		if (body.action === 'command') {
 			for (const entry of body.expect) assert.deepEqual(entry.path.reduce((value, key) => value?.[key], state), entry.value);
-			if (auction.full) state.chat.push({ id: state.chat.at(-1).id + 1, time: Date.now(), kind: 'system', text: 'You have too many listed items' });
+			if (body.text === 'ah') {
+				auction.playerSlots = state.screen.slots;
+				auctionMenu('Auction House', [{ slot: 0, itemId: 'minecraft:chest', name: 'Your Items', count: 1, fingerprint: 'your-items' }]);
+			} else if (auction.full) state.chat.push({ id: state.chat.at(-1).id + 1, time: Date.now(), kind: 'system', text: 'You have too many listed items' });
 			else { Object.assign(state.inventory[state.player.selectedSlot], { count: 0, fingerprint: 'empty', name: '', itemId: 'minecraft:air' }); state.chat.push({ id: state.chat.at(-1).id + 1, time: Date.now(), kind: 'system', text: 'You listed 64 Deepslate for $ 45K (+$ 900 tax)' }); }
 		}
 	}
@@ -58,7 +77,7 @@ server.on('request', async (request, response) => {
 	if (request.method === 'POST') {
 		const chunks = []; for await (const chunk of request) chunks.push(chunk);
 		const body = JSON.parse(Buffer.concat(chunks));
-		if (body.state) { await server.dispatch('stop', {}); await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]); ordersGame = null; marketGame = null; state = body.state; auction.calls.length = 0; }
+		if (body.state) { await server.dispatch('stop', {}); await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]); ordersGame = null; marketGame = null; state = body.state; auction.calls.length = 0; auction.playerSlots = null; }
 		if (body.marketRows) marketStore.add(body.marketRows);
 		if (body.marketMode) marketGame = createMarketGame({ state });
 		if (body.ordersMode) ordersGame = createOrderGame({ state, delivered: body.delivered ?? 128 });

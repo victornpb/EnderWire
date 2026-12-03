@@ -10,7 +10,10 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 	const slotsToFill = Math.min(slotLimit || emptySlots, emptySlots);
 	const tried = new Set();
 	function isEmptySlot(item) { return item.index >= 0 && item.index < 36 && !item.count; }
-	function progress(phase) { onProgress({ phase, collected }); }
+	function progress(phase) {
+		const stepProgress = { phase, current: filledSlots, total: slotsToFill, count: collected };
+		onProgress({ phase, collected, stepProgress });
+	}
 	function guards(state, item) {
 		return [expectValue(['screen', 'generation'], state.screen.generation), expectValue(['screen', 'title'], state.screen.title), expectValue(['screen', 'carried', 'count'], 0), expectValue(['screen', 'slots', item.slot, 'itemId'], item.itemId), expectValue(['screen', 'slots', item.slot, 'name'], item.name)];
 	}

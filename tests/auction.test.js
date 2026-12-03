@@ -85,13 +85,13 @@ test('exact system chat formats are recognized and player chat is ignored', () =
 test('fills empty hotbar slots before selling, then refills and preserves unrelated items', async () => {
 	const game = simulation(Array.from({ length: 11 }, (_, index) => 9 + index));
 	Object.assign(game.state.inventory[0], { itemId: 'minecraft:pickaxe', name: 'Pickaxe', count: 1, fingerprint: 'tool' });
-	const result = await runAutoSell({ remote: game.remote, target: stack, price: 45000, sleep: game.sleep, random: () => 0.5 });
+	const result = await runAutoSell({ remote: game.remote, target: stack, price: 45000, hotbarMode: 'empty', sleep: game.sleep, random: () => 0.5 });
 	assert.equal(result.listed, 11);
 	const firstSale = game.calls.findIndex(call => call.action === 'command');
 	assert.deepEqual(game.calls.slice(0, firstSale).filter(call => call.action === 'container-input').map(call => call.clicks[0].button), [1, 2, 3, 4, 5, 6, 7, 8]);
 	assert.deepEqual(game.calls.filter(call => call.action === 'command').map(call => call.slot), [1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3]);
 	assert.equal(game.state.inventory.filter(item => item.fingerprint === 'tool').length, 1);
-	assert.ok(game.delays.every(ms => [138, 325, 950].includes(ms))); assert.equal(game.listeners.size, 0);
+	assert.ok(game.delays.every(ms => [500, 625, 1750].includes(ms))); assert.equal(game.listeners.size, 0);
 });
 
 test('whole-stack matching excludes partial stacks and different tooltip details', async () => {
@@ -262,6 +262,17 @@ test('a hotbar containing only matching stacks never opens inventory', async () 
 	assert.equal(game.calls.some(call => ['open-inventory', 'container-input', 'close-screen'].includes(call.action)), false);
 });
 
+test('a managed hotbar round yields when the auction becomes full after a confirmed listing', async () => {
+	const game = simulation([0, 1], ({ sold, slot, chat }) => {
+		sold(slot);
+		chat('You have too many listed items');
+	});
+	const result = await runAutoSell({ remote: game.remote, target: stack, price: 45000, listingLimit: 2, sleep: game.sleep });
+	assert.deepEqual(result, { listed: 1, collected: 0, full: true });
+	assert.equal(game.calls.filter(call => call.action === 'command').length, 1);
+	assert.equal(game.state.inventory[1].count, 64);
+});
+
 test('timing settings validate each delay and jitter without coercion', () => {
 	for (const value of [null, {}, { ...defaultSellTiming, actionMs: -1 }, { ...defaultSellTiming, listingJitterMs: 0.5 }, { ...defaultSellTiming, purchaseMs: '3000' }, { ...defaultSellTiming, responseTimeoutMs: 0 }, { ...defaultSellTiming, extra: 1 }]) assert.throws(() => validateSellTiming(value));
 	assert.deepEqual(validateSellTiming(defaultSellTiming), defaultSellTiming);
@@ -370,11 +381,13 @@ test('bulk combining sends one native click per action and applies the configure
 	for (const [index, count] of [[9, 50], [10, 25]]) Object.assign(game.state.inventory[index], stack, { count, fingerprint: 'deepslate-' + count });
 	const timing = { ...defaultSellTiming, actionMs: 75, actionJitterMs: 0 };
 	const delays = [];
-	await runAutoSell({ remote: game.remote, target: stack, price: 45000, timing, sleep(ms) { delays.push({ ms, action: game.calls.at(-1) }); } });
+	const progress = [];
+	await runAutoSell({ remote: game.remote, target: stack, price: 45000, timing, onProgress({ stepProgress }) { if (stepProgress) progress.push(stepProgress); }, sleep(ms) { delays.push({ ms, action: game.calls.at(-1) }); } });
 	const native = delays.filter(entry => entry.action.action === 'container-input');
 	assert.equal(native.filter(entry => entry.action.clicks[0].input === 'PICKUP').length, 3);
 	assert.ok(native.every(entry => entry.action.clicks.length === 1 && entry.ms === 75));
 	assert.equal(game.state.screen.carried.count, 0);
+	assert.deepEqual(progress, [{ current: 1, total: 3 }, { current: 2, total: 3 }, { current: 3, total: 3 }]);
 });
 
 test('a cosmetic value update cannot invalidate an inventory move', async () => {

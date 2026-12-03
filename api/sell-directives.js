@@ -4,7 +4,7 @@ import { delay } from '../shared/async.js';
 import { auctionPage } from '../shared/market.js';
 import { sellDelayMs } from '../shared/sell-timing.js';
 
-async function inspectAuction({ remote, timing, signal, paceMenu }) {
+export async function inspectAuction({ remote, timing, signal, paceMenu }) {
 	const emptySlot = item => item.itemId === 'minecraft:gray_stained_glass_pane' && item.name === 'List' && item.tooltip.includes('Click to sell an item');
 	const lockedSlot = item => item.itemId === 'minecraft:red_stained_glass_pane' && item.name === 'Locked';
 	const personalChest = screen => screen.slots.find(item => !item.playerInventory && item.itemId === 'minecraft:chest' && item.name === 'Your Items');
@@ -96,7 +96,42 @@ async function inspectAuction({ remote, timing, signal, paceMenu }) {
 	return { listings, cursor, empty };
 }
 
-export async function runSellDirectives({ remote, directives, settings, timing, signal, ledger, events, onProgress, run, recoverCarried }) {
+export function auctionSlots(ledger, total, { full = false, scanned = false, empty = null } = {}) {
+	const { session, listings } = ledger;
+	const used = listings.length;
+	const free = full ? 0 : Math.max(0, Math.min(total - used, empty ?? Infinity));
+	return { session, total, used, free, full, scanned, empty, items: listings.map(({ itemId, name, tooltip, count, iconKey, price }) => ({ itemId, name, tooltip, count, iconKey, price })) };
+}
+
+export function appendSellActivity(activity, kind, fields = {}) {
+	const status = fields.status ?? 'working';
+	const firstQueued = activity.findIndex(entry => entry.status === 'queued');
+	const index = status === 'queued' || firstQueued === -1 ? activity.length : firstQueued;
+	const previous = index > 0 ? activity[index - 1] : null;
+	if (kind === 'purchase' && previous?.kind === 'purchase') {
+		const directiveId = previous.directiveId === fields.directiveId ? previous.directiveId : null;
+		return activity.map((entry, position) => position === index - 1
+			? { ...entry, directiveId, count: (entry.count ?? 1) + 1 } : entry);
+	}
+	const id = Math.max(0, ...activity.map(entry => entry.id)) + 1;
+	const step = { id, kind, ...fields, status };
+	return [...activity.slice(0, index), step, ...activity.slice(index)].slice(-40);
+}
+
+export function finishSellActivity(activity, id, status) {
+	return activity.map(entry => {
+		if (entry.id !== id) return entry;
+		if (entry.kind === 'stage-hotbar') {
+			const { progress, ...record } = entry;
+			return { ...record, status };
+		}
+		if (!['collect', 'listing-batch'].includes(entry.kind) || !entry.progress) return { ...entry, status };
+		const { phase, slot, assembly, ...progress } = entry.progress;
+		return { ...entry, status, progress };
+	});
+}
+
+export async function runSellDirectives({ remote, directives, settings, timing, signal, ledger, events, onProgress, run, recoverCarried, activity = [], refreshRequested = () => false }) {
 	let changed = 0;
 	const wake = new Set();
 	function notify() { changed++; for (const listener of wake) listener(); }
@@ -107,6 +142,12 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	let waitingForSlots = false;
 	let refreshAfterPurchase = false;
 	let active = null;
+	let purchasedDirective = null;
+	let step = null;
+	const listingSteps = {
+		opening: 'inventory-open', closing: 'inventory-close', combining: 'stage-hotbar', packing: 'stage-hotbar',
+		selecting: 'listing-batch', listing: 'listing-batch', awaiting: 'listing-batch'
+	};
 	let scanned = false;
 	let auctionEmpty = null;
 	function freeSlots() { return Math.max(0, Math.min(settings.total - ledger.listings.length, auctionEmpty ?? Infinity)); }
@@ -114,14 +155,49 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	function unfilledAllocations() {
 		return directives.reduce((sum, item) => sum + (item.enabled && item.phase !== 'complete' ? Math.max(0, item.slots - occupied(item)) : 0), 0);
 	}
+	function finishStep(status = step?.kind === 'wait-slot' || (step?.kind === 'listing-batch' && !step.progress?.current)
+		? 'skipped' : 'completed') {
+		if (!step) return;
+		activity = finishSellActivity(activity, step.id, status);
+		step = null;
+	}
+	const upcomingSteps = {
+		'inventory-open': ['stage-hotbar', 'listing-batch'],
+		'stage-hotbar': ['inventory-close', 'listing-batch'],
+		'inventory-close': ['listing-batch'],
+		'wait-slot': timing.purchaseMs || timing.purchaseJitterMs ? ['relist-delay'] : [],
+		'relist-delay': [settings.inspect ? 'inspect' : 'listing-batch']
+	};
+	function advanceStep(item, kind) {
+		const directiveId = item?.id ?? null;
+		if (step && step.directiveId === directiveId && step.kind === kind) return;
+		finishStep();
+		const planned = activity.filter(entry => entry.status === 'queued' && entry.directiveId === directiveId);
+		function getStep(kind, status) {
+			const queued = planned.find(entry => entry.kind === kind);
+			if (queued) return { ...queued, status };
+			const target = kind === 'listing-batch' && item ? { name: item.target.name, count: item.target.count, price: item.price }
+				: kind === 'collect' ? { name: item.target.name } : {};
+			activity = appendSellActivity(activity, kind, { directiveId, status, ...target });
+			return activity.findLast(entry => entry.kind === kind && entry.status === status && entry.directiveId === directiveId);
+		}
+		step = kind ? getStep(kind, 'working') : null;
+		const nextKinds = kind === 'inspect' && item?.remaining ? ['listing-batch']
+			: kind === 'relist-delay' && !item ? [] : upcomingSteps[kind] ?? [];
+		const upcoming = nextKinds.map(next => getStep(next, 'queued'));
+		const selected = new Set([step?.id, ...upcoming.map(entry => entry.id)]);
+		const previous = activity.filter(entry => !selected.has(entry.id))
+			.map(entry => entry.status === 'queued' ? { ...entry, status: 'skipped' } : entry);
+		activity = [...previous, ...(step ? [step] : []), ...upcoming].slice(-40);
+	}
 	function progress(phase, fields = {}) {
 		onProgress({
-			phase, activeDirectiveId: active?.id ?? null, countdown: null, ...fields,
+			phase, activeDirectiveId: active?.id ?? null, activityDirectiveId: step?.directiveId ?? null, activity, countdown: null, ...fields,
 			listed: directives.reduce((sum, item) => sum + item.listed, 0),
 			collected: directives.reduce((sum, item) => sum + item.collected, 0),
 			remaining: directives.reduce((sum, item) => sum + (item.enabled ? item.remaining : 0), 0),
 			directiveStatus: Object.fromEntries(directives.map(item => [item.id, { phase: item.phase, reason: item.reason, listed: item.listed, remaining: item.remaining, collected: item.collected, occupied: occupied(item) }])),
-			auction: { used: ledger.listings.length, free: full ? 0 : freeSlots(), full, scanned, empty: auctionEmpty, items: ledger.listings.map(({ name, count, iconKey, price }) => ({ name, count, iconKey, price })) }
+			auction: auctionSlots(ledger, settings.total, { full, scanned, empty: auctionEmpty })
 		});
 	}
 	async function paceAuctionMenu() {
@@ -142,16 +218,24 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			try { amount = parsePrice(sale.price); } catch { }
 			const priced = amount === undefined ? [] : candidates.filter(item => [item.price, item.buyerPrice, item.compactBuyerPrice].includes(amount));
 			const equivalent = priced.length ? priced : candidates.filter(item => item.price === null);
-			const match = equivalent[0];
-			if (match && equivalent.every(item => sameAuctionItem(item, match))) {
+			const candidate = equivalent[0];
+			const match = candidate && equivalent.every(item => sameAuctionItem(item, candidate)) ? candidate : null;
+			if (match) {
 				ledger.listings.splice(ledger.listings.indexOf(match), 1);
 				if (auctionEmpty !== null) auctionEmpty++;
 			}
-			if (waitingForSlots && (match || full || settings.inspect)) {
+			const owners = match
+				? directives.filter(item => sameAuctionItem(match, item.target))
+				: !candidates.length && (full || settings.inspect) ? directives.filter(item => item.target.name === sale.name) : [];
+			const owner = owners.length === 1 ? owners[0] : null;
+			if (waitingForSlots && (candidate || full || settings.inspect)) {
+				if (step?.kind === 'wait-slot') finishStep('completed');
+				if (owner) purchasedDirective = owner;
 				full = false;
 				refreshAfterPurchase = settings.inspect;
 				retryAt = Math.max(retryAt, Date.now() + sellDelayMs(timing, 'purchase'));
 			}
+			if (owner) activity = appendSellActivity(activity, 'purchase', { directiveId: owner.id, status: 'completed' });
 		}
 	}
 	function wait(version) {
@@ -176,20 +260,30 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				if (item.enabled && item.phase !== 'complete' && !item.remaining && !item.form.autoCollect) item.phase = 'complete';
 			}
 			const pending = directives.filter(item => item.enabled && item.phase !== 'complete');
-			if (!pending.length) { progress('complete'); return; }
+			const manualRefresh = refreshRequested();
+			if (!pending.length && (!manualRefresh || recoverCarried)) {
+				advanceStep();
+				activity = appendSellActivity(activity, 'run-complete', { status: 'completed' });
+				progress('complete');
+				return;
+			}
 			const waitMs = retryAt - Date.now();
 			if (waitMs > 0) {
+				const waiting = pending.includes(purchasedDirective) ? purchasedDirective : pending[0];
+				advanceStep(waiting, 'relist-delay');
 				progress('waiting-slots', { countdown: { kind: 'purchase', endsAt: retryAt, durationMs: waitMs } });
 				await delay(waitMs, signal);
 				continue;
 			}
+			purchasedDirective = null;
 			const room = !full && freeSlots() > 0;
 			const reserved = unfilledAllocations();
 			const next = (recoverCarried && pending.find(item => sameAuctionItem(state.screen.carried, item.target)))
 				|| pending.find(item => !item.remaining && item.form.autoCollect)
 				|| (room && (pending.find(item => occupied(item) < item.slots)
 				|| (settings.borrow && freeSlots() > reserved ? pending[0] : null)));
-			if (settings.inspect && !recoverCarried && (!scanned || refreshAfterPurchase || (waitingForSlots && next?.remaining))) {
+			if (!recoverCarried && (manualRefresh || settings.inspect && (!scanned || refreshAfterPurchase || (waitingForSlots && next?.remaining)))) {
+				advanceStep(next ?? pending[0], 'inspect');
 				progress('checking-auction');
 				const snapshot = await inspectAuction({ remote, timing, signal, paceMenu: paceAuctionMenu });
 				ledger.listings = snapshot.listings;
@@ -199,6 +293,8 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				full = false;
 				waitingForSlots = false;
 				refreshAfterPurchase = false;
+				finishStep();
+				progress('checking-auction', { refreshingAuction: false });
 				continue;
 			}
 			if (!next) {
@@ -207,28 +303,49 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				const version = changed;
 				const latest = await remote.state(signal);
 				if (latest.chat.some(entry => entry.id > ledger.cursor)) continue;
+				advanceStep(pending[0], 'wait-slot');
 				progress(room ? 'waiting-slots' : 'full');
 				await wait(version);
 				continue;
 			}
 			if (next.remaining && room) waitingForSlots = false;
 			active = next;
+			const ownSlots = Math.max(0, next.slots - occupied(next));
+			const spareSlots = settings.borrow ? Math.max(0, freeSlots() - reserved) : 0;
+			const hotbar = state.inventory.filter(slot => slot.index < 9);
+			const ready = hotbar.filter(slot => slot.count === next.target.count && sameAuctionItem(slot, next.target)).length;
+			const hotbarSlots = settings.hotbarMode === 'swap' ? hotbar.length : ready + hotbar.filter(slot => !slot.count).length;
+			// Use already prepared stacks first. Stage at most one hotbar per round.
+			const batchLimit = recoverCarried ? 1 : Math.max(1, Math.min(ready || hotbarSlots, freeSlots(), ownSlots + spareSlots, next.remaining || Infinity));
+			const initialListed = next.listed;
 			const result = await run({
-				remote, target: next.target, price: next.price, signal, timing, listingLimit: 1,
+				remote, target: next.target, price: next.price, signal, timing, listingLimit: batchLimit,
 				autoCollect: next.form.autoCollect, collectStackLimit: next.form.collectStackLimit, hotbarMode: settings.hotbarMode,
-				recoverCarried, initialListed: next.listed, initialCollected: next.collected,
-				canList: () => next.enabled && room && !(recoverCarried && settings.inspect) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),
+				recoverCarried, initialListed, initialCollected: next.collected,
+				canList: () => next.enabled && room && freeSlots() > 0 && !refreshRequested() && !(recoverCarried && settings.inspect) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),
 				onListed() {
 					const { itemId, name, count, tooltip, iconKey } = next.target;
 					const buyerPrice = Math.min(1_000_000_000_000, Math.round(next.price * (1 + next.form.tax / 100)));
 					ledger.listings.push({ itemId, name, count, tooltip, iconKey, price: next.price, buyerPrice, compactBuyerPrice: parsePrice(formatAuctionPrice(buyerPrice)) });
 					if (auctionEmpty !== null) auctionEmpty--;
 				},
-				onProgress({ phase, listed, collected, remaining, completionReason, collectionReason, ...fields }) {
+				onProgress({ phase, listed, collected, remaining, completionReason, collectionReason, stepProgress, slot, ...fields }) {
+					advanceStep(next, phase.startsWith('orders-') ? 'collect' : listingSteps[phase]);
+					if (step?.kind === 'listing-batch') {
+						step = { ...step, progress: { current: listed - initialListed, total: batchLimit, phase, slot } };
+						activity = activity.map(entry => entry.id === step.id ? step : entry);
+					} else if (step?.kind === 'stage-hotbar') {
+						step = { ...step, progress: { phase, slot, assembly: stepProgress ?? step.progress?.assembly } };
+						activity = activity.map(entry => entry.id === step.id ? step : entry);
+					} else if (step?.kind === 'collect' && stepProgress) {
+						step = { ...step, progress: stepProgress };
+						activity = activity.map(entry => entry.id === step.id ? step : entry);
+					}
 					Object.assign(next, { phase, listed, collected, remaining, reason: completionReason || collectionReason });
-					progress(phase === 'complete' ? 'opening' : phase, fields);
+					progress(phase === 'complete' ? 'preparing' : phase, { ...fields, slot });
 				}
 			});
+			finishStep();
 			recoverCarried = false;
 			active = null;
 			if (result.full) { full = true; waitingForSlots = true; }

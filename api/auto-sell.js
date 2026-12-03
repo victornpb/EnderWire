@@ -27,10 +27,10 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 	let version = 0;
 	let failure;
 	let remaining = 0;
-	let phase = 'opening';
+	let phase = 'preparing';
 	const wake = new Set();
 	let currentSlot = 0;
-	function progress(next, slot = currentSlot, countdown = null) { phase = next; currentSlot = slot; onProgress({ phase, slot, listed, remaining, credits: credits.length, countdown, collected, collectionReason, completionReason }); }
+	function progress(next, slot = currentSlot, countdown = null, stepProgress) { phase = next; currentSlot = slot; onProgress({ phase, slot, listed, remaining, credits: credits.length, countdown, collected, collectionReason, completionReason, stepProgress }); }
 	function canUseHotbarSlot(item) { return hotbarMode === 'swap' || !item.count || matchesAuctionStack(item, target); }
 	function saleInventory(state) { return state.inventory.filter(item => item.index >= 9 || canUseHotbarSlot(item)); }
 	function countRemaining(state) { return countAuctionStacks(saleInventory(state), target); }
@@ -126,8 +126,8 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 			progress('combining');
 			const plan = await planStackAssembly(saleInventory(state), target, { signal });
 			if (!plan) return false;
-			for (const step of plan) {
-				progress('combining', step.index);
+			for (const [index, step] of plan.entries()) {
+				progress('combining', step.index, null, { current: index + 1, total: plan.length });
 				state = await read();
 				const item = state.inventory[step.index]; const carried = state.screen.carried;
 				if (item.count !== step.countBefore || carried.count !== step.cursorBefore || (item.count && !sameAuctionItem(item, target)) || (carried.count && !sameAuctionItem(carried, target))) throw new Error('Items changed while following the stack plan');
@@ -181,7 +181,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		}
 	}
 	async function collect() {
-		const result = await collectOrders({ target, read, dispatch, waitFor, signal, paceAction: () => waitDelay('action', duration('action')), returnForSale: mode === 'sell', slotLimit: mode === 'sell' ? collectStackLimit : 0, onProgress(value) { collected = value.collected + collectedBefore; progress(value.phase); } });
+		const result = await collectOrders({ target, read, dispatch, waitFor, signal, paceAction: () => waitDelay('action', duration('action')), returnForSale: mode === 'sell', slotLimit: mode === 'sell' ? collectStackLimit : 0, onProgress(value) { collected = value.collected + collectedBefore; progress(value.phase, currentSlot, null, value.stepProgress); } });
 		collectionReason = result.reason;
 		return result;
 	}
@@ -203,7 +203,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 			state = await read();
 		}
 		if (mode === 'collect') { await collect(); progress('complete'); return { listed, collected }; }
-		progress('opening');
+		progress('preparing');
 		if (state.screen.interactive && !state.screen.inventory) await dispatch('close-screen');
 		batches: while (true) {
 			state = await read();
@@ -215,10 +215,10 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 			}
 			if (!remaining) { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
 			if (!canList()) return { listed, collected };
-			if (preparedCount(state) < Math.min(hotbarCapacity(state), remaining, listingLimit - listed + initialListed)) {
-				progress('opening');
+			if (!preparedCount(state)) {
 				if (!state.screen.interactive) {
 					if (state.paused) await dispatch('resume-game');
+					progress('opening');
 					await dispatch('open-inventory');
 				}
 				await waitFor(next => {
@@ -228,8 +228,10 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 				await prepareHotbar();
 			}
 			state = await read();
-			if (state.screen.interactive) await dispatch('close-screen');
-			else if (state.paused) await dispatch('resume-game');
+			if (state.screen.interactive) {
+				progress('closing');
+				await dispatch('close-screen');
+			} else if (state.paused) await dispatch('resume-game');
 			await waitFor(next => next.screen.gameplay && !next.screen.carried.count, timing.responseTimeoutMs, 'Gameplay did not resume before the timeout.');
 			for (let slot = 0; slot < 9; slot++) {
 				state = await read(); game(state);
@@ -239,6 +241,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 					if (!remaining) { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
 					if (!matchesAuctionStack(state.inventory.find(item => item.index === slot), target)) break;
 					if (!canList()) return { listed, collected };
+					if (blocked && listingLimit !== Infinity) return { listed, collected, full: true };
 					if (blocked && !credits.length) {
 						progress('full', slot);
 						await waitFor(next => { game(next); return credits.length > 0 || remaining === 0 || !matchesAuctionStack(next.inventory.find(item => item.index === slot), target); }, null);
@@ -281,7 +284,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 					}
 					if (fullSerial === serial) { blocked = false; credits = []; }
 					listed++; onListed(); progress('listing', slot);
-					if (listed - initialListed >= listingLimit) return { listed, collected, full: blocked };
+					if (listed - initialListed >= listingLimit || (listingLimit !== Infinity && blocked)) return { listed, collected, full: blocked };
 					break;
 				}
 			}

@@ -96,16 +96,17 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 			if (sell.active() || orders.active()) return { status: 409, body: { error: 'Stop the current inventory job before searching the market.' } };
 			return { status: 200, body: await market.start(body) };
 		}
-		if (market.active() && ['sell-start', 'sell-resume', 'orders-collect', 'orders-resume'].includes(method)) return { status: 409, body: { error: 'Stop the market search before starting an inventory job.' } };
+		if (market.active() && ['sell-start', 'sell-resume', 'sell-refresh', 'orders-collect', 'orders-resume'].includes(method)) return { status: 409, body: { error: 'Stop the market search before starting an inventory job.' } };
 		if (method === 'orders-status') return { status: 200, body: orders.snapshot() };
 		if (['orders-collect', 'orders-resume'].includes(method)) {
 			if (sell.active()) return { status: 409, body: { error: 'Stop auto sell before starting a separate order collection.' } };
 			return { status: 200, body: await (method === 'orders-collect' ? orders.start(body) : orders.resume(body)) };
 		}
-		if (orders.active() && ['sell-start', 'sell-resume'].includes(method)) return { status: 409, body: { error: 'Stop order collection before starting auto sell.' } };
+		if (orders.active() && ['sell-start', 'sell-resume', 'sell-refresh'].includes(method)) return { status: 409, body: { error: 'Stop order collection before starting auto sell.' } };
 		if (method === 'sell-status') return { status: 200, body: sell.snapshot() };
 		if (method === 'sell-resume') return { status: 200, body: await sell.resume(body) };
 		if (method === 'sell-start') return { status: 200, body: await sell.start(body) };
+		if (method === 'sell-refresh') return { status: 200, body: sell.refreshAuction(body) };
 		if (method === 'sell-toggle') return { status: 200, body: sell.toggle(body) };
 		if (method === 'stop') { sell.cancel(); orders.cancel(); market.cancel(); }
 		const releasingInput = body?.action === 'input' && Array.isArray(body.controls) && body.controls.length === 0
@@ -217,6 +218,7 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 				const endpoints = { '/api/journal': ['GET', 'journal'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
 				if (url.pathname === '/api/touch-layouts') endpoints['/api/touch-layouts'] = request.method === 'POST' ? ['POST', 'save-touch-layout'] : ['GET', 'touch-layouts'];
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
+				if (url.pathname === '/api/sell/refresh') endpoints['/api/sell/refresh'] = ['POST', 'sell-refresh'];
 				if (url.pathname === '/api/sell/toggle') endpoints['/api/sell/toggle'] = ['POST', 'sell-toggle'];
 				if (url.pathname === '/api/orders' && request.method === 'POST') endpoints['/api/orders'] = ['POST', 'orders-collect'];
 				if (url.pathname === '/api/market' && request.method === 'POST') endpoints['/api/market'] = ['POST', 'market-start'];

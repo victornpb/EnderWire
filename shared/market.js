@@ -2,6 +2,10 @@ export const auctionSorts = Object.freeze([{ id: 'lowest-price', label: 'Lowest 
 
 export const marketSorts = Object.freeze(['unit-price', 'total-price', 'quantity', 'observed-at']);
 
+export function marketVariantKey({ itemId, name, details }) {
+	return JSON.stringify([itemId, name, details]);
+}
+
 export function validateMarketForm(form) {
 	auctionSearchText(form?.query);
 	if (!Number.isInteger(form.pages) || form.pages < 1 || form.pages > 100) throw new Error('Pages must be an integer from 1 to 100');

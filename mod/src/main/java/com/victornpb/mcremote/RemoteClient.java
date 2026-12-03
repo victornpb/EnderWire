@@ -15,9 +15,12 @@ import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.components.ChatComponent.ChatMethod;
+import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -55,6 +58,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.lwjgl.sdl.SDLKeycode.SDLK_RETURN;
+import static org.lwjgl.sdl.SDLScancode.SDL_SCANCODE_RETURN;
 
 public final class RemoteClient implements ClientModInitializer {
 	private static final Gson JSON = new Gson();
@@ -641,6 +647,8 @@ public final class RemoteClient implements ClientModInitializer {
 				var slots = new java.util.ArrayList<Integer>();
 				var buttons = new java.util.ArrayList<Integer>();
 				var inputs = new java.util.ArrayList<ContainerInput>();
+				var dragSlots = new java.util.HashSet<Integer>();
+				int dragType = -1;
 				// Validate the complete batch before invoking any native method.
 				for (var element : raw.getAsJsonArray()) {
 					if (!element.isJsonObject()) throw new IllegalArgumentException("Invalid container input");
@@ -658,7 +666,38 @@ public final class RemoteClient implements ClientModInitializer {
 						case QUICK_CRAFT -> button <= 10 && AbstractContainerMenu.getQuickcraftHeader(button) <= 2 && AbstractContainerMenu.getQuickcraftType(button) <= 2;
 					};
 					if (!valid) throw new IllegalArgumentException("Invalid button for native container input");
+					if (input == ContainerInput.QUICK_CRAFT) {
+						int stage = AbstractContainerMenu.getQuickcraftHeader(button);
+						int type = AbstractContainerMenu.getQuickcraftType(button);
+						if (inputs.isEmpty() && stage == 0 && slot == -999 && !menu.getCarried().isEmpty()
+								&& (type != 2 || currentPlayer.isCreative())) {
+							dragType = type;
+						} else if (dragType != type || stage == 0 || stage == 1 && (slot < 0 || !dragSlots.add(slot))
+								|| stage == 2 && (slot != -999 || dragSlots.isEmpty() || inputs.size() != raw.getAsJsonArray().size() - 1)) {
+							throw new IllegalArgumentException("Invalid quick-craft sequence");
+						}
+					} else if (dragType >= 0 || slot == -999 && (input != ContainerInput.PICKUP || menu.getCarried().isEmpty())) {
+						throw new IllegalArgumentException("Invalid container click sequence");
+					}
 					slots.add(slot); buttons.add(button); inputs.add(input);
+				}
+				if (dragType >= 0 && AbstractContainerMenu.getQuickcraftHeader(buttons.getLast()) != 2) throw new IllegalArgumentException("Incomplete quick-craft sequence");
+				if (dragType >= 0) {
+					var carried = menu.getCarried();
+					int accepted = 0;
+					for (int index = 1; index < slots.size() - 1;) {
+						var target = menu.getSlot(slots.get(index));
+						if (AbstractContainerMenu.canItemQuickReplace(target, carried, true) && target.mayPlace(carried)
+								&& menu.canDragTo(target) && (dragType == 2 || carried.getCount() > accepted)) {
+							accepted++;
+							index++;
+						} else {
+							slots.remove(index);
+							buttons.remove(index);
+							inputs.remove(index);
+						}
+					}
+					if (accepted == 0) break;
 				}
 				for (int index = 0; index < slots.size(); index++) {
 					if (currentPlayer.containerMenu != menu || client.gui.screen() != handled) break;
@@ -674,19 +713,27 @@ public final class RemoteClient implements ClientModInitializer {
 				net.minecraft.client.KeyMapping.click(InputConstants.getKey(found.saveString()));
 			}
 			case "chat", "command" -> {
+				if (client.gui.screen() != null) throw new IllegalArgumentException("Close the current screen before sending chat or commands");
 				String text = string(request, "text");
-				if (text.isBlank() || text.length() > 256 || text.chars().anyMatch(character -> character < 32 || character == 127 || character == 167)) throw new IllegalArgumentException("Text must be 1-256 characters without control codes");
-				if (action.equals("command")) {
-					if (text.startsWith("/")) throw new IllegalArgumentException("Command text must omit the leading slash");
-					client.getConnection().sendCommand(text);
-				} else {
-					if (text.startsWith("/")) throw new IllegalArgumentException("Use the command action for slash commands");
-					client.getConnection().sendChat(text);
-				}
+				boolean command = action.equals("command");
+				int maxLength = command ? 255 : 256;
+				if (text.isBlank() || text.length() > maxLength || text.chars().anyMatch(character -> character < 32 || character == 127 || character == 167)) throw new IllegalArgumentException("Invalid chat or command text");
+				if (text.stripLeading().startsWith("/")) throw new IllegalArgumentException(command ? "Command text must omit the leading slash" : "Use the command action for slash commands");
+				client.gui.openChatScreen(command ? ChatMethod.COMMAND : ChatMethod.MESSAGE);
+				if (!(client.gui.screen() instanceof ChatScreen chat)) throw new IllegalArgumentException("Chat is unavailable");
+				chat.insertText(command ? "/" + text : text, true);
+				chat.keyPressed(new KeyEvent(SDL_SCANCODE_RETURN, SDLK_RETURN, 0));
+				if (client.gui.screen() == chat) throw new IllegalArgumentException("The chat screen did not submit the text");
 			}
 			case "open-inventory" -> {
-				if ((client.gui.screen() != null && !client.gui.screen().isPauseScreen()) || menu != currentPlayer.inventoryMenu) throw new IllegalArgumentException("Close the current screen first");
-				client.gui.setScreen(new InventoryScreen(currentPlayer));
+				if (client.gui.screen() != null || menu != currentPlayer.inventoryMenu) throw new IllegalArgumentException("Close the current screen first");
+				if (client.gameMode == null) throw new IllegalArgumentException("Inventory is unavailable");
+				if (client.gameMode.isServerControlledInventory()) {
+					currentPlayer.sendOpenInventory();
+				} else {
+					client.getTutorial().onOpenInventory();
+					client.gui.setScreen(new InventoryScreen(currentPlayer));
+				}
 			}
 			case "pause-game" -> {
 				if (client.gui.screen() != null) throw new IllegalArgumentException("Close the current screen before pausing");
@@ -697,10 +744,17 @@ public final class RemoteClient implements ClientModInitializer {
 				client.gui.setScreen(null);
 			}
 			case "close-screen" -> {
-				if (!(client.gui.screen() instanceof AbstractContainerScreen<?>)) throw new IllegalArgumentException("No container screen is open");
-				currentPlayer.closeContainer();
+				if (!(client.gui.screen() instanceof AbstractContainerScreen<?> handled)) throw new IllegalArgumentException("No container screen is open");
+				handled.onClose();
 			}
-			case "select-hotbar" -> currentPlayer.getInventory().setSelectedSlot(integer(request, "slot", 0, 8));
+			case "select-hotbar" -> {
+				if (client.gui.screen() != null) throw new IllegalArgumentException("Close the current screen before selecting a hotbar slot");
+				if (currentPlayer.isSpectator()) throw new IllegalArgumentException("Hotbar selection is unavailable in spectator mode");
+				if (currentPlayer.hasInfiniteMaterials() && (client.options.keyLoadHotbarActivator.isDown() || client.options.keySaveHotbarActivator.isDown())) {
+					throw new IllegalArgumentException("Release the creative hotbar modifier before selecting a slot");
+				}
+				currentPlayer.getInventory().setSelectedSlot(integer(request, "slot", 0, 8));
+			}
 			case "press-button" -> {
 				if (!(client.gui.screen() instanceof AbstractContainerScreen<?>)) throw new IllegalArgumentException("No container screen is open");
 				int index = integer(request, "button", 0, client.gui.screen().children().size() - 1);

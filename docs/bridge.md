@@ -57,12 +57,12 @@ Without `expect`, ordinary actions require the full reviewed revision. Hotbar se
 
 | Action | Fields and behavior |
 | --- | --- |
-| `chat` | `text`, without a leading slash; normal client chat |
-| `command` | `text`, without a leading slash; normal client command |
-| `open-inventory` | Open player inventory when no conflicting menu is open |
+| `chat` | `text` up to 256 characters without a leading slash. Opens and submits native chat from gameplay. |
+| `command` | `text` up to 255 characters without a leading slash. Opens and submits native command entry from gameplay. |
+| `open-inventory` | Open player inventory from gameplay. |
 | `close-screen` | Close the current container through the player client |
 | `pause-game` / `resume-game` | Open/close the native pause menu |
-| `select-hotbar` | `slot`: integer 0-8 |
+| `select-hotbar` | `slot`: integer 0-8. Requires gameplay outside spectator mode. |
 | `press-button` | `button`: child index; `label`: exact visible text |
 | `container-input` | `clicks`: 0-128 native `{slot, button, input}` records |
 | `key-press` | `binding`: a registered, bound key ID, in game view |

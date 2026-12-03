@@ -5,6 +5,23 @@ import { createInputController } from '../app/src/remote.js';
 const state = { connected: true, enabled: true, session: 'session', controlEpoch: 1 };
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+test('native keyboard forwarding requires a tracked press for repeat and release', async t => {
+	const calls = [];
+	const input = createInputController({ remote: { async input(snapshot, fields) { calls.push(...(fields.keyboard ?? [])); } }, getState: () => state });
+	t.after(() => input.close());
+	const key = action => input.key({ scan: 26, action, modifiers: 0, text: action ? 'w' : '' });
+	key(-1);
+	key(0);
+	assert.deepEqual(calls, []);
+	key(1);
+	key(1);
+	key(-1);
+	key(0);
+	key(-1);
+	await pause(20);
+	assert.deepEqual(calls.map(event => event.action), [1, -1, 0]);
+});
+
 test('releasing a held control sends a newer empty update after an in-flight request', async () => {
 	const calls = [];
 	let resolveFirst;

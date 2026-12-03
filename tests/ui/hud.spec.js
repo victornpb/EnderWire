@@ -7,6 +7,7 @@ test.beforeEach(async ({ page }) => {
 	const offhand = state.inventoryTop.find(item => item.role === 'offhand');
 	Object.assign(offhand, state.inventory[0], { role: 'offhand', index: 45, slot: 45, x: 77, y: 62 });
 	delete offhand.hotbarIndex;
+	state.screen.gameplay = true; state.screen.interactive = false;
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
 	await page.route('**/api/action', route => { const body = route.request().postDataJSON(); if (body.action === 'select-hotbar') state.player.selectedSlot = body.slot; return route.fulfill({ json: { ok: true, state, changes: [] } }); });
 	await page.goto('/');

@@ -1,10 +1,10 @@
-import { auctionPage, auctionSorts, readAuctionListing } from '../shared/market.js';
+import { auctionPage, auctionSorts, marketVariantKey, readAuctionListing } from '../shared/market.js';
 import { createHash, randomUUID } from 'node:crypto';
 
 export function parseMarketListing(item, { scanId, page, observedAt, iconUrl = '' }) {
 	const listing = readAuctionListing(item);
 	if (!listing) return null;
-	const variant = createHash('sha256').update(JSON.stringify([item.itemId, item.name, listing.details])).digest('hex');
+	const variant = createHash('sha256').update(marketVariantKey({ ...listing, itemId: item.itemId, name: item.name })).digest('hex');
 	return { schema: 1, id: randomUUID(), scanId, observedAt, page, slot: item.slot, itemId: item.itemId, name: item.name, ...listing, tooltip: [...item.tooltip], ...(item.tooltipRich?.length ? { tooltipRich: item.tooltipRich } : {}), variant, stackKey: item.stackKey || '', fingerprint: item.fingerprint, iconUrl };
 }
 

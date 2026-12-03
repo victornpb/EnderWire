@@ -25,9 +25,9 @@ final class RemoteInput {
 
 	void update(Minecraft client, String controller, long sequence, Set<String> requested, int leaseMs, double yaw, double pitch, List<KeyboardEvent> keyboard) {
 		if (sequence <= sequences.getOrDefault(controller, -1L)) throw new IllegalArgumentException("Outdated input update");
+		if ((!held.isEmpty() || !heldKeys.isEmpty()) && System.nanoTime() >= expiresAt) release(client);
 		if ((!held.isEmpty() || !heldKeys.isEmpty()) && !owner.equals(controller)) {
-			if (System.nanoTime() < expiresAt) throw new IllegalArgumentException("Another controller is holding game input");
-			release(client);
+			throw new IllegalArgumentException("Another controller is holding game input");
 		}
 		if (client.gui.screen() != null && (!requested.isEmpty() || yaw != 0 || pitch != 0)) {
 			if (keyboard == null) throw new IllegalArgumentException("Resume the game and close its menus before controlling the world");
@@ -55,8 +55,10 @@ final class RemoteInput {
 			long window = client.getWindow().handle();
 			for (var event : keyboard) {
 				if (event.scan() != 0) {
-					if (event.action() == 0) heldKeys.remove(event.scan());
-					else heldKeys.add(event.scan());
+					boolean down = heldKeys.contains(event.scan());
+					if (event.action() == 1 ? down : !down) continue;
+					if (event.action() == 1) heldKeys.add(event.scan());
+					else if (event.action() == 0) heldKeys.remove(event.scan());
 					int keycode = SDLKeyboard.SDL_GetKeyFromScancode(event.scan(), (short) 0, true);
 					client.keyboardHandler.keyPress(window, event.action(), new KeyEvent(event.scan(), keycode, event.modifiers()));
 				}

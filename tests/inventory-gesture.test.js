@@ -19,7 +19,13 @@ test('Node translates desktop gestures to native inputs and exact snapshot guard
 	assert.equal(prepareAction({ ...gesture, shift: true }).clicks[0].input, 'QUICK_MOVE');
 	assert.equal(prepareAction({ ...gesture, carriedCount: 16, doubleClick: true }).clicks[0].input, 'PICKUP_ALL');
 	assert.deepEqual(prepareAction({ ...gesture, path: [{ slot: -1 }] }).clicks, []);
-	assert.equal(prepareAction({ ...gesture, path: [{ slot: -999 }] }).clicks[0].slot, -999);
+	assert.deepEqual(prepareAction({ ...gesture, path: [{ slot: -999 }] }).clicks, []);
+	assert.equal(prepareAction({ ...gesture, carriedCount: 1, path: [{ slot: -999 }] }).clicks[0].slot, -999);
+});
+
+test('a drag after a recent click distributes instead of collecting all matching items', () => {
+	const result = prepareAction({ ...gesture, carriedCount: 16, doubleClick: true, path: [3, 4].map(slot => ({ slot, fingerprint: 'stack' })) });
+	assert.deepEqual(result.clicks.map(click => click.input), ['QUICK_CRAFT', 'QUICK_CRAFT', 'QUICK_CRAFT', 'QUICK_CRAFT']);
 });
 
 test('drag distributes with native quick-craft start, unique additions and finish', () => {

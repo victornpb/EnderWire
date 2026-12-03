@@ -99,6 +99,20 @@ test('Sell keeps a compact inventory above the form and help in a dismissible in
 
 test('Node keeps selling across refresh and restores its full-house wait', async ({ page }) => {
 	test.setTimeout(30000);
+	await page.getByText('Sell settings', { exact: true }).click();
+	for (const [label, base, extra] of [
+		['Open / close inventory', '1000', '1500'],
+		['Item moves / hotbar selection', '250', '500'],
+		['Between listings', '250', '750'],
+		['After a purchase', '30000', '90000']
+	]) {
+		await expect(page.getByLabel(label + ' base delay', { exact: true })).toHaveValue(base);
+		await expect(page.getByLabel(label + ' random extra', { exact: true })).toHaveValue(extra);
+	}
+	await expect(page.getByLabel('Confirmation timeout', { exact: true })).toHaveValue('10000');
+	await page.getByLabel('After a purchase base delay', { exact: true }).fill('250');
+	await page.getByLabel('After a purchase random extra', { exact: true }).fill('0');
+	await page.getByText('Sell settings', { exact: true }).click();
 	await page.request.post('/__fixture', { data: { full: true } });
 	await page.getByRole('button', { name: /^Start (auto sell|new run)$/ }).click();
 	await expect(page.locator('.sell-status')).toContainText('Auction house full', { timeout: 15000 });
@@ -183,6 +197,8 @@ test('editing a stopped sale offers a new run and starts it with the edited pric
 test('custom purchase delay counts down across refresh before a replacement listing', async ({ page }) => {
 	await expect(page.getByLabel('Open / close inventory base delay', { exact: true })).toBeHidden();
 	await page.getByText('Sell settings', { exact: true }).click();
+	await page.getByLabel('Open / close inventory base delay', { exact: true }).fill('0');
+	await page.getByLabel('Open / close inventory random extra', { exact: true }).fill('0');
 	await page.getByLabel('Item moves / hotbar selection base delay', { exact: true }).fill('50');
 	await page.getByLabel('Item moves / hotbar selection random extra', { exact: true }).fill('0');
 	await page.getByLabel('Between listings base delay', { exact: true }).fill('50');

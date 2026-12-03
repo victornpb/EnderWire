@@ -1,8 +1,26 @@
 import { test, expect } from '@playwright/test';
 import { fixture } from '../fixture.js';
 
+test('chat and commands keep their draft while a Minecraft container is open', async ({ page, request }) => {
+	const state = fixture(); state.enabled = true;
+	await request.post('/__fixture', { data: { state } });
+	await page.goto('/');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await page.getByRole('button', { name: 'Chat', exact: true }).click();
+	const view = page.locator('.chat-view');
+	const input = view.getByLabel('Message or slash command');
+	for (const draft of ['Keep this message', '/example']) {
+		await input.fill(draft);
+		await view.getByRole('button', { name: 'Send', exact: true }).click();
+		await expect(page.getByText('Close the current Minecraft screen or resume the game first.')).toBeVisible();
+		await expect(input).toHaveValue(draft);
+	}
+});
+
 test('docked chat keeps message history, filters and sending across full chat and refresh', async ({ page, request }) => {
 	const state = fixture(); state.enabled = true;
+	state.screen.gameplay = true; state.screen.interactive = false;
 	state.chat = Array.from({ length: 30 }, (_, index) => ({ id: index + 1, time: Date.now(), kind: 'chat', text: `History message ${index + 1}` }));
 	await request.post('/__fixture', { data: { state, full: false } });
 	await page.goto('/');

@@ -28,7 +28,7 @@ function time(value) { return new Date(value).toLocaleTimeString([], { hour: '2-
 .message.event.error { color: var(--error); }
 .message.event.warning { color: var(--accent); }
 .source { border: 1px solid var(--line); padding-inline: var(--gap-xs); margin-right: var(--gap-sm); font-size: var(--status-size); }
-.chat-log { height: var(--chat-height); overflow-y: auto; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: var(--gap-sm); padding: var(--gap-sm) 0; }
+.chat-log { height: var(--chat-height); overflow-y: auto; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: var(--gap-sm); padding: var(--gap-sm) 0; font-size: var(--chat-log-size); }
 .chat-log.compact { height: var(--compact-chat-height); font-size: var(--chat-preview-size); }
 .message { white-space: pre-wrap; text-shadow: 1px 1px #000; }
 .message time { color: var(--muted); font-size: 10px; margin-right: var(--gap-sm); }

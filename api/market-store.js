@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
 import { marketDistributions } from '../shared/market-distribution.js';
 import { summarizeMarket } from '../shared/market-analysis.js';
-import { marketMatches } from '../shared/market.js';
+import { marketMatches, marketVariantKey } from '../shared/market.js';
 
 export function createMarketStore(directory) {
 	const memory = []; let latest = null; let itemIcons = {}; const cachedIconUrls = new Map();
@@ -49,6 +49,17 @@ export function createMarketStore(directory) {
 		},
 		readIcon(hash) { if (!directory || !/^[a-f0-9]{64}$/.test(hash)) return null; const file = join(directory, 'icons', hash + '.png'); return existsSync(file) ? readFileSync(file) : null; },
 		async catalog(request) {
+			if (request?.variants !== undefined) {
+				if (!Array.isArray(request.variants) || request.variants.length > 45 || request.variants.some(key => typeof key !== 'string' || !key)) throw new Error('Invalid market variants');
+				const variants = new Set(request.variants);
+				const rows = [];
+				for await (const row of records()) if (variants.has(marketVariantKey(row))) rows.push(row);
+				return { stats: summarizeMarket(rows).map(group => {
+					const median = group.current.median;
+					const previous = group.scans.at(-2)?.median;
+					return { key: marketVariantKey(group), median, change: previous ? median / previous - 1 : null };
+				}) };
+			}
 			if (!request || typeof request.query !== 'string' || typeof request.search !== 'string' || request.search.length > 100 || !Number.isSafeInteger(request.from) || request.from < 0 || !Number.isSafeInteger(request.to) || request.to < request.from) throw new Error('Invalid catalog filters');
 			const search = request.search.trim().toLowerCase(); const rows = []; const observedIcons = new Map(Object.entries(itemIcons));
 			for await (const row of records()) if (row.observedAt >= request.from && row.observedAt <= request.to) { rows.push(row); if (row.iconUrl) observedIcons.set(row.itemId, row.iconUrl); }

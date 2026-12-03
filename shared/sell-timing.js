@@ -1,4 +1,4 @@
-export const defaultSellTiming = Object.freeze({ menuMs: 800, menuJitterMs: 300, actionMs: 100, actionJitterMs: 75, listingMs: 250, listingJitterMs: 150, purchaseMs: 3000, purchaseJitterMs: 2000, responseTimeoutMs: 10000 });
+export const defaultSellTiming = Object.freeze({ menuMs: 1000, menuJitterMs: 1500, actionMs: 250, actionJitterMs: 500, listingMs: 250, listingJitterMs: 750, purchaseMs: 30000, purchaseJitterMs: 90000, responseTimeoutMs: 10000 });
 
 export function validateSellTiming(timing) {
 	if (!timing || typeof timing !== 'object' || Array.isArray(timing) || Object.keys(timing).length !== Object.keys(defaultSellTiming).length) throw new Error('Invalid sell timing settings');

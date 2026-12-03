@@ -40,13 +40,13 @@ test('the item inspector swaps directly with numbered hotbar slots', async ({ pa
 
 test('Interact explains disabled controls and closed inventory without shifting the board', async ({ page }) => {
 	const state = fixture(); state.enabled = false;
-	state.screen.interactive = false; state.screen.inventory = false;
+	state.screen.interactive = false; state.screen.inventory = false; state.screen.gameplay = true;
 	const calls = [];
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
 	await page.route('**/api/enable', route => { state.enabled = true; return route.fulfill({ json: { ok: true, state } }); });
 	await page.route('**/api/action', route => {
 		const body = route.request().postDataJSON(); calls.push(body);
-		if (body.action === 'open-inventory') { state.screen.interactive = true; state.screen.inventory = true; state.screen.generation++; }
+		if (body.action === 'open-inventory') { state.screen.interactive = true; state.screen.inventory = true; state.screen.gameplay = false; state.screen.generation++; }
 		return route.fulfill({ json: { ok: true, state, changes: [] } });
 	});
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
@@ -213,6 +213,7 @@ test('inventory has a close button and Escape cancels the carried item through m
 
 test('hotbar selection is immediate and never emits an attack input', async ({ page }) => {
 	const state = fixture(); state.enabled = true;
+	state.screen.gameplay = true; state.screen.interactive = false;
 	const calls = [];
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
 	await page.route('**/api/action', route => { const action = route.request().postDataJSON(); calls.push(action); state.player.selectedSlot = action.slot; return route.fulfill({ json: { ok: true, state } }); });

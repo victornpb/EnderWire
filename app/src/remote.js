@@ -145,8 +145,12 @@ export function createInputController({ remote, getState, hasKeyboardCapture = (
 		key(event) {
 			if (closed) return;
 			bindSession();
-			if (event.action === 0) heldKeys.delete(event.scan);
-			else if (event.scan) heldKeys.add(event.scan);
+			if (event.scan) {
+				const down = heldKeys.has(event.scan);
+				if (event.action === 1 ? down : !down) return;
+				if (event.action === 1) heldKeys.add(event.scan);
+				else if (event.action === 0) heldKeys.delete(event.scan);
+			}
 			keyboard.push(event);
 			dirty = true;
 			void send();
@@ -200,7 +204,8 @@ export function validateSteps(steps) {
 			if (step.mode === 'swap' && (!Number.isInteger(step.hotbarSlot) || step.hotbarSlot < 0 || step.hotbarSlot > 8)) throw new Error('swap needs hotbarSlot from 0 to 8');
 		}
 		if (['chat', 'command'].includes(step.action)) {
-			if (typeof step.text !== 'string' || !step.text.trim() || step.text.length > 256 || /[\x00-\x1f\x7f\u00a7]/.test(step.text) || step.text.startsWith('/')) throw new Error('Text must be 1-256 characters without control codes or a leading slash');
+			const maxLength = step.action === 'command' ? 255 : 256;
+			if (typeof step.text !== 'string' || !step.text.trim() || step.text.length > maxLength || /[\x00-\x1f\x7f\u00a7]/.test(step.text) || step.text.trimStart().startsWith('/')) throw new Error('Text must be 1-' + maxLength + ' characters without control codes or a leading slash');
 		}
 		if (step.action === 'select-hotbar' && (!Number.isInteger(step.slot) || step.slot < 0 || step.slot > 8)) throw new Error('Hotbar slot must be an integer from 0 to 8');
 		if (step.action === 'press-button') {

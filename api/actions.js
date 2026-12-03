@@ -36,9 +36,9 @@ export function prepareAction(request) {
 	const button = request.button === 'left' ? 0 : 1;
 	const first = path[0];
 	let clicks;
-	if (first === -1) clicks = [];
+	if (first === -1 || first === -999 && !request.carriedCount) clicks = [];
 	else if (request.shift && first >= 0) clicks = [{ slot: first, button, input: 'QUICK_MOVE' }];
-	else if (request.doubleClick && request.carriedCount > 0 && button === 0 && first >= 0) clicks = [{ slot: first, button, input: 'PICKUP_ALL' }];
+	else if (request.doubleClick && path.length === 1 && request.carriedCount > 0 && button === 0 && first >= 0) clicks = [{ slot: first, button, input: 'PICKUP_ALL' }];
 	else {
 		const slots = [...new Set(path.filter(slot => slot >= 0))];
 		if (!request.carriedCount || path.length === 1 || !slots.length) clicks = [{ slot: first, button, input: 'PICKUP' }];

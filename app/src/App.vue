@@ -56,7 +56,7 @@
 					</div>
 					<div class="feedback-slot">
 						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'disconnected' }" role="status" aria-label="Inventory interaction status"><span>Interaction unavailable: reconnect to the client first.</span></div>
-						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'running' }" role="status" aria-label="Inventory interaction status"><span>Interaction unavailable while a script or auto sell is running.</span><button class="game-button compact-button stop-button" @click="stop">Stop</button></div>
+						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'running' }" role="status" aria-label="Inventory interaction status"><span>Interaction unavailable while an automated task is running.</span><button class="game-button compact-button stop-button" @click="stop">Stop</button></div>
 						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'disabled' }" role="status" aria-label="Inventory interaction status"><span>Controls are disabled. Enable controls to interact with items.</span><button class="game-button compact-button" :disabled="ui.busy" @click="enable">Enable controls</button></div>
 						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'outdated' }" role="status" aria-label="Inventory interaction status"><span>Update the mod to use Interact mode.</span></div>
 						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'closed' }" role="status" aria-label="Inventory interaction status">Inventory is closed.</div>
@@ -76,7 +76,6 @@
 					<p class="board-help"><span v-if="ui.mode === 'interact'">Interact: left/right click, drag stacks, Shift-click, and double-click. Hover a slot and press 1-9 to swap, or Q to drop (Ctrl+Q for a stack).</span><span v-else-if="ui.mode === 'inspect'">Select an item to inspect it. Double-click for a left click; right-click for a right click.</span><span v-else-if="ui.mode === 'left'">Left-click mode: select a source, then a destination to move items.</span><span v-else-if="ui.mode === 'right'">Right-click mode: split a stack or place one item.</span><span v-else>Shift-click mode: transfer a stack between inventories.</span></p>
 				</template>
 				<section v-else-if="ui.tab === 'chat'" class="dark-panel chat-view"><div class="panel-heading"><h1>Live chat</h1><span>Latest 200 entries</span><ChatFilters :filters="ui.chatFilters" @filter="setChatFilter" /></div><ChatLog :messages="ui.journal.entries" :filters="ui.chatFilters" /><form class="composer" @submit.prevent="sendMessage"><label class="sr-only" for="chat-text">Message or slash command</label><input id="chat-text" v-model="ui.message" maxlength="256" placeholder="Message or /command" :disabled="!canAct" autocomplete="off"><button class="game-button" :disabled="!canAct || !ui.message.trim()">Send</button></form></section>
-				<section v-else-if="ui.tab === 'scripts'" class="dark-panel script-view"><div class="panel-heading"><h1>Scripts</h1><span v-if="ui.running">Step {{ ui.progress }} / {{ ui.total }}</span></div><p>Use "Copy script step" on a slot to capture its exact item and tooltip.</p><label for="script">Sequence JSON</label><textarea id="script" v-model="ui.script" spellcheck="false" rows="16" :disabled="ui.running"></textarea><button v-if="!ui.running" class="game-button" :disabled="!canAct" @click="reviewScript">Review sequence</button><button v-else class="game-button stop-button" @click="stop">Stop sequence</button></section>
 			</section>
 			<aside v-if="hasSidebar" class="side-view">
 				<section v-if="ui.selected && boardView" class="item-inspector dark-panel">
@@ -84,7 +83,7 @@
 					<div class="selected-item"><img v-if="icons[ui.selected.iconKey]" :src="icons[ui.selected.iconKey]" alt=""><div><h3 v-if="ui.selected.count > 0">{{ ui.selected.name }}</h3><h3 v-else>Empty slot</h3><p>Count: {{ ui.selected.count }}</p></div></div>
 					<div class="minecraft-tooltip"><TooltipLines :item="ui.selected" /></div>
 					<p v-if="selectionStale" class="error">This slot changed. Select it again before acting.</p>
-					<div v-if="selectedSlot !== undefined" class="item-actions"><button class="game-button" :disabled="!canClick" @click="clickSelected('left')">Left click</button><button class="game-button" :disabled="!canClick" @click="clickSelected('right')">Right click</button><button class="game-button" :disabled="!canClick" @click="clickSelected('quick-move')">Shift click</button><button class="game-button" :disabled="!canClick || !ui.selected.count || !updated" @click="clickSelected('drop-one')">Drop one</button><button class="game-button stop-button" :disabled="!canClick || !ui.selected.count || !updated" @click="ui.confirmDrop = true">Drop stack</button><button class="game-button" :disabled="!canClick" @click="copyStep">Copy script step</button></div>
+					<div v-if="selectedSlot !== undefined" class="item-actions"><button class="game-button" :disabled="!canClick" @click="clickSelected('left')">Left click</button><button class="game-button" :disabled="!canClick" @click="clickSelected('right')">Right click</button><button class="game-button" :disabled="!canClick" @click="clickSelected('quick-move')">Shift click</button><button class="game-button" :disabled="!canClick || !ui.selected.count || !updated" @click="clickSelected('drop-one')">Drop one</button><button class="game-button stop-button" :disabled="!canClick || !ui.selected.count || !updated" @click="ui.confirmDrop = true">Drop stack</button></div>
 					<div v-if="ui.confirmDrop" class="drop-confirm"><p>Drop the entire selected stack?</p><button class="game-button stop-button" :disabled="!canClick" @click="dropStack">Drop {{ ui.selected.count }} items</button><button class="game-button" @click="ui.confirmDrop = false">Cancel</button></div>
 					<div v-if="selectedSlot !== undefined" class="hotbar-swap" role="group" aria-labelledby="hotbar-swap-label">
 						<span id="hotbar-swap-label">Swap with hotbar</span>
@@ -109,7 +108,6 @@
 		</div>
 		<div v-if="ui.tab !== 'chat' && !dockExpanded && ui.chatFilters.chat" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in ui.chatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>
 		<PlayerHud v-if="ui.state.player && ui.state.protocolVersion >= 7 && !ui.dock.hudCollapsed" :player="ui.state.player" :items="hotbar" :icons="icons" :offhand="offhand" :enabled="canHoldInput && ui.state.screen?.gameplay === true" :status-mode="ui.dock.statusMode" @select="selectHotbar" />
-		<dialog ref="review-dialog" class="dark-panel review-dialog" aria-labelledby="review-title" @cancel="ui.review = null"><h2 id="review-title">Run this sequence?</h2><p>These steps act in your current Minecraft session.</p><pre>{{ ui.review }}</pre><div class="dialog-actions"><button class="game-button" @click="closeReview">Cancel</button><button class="game-button" :disabled="!canAct" @click="runScript">Run sequence</button></div></dialog>
 		<Teleport to="body"><div v-if="boardView && ui.mode === 'interact' && ui.state.screen?.carried.count" class="carried-cursor" :style="{ left: ui.pointerX + 'px', top: ui.pointerY + 'px' }"><img v-if="icons[ui.state.screen.carried.iconKey]" :src="icons[ui.state.screen.carried.iconKey]" alt=""><span>{{ ui.state.screen.carried.count }}</span></div></Teleport>
 		<div class="body-overlay"><div v-if="ui.state.screen?.carried.count && boardView" class="cursor-strip" role="status"><img v-if="icons[ui.state.screen.carried.iconKey]" :src="icons[ui.state.screen.carried.iconKey]" alt=""><strong>On cursor: {{ ui.state.screen.carried.name }} x{{ ui.state.screen.carried.count }}</strong><button class="game-button" :disabled="!canHoldInput" @click="closeMenu">Cancel / close (Esc)</button></div></div>
 	</main>
@@ -139,19 +137,17 @@ import { marketPeriodBounds } from '../../shared/market-period.js';
 import { defaultSellTiming } from '../../shared/sell-timing.js';
 import { defaultAuctionSlots, defaultSellForm, restoreSellConfig } from '../../shared/auction.js';
 import { createRequestId } from './request-id.js';
-import { createRemote, validateSteps } from './remote.js';
+import { createRemote } from './remote.js';
 import { createContainerController } from './container.js';
 
 const appName = __APP_NAME__;
 const appTagline = __APP_TAGLINE__;
 document.title = appName;
-const reviewDialog = useTemplateRef('review-dialog');
 const worldControls = useTemplateRef('world-controls');
 const donutTabs = [{ id: 'buy', label: 'Buy Auction' }, { id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }, { id: 'market', label: 'Market' }];
-const tabs = [{ id: 'world', label: 'Control' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP', icon: 'market' }, { id: 'chat', label: 'Chat' }, { id: 'scripts', label: 'Scripts' }];
+const tabs = [{ id: 'world', label: 'Control' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP', icon: 'market' }, { id: 'chat', label: 'Chat' }];
 const modes = [{ id: 'interact', label: 'Interact' }, { id: 'inspect', label: 'Inspect' }, { id: 'left', label: 'Left click' }, { id: 'right', label: 'Right click' }, { id: 'quick-move', label: 'Shift click' }];
-const ui = reactive({ password: '', remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: false, pipFloating: false, donutTab: 'sell', lastView: 'inventory', mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined, script: JSON.stringify([{ action: 'open-inventory' }, { action: 'wait', ms: 1000 }], null, '\t'), review: null, running: false, progress: 0, total: 0 });
-let controller;
+const ui = reactive({ password: '', remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: false, pipFloating: false, donutTab: 'sell', lastView: 'inventory', mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
 try {
@@ -309,7 +305,7 @@ const inventoryOpen = computed(() => Boolean(ui.state.screen?.interactive && ui.
 const containerOpen = computed(() => Boolean(ui.state.screen?.interactive && !ui.state.screen.inventory));
 const hasSidebar = computed(() => Boolean(ui.selected && boardView.value));
 const updated = computed(() => ui.state.protocolVersion >= 2);
-const isRunning = computed(() => ui.running || ui.sell.running || ui.orders.run.running || ui.market.run.running || ui.market.watchlistRun.running);
+const isRunning = computed(() => ui.sell.running || ui.orders.run.running || ui.market.run.running || ui.market.watchlistRun.running);
 const canAct = computed(() => Boolean(ui.state.connected && ui.state.enabled && !ui.offline && !ui.busy && !ui.desktopBusy && !isRunning.value));
 const canLaunchSell = computed(() => Boolean(ui.state.connected && !ui.offline && !ui.busy && !ui.desktopBusy && !isRunning.value));
 const interactionBlock = computed(() => {
@@ -532,7 +528,7 @@ async function connect(restore = false) {
 			if (!response.ok) throw new Error((await response.json()).error);
 		}
 		const remote = createRemote({});
-		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onJournal(value) { ui.journal = value; }, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); controller?.abort(); desktop?.cancel(); ui.gesture = null; } } });
+		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onJournal(value) { ui.journal = value; }, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
 		ui.remote = markRaw(remote);
 		desktop = createContainerController({ remote, getState: () => ui.state, setState: applyState, onBusy: busy => { ui.desktopBusy = busy; }, onError: message => { ui.error = message; ui.gesture = null; } });
 		ui.password = '';
@@ -550,9 +546,7 @@ async function enable() {
 }
 async function stop() {
 	if (ui.market.watchlistRun.running) { watchlistGeneration++; if (marketJobWaiter) { marketJobWaiter.resolve({ ...ui.market.run, running: false, phase: 'stopped' }); marketJobWaiter = undefined; } }
-	controller?.abort();
 	desktop?.cancel(); ui.gesture = null;
-	closeReview();
 	ui.state = { ...ui.state, enabled: false };
 	ui.notice = '';
 	try { await ui.remote.stop(); }
@@ -666,7 +660,7 @@ function endGesture(event) {
 function cancelGesture() { ui.gesture = null; }
 function containerKey(event) {
 	if (event.defaultPrevented || document.querySelector(':popover-open, dialog:modal') || event.target instanceof Element && event.target.closest('[data-local-keys]')) return;
-	if (event.code === 'Escape' && ui.state.screen?.interactive && ui.review === null) { event.preventDefault(); void closeMenu(); return; }
+	if (event.code === 'Escape' && ui.state.screen?.interactive) { event.preventDefault(); void closeMenu(); return; }
 	if (ui.mode !== 'interact' || !canNative.value || !boardView.value || event.repeat || event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
 	const target = event.target instanceof Element ? event.target.closest('[data-menu-slot]') : null;
 	const slot = target?.matches(':focus-visible') ? Number(target.dataset.menuSlot) : ui.hoveredSlot;
@@ -676,26 +670,6 @@ function containerKey(event) {
 	const fields = { generation: ui.state.screen.generation, shift: event.shiftKey, control: event.ctrlKey, path: [{ slot, fingerprint: item.fingerprint }], key: event.code === 'KeyQ' ? 'drop' : 'hotbar' };
 	if (fields.key === 'hotbar') fields.hotbarSlot = Number(event.code.slice(5)) - 1;
 	desktop.enqueue(fields);
-}
-async function copyStep() {
-	const item = ui.selected;
-	const step = { action: 'click-slot', screen: ui.state.screen.title, slot: item.slot, mode: 'left', expect: { itemId: item.itemId, name: item.name, count: item.count, tooltip: item.tooltip } };
-	try { await navigator.clipboard.writeText(JSON.stringify(step, null, '\t')); ui.notice = 'Script step copied.'; }
-	catch { ui.script = JSON.stringify([step], null, '\t'); changeTab('scripts'); ui.notice = 'Script step placed in the editor.'; }
-}
-async function reviewScript() {
-	try { const steps = JSON.parse(ui.script); validateSteps(steps); ui.review = JSON.stringify(steps, null, '\t'); await nextTick(); reviewDialog.value.showModal(); }
-	catch (error) { ui.error = error.message; }
-}
-function closeReview() { ui.review = null; reviewDialog.value?.close(); }
-async function runScript() {
-	const steps = JSON.parse(ui.review);
-	closeReview(); ui.running = true; ui.error = ''; ui.notice = ''; controller = new AbortController();
-	try {
-		await ui.remote.run(steps, { signal: controller.signal, onProgress: (index, total) => { ui.progress = Math.min(index + 1, total); ui.total = total; } });
-		ui.notice = 'Sequence completed.';
-	} catch (error) { if (!controller.signal.aborted) ui.error = error.message; }
-	finally { ui.running = false; }
 }
 onMounted(async () => {
 	window.addEventListener('resize', resizeViewport);
@@ -709,7 +683,7 @@ onMounted(async () => {
 	} catch { }
 	finally { ui.connecting = false; }
 });
-onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('popstate', restoreTab); clearInterval(chatTimer); ui.remote?.close(); controller?.abort(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
+onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('popstate', restoreTab); clearInterval(chatTimer); ui.remote?.close(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
 </script>
 
 <style>
@@ -870,7 +844,7 @@ img { image-rendering: pixelated; }
 .swap-slots { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: var(--gap-xs); }
 .swap-slots .game-button { min-width: 0; padding-inline: 0; }
 .drop-confirm { padding: var(--gap-sm); border: 1px solid var(--error); margin-top: var(--gap-sm); display: grid; gap: var(--gap-sm); }
-.chat-view, .script-view { display: flex; flex-direction: column; gap: var(--gap); }
+.chat-view { display: flex; flex-direction: column; gap: var(--gap); }
 .message-bar { display: flex; align-items: center; justify-content: space-between; padding: var(--gap-sm); background: var(--input); border: 1px solid var(--line); margin-bottom: var(--gap-sm); font-size: var(--control-label-size); }
 .chat-overlay { position: fixed; z-index: var(--status-layer); right: var(--gap-sm); top: calc(var(--gap-sm) + env(safe-area-inset-top)); max-height: var(--chat-toast-height); overflow: hidden; width: min(var(--chat-overlay-width), calc(100vw - 2 * var(--gap-sm))); display: flex; flex-direction: column; align-items: stretch; gap: var(--gap-xs); pointer-events: none; }
 .chat-toast { max-width: 100%; border: 1px solid var(--line); padding: var(--gap-xs) var(--gap-sm); background: var(--chat-overlay-bg); color: var(--text); font: var(--chat-overlay-font); text-shadow: var(--count-shadow); overflow-wrap: anywhere; white-space: pre-wrap; animation: chat-arrive .15s ease-out; }
@@ -879,7 +853,7 @@ img { image-rendering: pixelated; }
 .carried-cursor { position: fixed; z-index: var(--tooltip-layer); width: var(--cursor-size); height: var(--cursor-size); pointer-events: none; } .carried-cursor img { width: 100%; height: 100%; } .carried-cursor span { position: absolute; bottom: 0; right: 0; font: var(--font-count); text-shadow: var(--count-shadow); }
 .login-screen { min-height: 100dvh; display: grid; place-items: center; padding: var(--gap); }
 .login { width: min(100%, 420px); display: flex; flex-direction: column; gap: var(--gap); } .login h1 { text-align: center; font-size: 26px; } .login > p { text-align: center; }
-.review-dialog { position: fixed; inset: 0; margin: auto; width: min(680px, calc(100% - 32px)); color: var(--text); max-height: 85dvh; overflow: auto; } .review-dialog::backdrop { background: var(--modal-backdrop); } .review-dialog pre { max-height: 50dvh; overflow: auto; margin-block: var(--gap); } .dialog-actions { display: flex; gap: var(--gap-sm); }
+
 @container (max-width: 1100px) {
 	.topbar { grid-template-columns: auto auto minmax(0, 1fr); }
 	.connection { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }

@@ -51,44 +51,7 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		sellStatus: signal => request('sell-status', undefined, signal),
 		capabilities: signal => request('capabilities', undefined, signal),
 		action: (state, action, fields = {}, signal) => request('action', { ...fields, ...guard(state), action }, signal),
-		input: (state, fields, signal) => request('action', { ...fields, ...guard(state), action: 'input' }, signal),
-		async run(steps, { signal, onProgress = () => {} } = {}) {
-			validateSteps(steps);
-			const initial = await remote.state(signal);
-			if (!initial.connected || !initial.enabled) throw new Error('Enable remote controls before running a script');
-			const session = initial.session;
-			const epoch = initial.controlEpoch;
-			for (let index = 0; index < steps.length; index++) {
-				signal?.throwIfAborted();
-				const step = steps[index];
-				onProgress(index, steps.length);
-				if (step.action === 'wait') { await delay(step.ms, signal); continue; }
-				let state;
-				const deadline = Date.now() + (step.action === 'wait-screen' ? step.timeoutMs : 0);
-				do {
-					state = await remote.state(signal);
-					if (!state.connected || state.session !== session || !state.enabled || state.controlEpoch !== epoch) throw new Error('Script stopped: connection or controls changed');
-					if (step.action !== 'wait-screen' || state.screen.title === step.title) break;
-					if (Date.now() >= deadline) throw new Error(`Timed out waiting for screen: ${step.title}`);
-					await delay(250, signal);
-				} while (true);
-				if (step.action === 'wait-screen') continue;
-				if (step.screen !== undefined && step.screen !== state.screen.title) throw new Error(`Expected screen: ${step.screen}`);
-				const fields = { ...step };
-				delete fields.action;
-				delete fields.screen;
-				delete fields.expect;
-				if (step.action === 'click-slot') {
-					const slot = state.screen.slots.find(entry => entry.slot === step.slot);
-					if (!slot || slot.itemId !== step.expect.itemId || slot.name !== step.expect.name || slot.count !== step.expect.count || JSON.stringify(slot.tooltip) !== JSON.stringify(step.expect.tooltip)) throw new Error(`Slot ${step.slot} does not match the expected item and tooltip`);
-					fields.fingerprint = slot.fingerprint;
-				}
-				await remote.action(state, step.action, fields, signal);
-				// The next step observes a later client tick rather than reusing a locally predicted snapshot.
-				await delay(800, signal);
-			}
-			onProgress(steps.length, steps.length);
-		}
+		input: (state, fields, signal) => request('action', { ...fields, ...guard(state), action: 'input' }, signal)
 	};
 	return remote;
 }
@@ -183,44 +146,4 @@ export function createInputController({ remote, getState, hasKeyboardCapture = (
 		release, releaseControls,
 		close() { closed = true; release(); }
 	};
-}
-
-export function validateSteps(steps) {
-	if (!Array.isArray(steps) || steps.length < 1 || steps.length > 100) throw new Error('A script must contain 1-100 steps');
-	for (const step of steps) {
-		if (!step || typeof step !== 'object' || Array.isArray(step)) throw new Error('Each step must be an object');
-		const keys = {
-			wait: ['action', 'ms'], 'wait-screen': ['action', 'title', 'timeoutMs'],
-			chat: ['action', 'text', 'screen'], command: ['action', 'text', 'screen'],
-			'open-inventory': ['action', 'screen'], 'close-screen': ['action', 'screen'],
-			'pause-game': ['action', 'screen'], 'resume-game': ['action', 'screen'],
-			'select-hotbar': ['action', 'slot', 'screen'],
-			'click-slot': ['action', 'screen', 'slot', 'mode', 'hotbarSlot', 'expect'],
-			'press-button': ['action', 'screen', 'button', 'label']
-		}[step.action];
-		if (!keys) throw new Error('Unknown script action');
-		if (Object.keys(step).some(key => !keys.includes(key))) throw new Error('Unknown property in script step');
-		if (step.screen !== undefined && typeof step.screen !== 'string') throw new Error('screen must be a string');
-		if (step.action === 'wait') {
-			if (!Number.isInteger(step.ms) || step.ms < 0 || step.ms > 60_000) throw new Error('Wait must be an integer from 0 to 60000 ms');
-		} else if (step.action === 'wait-screen') {
-			if (typeof step.title !== 'string' || !Number.isInteger(step.timeoutMs) || step.timeoutMs < 250 || step.timeoutMs > 60_000) throw new Error('wait-screen needs title and timeoutMs (250-60000)');
-		} else if (!['chat', 'command', 'open-inventory', 'close-screen', 'pause-game', 'resume-game', 'select-hotbar', 'click-slot', 'press-button'].includes(step.action)) {
-			throw new Error('Unknown script action');
-		}
-		if (step.action === 'click-slot') {
-			if (typeof step.screen !== 'string' || !Number.isInteger(step.slot) || step.slot < 0 || !['left', 'right', 'quick-move', 'swap', 'drop-one', 'drop-stack'].includes(step.mode)) throw new Error('click-slot needs screen, slot and mode');
-			const expected = step.expect;
-			if (!expected || typeof expected.itemId !== 'string' || typeof expected.name !== 'string' || !Number.isInteger(expected.count) || expected.count < 0 || !Array.isArray(expected.tooltip) || !expected.tooltip.every(line => typeof line === 'string')) throw new Error('click-slot needs expect: itemId, name, count and complete tooltip');
-			if (step.mode === 'swap' && (!Number.isInteger(step.hotbarSlot) || step.hotbarSlot < 0 || step.hotbarSlot > 8)) throw new Error('swap needs hotbarSlot from 0 to 8');
-		}
-		if (['chat', 'command'].includes(step.action)) {
-			const maxLength = step.action === 'command' ? 255 : 256;
-			if (typeof step.text !== 'string' || !step.text.trim() || step.text.length > maxLength || /[\x00-\x1f\x7f\u00a7]/.test(step.text) || step.text.trimStart().startsWith('/')) throw new Error('Text must be 1-' + maxLength + ' characters without control codes or a leading slash');
-		}
-		if (step.action === 'select-hotbar' && (!Number.isInteger(step.slot) || step.slot < 0 || step.slot > 8)) throw new Error('Hotbar slot must be an integer from 0 to 8');
-		if (step.action === 'press-button') {
-			if (typeof step.screen !== 'string' || !Number.isInteger(step.button) || step.button < 0 || typeof step.label !== 'string') throw new Error('press-button needs screen, button and label');
-		}
-	}
 }

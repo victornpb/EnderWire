@@ -18,7 +18,6 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, requ
 		[donutTabs, 'Buy Auction', '/donutsmp/buy'],
 		[tabs, 'Inventory', '/inventory'],
 		[tabs, 'Control', '/world'],
-		[tabs, 'Scripts', '/scripts'],
 		[tabs, 'Chat', '/chat']
 	]) {
 		const tab = nav.getByRole('button', { name, exact: true });
@@ -28,15 +27,6 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, requ
 		await expect(tab).toHaveAttribute('aria-current', 'true');
 		await expect(page).toHaveURL(path);
 	}
-
-	const scripts = tabs.getByRole('button', { name: 'Scripts', exact: true });
-	await scripts.click();
-	await page.goBack();
-	await expect(page).toHaveURL('/chat');
-	await expect(tabs.getByRole('button', { name: 'Chat', exact: true })).toHaveAttribute('aria-current', 'true');
-	await page.goForward();
-	await expect(page).toHaveURL('/scripts');
-	await expect(scripts).toHaveAttribute('aria-current', 'true');
 });
 
 test('DonutSMP routes fall back to Inventory on other servers', async ({ page, request }) => {

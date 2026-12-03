@@ -39,7 +39,7 @@ test('drag distributes with native quick-craft start, unique additions and finis
 	]);
 });
 
-test('keyboard and script clicks use the same generic interface', () => {
+test('keyboard and slot clicks use the same generic interface', () => {
 	assert.deepEqual(prepareAction({ ...gesture, action: 'container-key', key: 'hotbar', hotbarSlot: 8 }).clicks, [{ slot: 3, button: 8, input: 'SWAP' }]);
 	assert.deepEqual(prepareAction({ ...gesture, action: 'container-key', key: 'drop', control: true }).clicks, [{ slot: 3, button: 1, input: 'THROW' }]);
 	assert.throws(() => prepareAction({ ...gesture, carriedCount: 1, action: 'container-key', key: 'drop', control: false }));

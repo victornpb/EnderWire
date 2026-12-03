@@ -91,8 +91,8 @@ Container responses include refreshed `state`, `changes` (`{slot, before, after}
 
 Use binding IDs returned by discovery, for example `key.forward`, `key.attack`, `key.use` or a future mod binding. `key-press` queues a normal bound key click. `input` holds up to 32 bindings with a controller UUID, increasing `sequence`, `leaseMs` from 100-500, and finite `yawDelta`/`pitchDelta`. Empty controls releases keys. Controls are released when the lease expires, a menu opens, the session changes or Stop is invoked. World input requires game view; an empty release is accepted with a menu open.
 
-The SDK input controller renews 350 ms leases and accepts both registered IDs and browser aliases such as `forward`. New registered bindings require no Java enum or SDK alias. Feature pacing belongs in Node or the script runner; the jar adds no auction-specific or general feature delay.
+The SDK input controller renews 350 ms leases and accepts both registered IDs and browser aliases such as `forward`. New registered bindings require no Java enum or SDK alias. Feature pacing belongs in Node; the jar adds no auction-specific or general feature delay.
 
 ## Existing features
 
-`api/actions.js` translates browser desktop gestures and script `click-slot` helpers into guarded native inputs. `api/auto-sell.js` and `api/sell-service.js` implement auto sell using generic swaps, hotbar selection and guarded commands. Auction parsing and price calculations are JavaScript in `shared/auction.js`. None of those feature rules are in the jar.
+`api/actions.js` translates browser desktop gestures and SDK `click-slot` actions into guarded native inputs. `api/auto-sell.js` and `api/sell-service.js` implement auto sell using generic swaps, hotbar selection and guarded commands. Auction parsing and price calculations are JavaScript in `shared/auction.js`. None of those feature rules are in the jar.

@@ -19,7 +19,6 @@ Features:
 - Automatically display newly opened containers, with item icons and hover tooltips including auction listings.
 - Interact mode performs slot clicks, drag distribution, split stacks, shift click, double click, hotbar swap and drop keys through the client's inventory methods without moving the game cursor.
 - State, chat and actions use a persistent WebSocket. Game previews use a separate WebSocket path on the same port.
-- Finite scripting sequences, expected-item checks, cancellation, and an emergency stop.
 - A Sell tab lists matching hotbar stacks first, refills empty slots, and waits for purchase notifications when the auction house is full.
 
 The mod must run inside a connected Minecraft client. It cannot read auction listings that the server has not sent to that client. It does not provide a separate auction database or automatic market scanning.
@@ -71,13 +70,13 @@ npm start
 
 `npm start` builds both projects and starts the production gateway. After a build, `node --env-file=.env api/server.js` starts it directly. Bun can run the same server with `bun --env-file=.env api/server.js`.
 
-`npm run dev` starts the API with watch mode and Vite middleware on the same port. `npm test` runs API and script checks, compiles the frontend and mod, and runs Playwright mobile tests. Install Playwright's Chromium if it is missing with `npx playwright install chromium`.
+`npm run dev` starts the API with watch mode and Vite middleware on the same port. `npm test` runs API checks, compiles the frontend and mod, and runs Playwright mobile tests. Install Playwright's Chromium if it is missing with `npx playwright install chromium`.
 
 Open `http://localhost:3000` on the computer, or `http://<computer-LAN-address>:3000` on a phone on the same network. Enter the password `foobar` (configured as `PASSWORD` in `.env`). Setup defaults to `HOST=0.0.0.0` for LAN access; set it to `127.0.0.1` for computer-only access. Network/firewall access depends on your machine's settings. For access outside your network, use a private VPN or an HTTPS reverse proxy; the app itself serves HTTP. Do not forward its HTTP port directly to the internet.
 
 The interface starts in view mode. Choose **Enable controls** explicitly. **Stop all actions** disables controls and invalidates pending actions; an action already dispatched to the Minecraft server cannot be recalled. Reconnecting to the game or changing worlds disables controls again.
 
-Signing in creates a browser session in an HttpOnly, SameSite=Strict cookie. Refreshing restores the connection automatically without storing the password in browser storage. Sessions last up to 30 days and survive gateway restarts through the private `.local/sessions.json` store. Changing the gateway password invalidates saved sessions. **Lock** stops controls, revokes the browser session, closes its sockets, and clears the cookie. A refresh does not resume scripts or held inputs.
+Signing in creates a browser session in an HttpOnly, SameSite=Strict cookie. Refreshing restores the connection automatically without storing the password in browser storage. Sessions last up to 30 days and survive gateway restarts through the private `.local/sessions.json` store. Changing the gateway password invalidates saved sessions. **Lock** stops controls, revokes the browser session, closes its sockets, and clears the cookie. A refresh does not resume held inputs.
 
 The hotbar stays between the main view and the selected chat dock and equips slots 1-9. Its selected-slot frame follows the client's equipped slot; inventory and container hotbar slots also mark that slot independently of inspector selection. The HUD shows the offhand item, hearts, hunger, armor, absorption, XP level/progress and active states/effects. Air appears while underwater or recovering air. The main view and chat scroll independently in reserved panes.
 
@@ -87,19 +86,19 @@ In **World**, hold the movement or action buttons, or use WASD, Space, Shift, an
 
 Held inputs are renewed every 150 ms with a 350 ms lease. The mod accepts at most 500 ms per lease and releases remote keys when a lease expires, a menu opens, controls are disabled, or the player session changes. Browser pointer release, window blur, hidden tabs, and leaving the World view send release updates. Input updates have controller IDs and monotonically increasing sequence numbers to reject delayed requests.
 
-## Interactions and scripts
+## Interactions
 
 Open **Inventory** to read items and choose **Open inventory** to interact. Newly opened inventories and containers bring their view to the front. **Close inventory**, **Close container**, or Escape closes the native menu; Minecraft handles any item carried on the cursor. Hover or focus an item to see its full tooltip without selecting it.
 
 The inventory upper section mirrors the native menu: helmet, chestplate, leggings and boots in a vertical column, offhand at the bottom of the player area, a 2x2 crafting grid and its result slot. Slot coordinates and contents come from the player's actual InventoryMenu. Crafting and equipment interactions use those menu slot IDs. Body armor and saddle inventory storage are excluded from the player equipment display. The vanilla panel texture and empty armor/offhand slot sprites are included with the HUD assets.
 
-Select **Interact** to left/right click, split or place stacks, drag across slots to distribute, Shift-click to transfer, double-click to collect, use keys 1-9 to swap with the hovered slot, and Q/Ctrl+Q to drop. The carried-item graphic follows the browser pointer. Hovering sends no action and does not move the local game cursor. Node translates each complete press/drag/release gesture into guarded native container inputs; the mod invokes the normal client inventory methods. Picking up a stack updates the actual menu's carried stack, including its server state; a later placement is a separate interaction. Gestures run in order without the scripted-action delay. Select **Inspect** for explicit action buttons, or use the individual click modes. Explicit whole-stack drop buttons require confirmation. Auction-house items use the same slot interactions. **Open /ah** sends that command; selling uses chat/command input and the server's own confirmation menus.
+Select **Interact** to left/right click, split or place stacks, drag across slots to distribute, Shift-click to transfer, double-click to collect, use keys 1-9 to swap with the hovered slot, and Q/Ctrl+Q to drop. The carried-item graphic follows the browser pointer. Hovering sends no action and does not move the local game cursor. Node translates each complete press/drag/release gesture into guarded native container inputs; the mod invokes the normal client inventory methods. Picking up a stack updates the actual menu's carried stack, including its server state; a later placement is a separate interaction. Gestures run in order without extra delay. Select **Inspect** for explicit action buttons, or use the individual click modes. Explicit whole-stack drop buttons require confirmation. Auction-house items use the same slot interactions. **Open /ah** sends that command; selling uses chat/command input and the server's own confirmation menus.
 
 `/api/control` carries authenticated state updates, chat, actions, and replies. `/api/screenshots` carries binary preview frames independently. Both upgrade the existing gateway HTTP connection on port 3000. The password is sent in the first WebSocket message and does not appear in the URL. The gateway maintains one internal stream per channel shared by all connected viewers; it does not poll the mod. State is checked on client ticks at up to five updates per second and pushed when it changes. Icons are sent once per connection until their rendered content changes. The screenshot stream is subscribed only while its preview is visible. Connections recover automatically, and pending actions are never replayed. Carried-stack status appears as a fixed overlay so inventory slot positions remain stable.
 
 The mod renders real item models at 32 pixels using the running client's model resolver and resource packs, then reads a private offscreen atlas into transparent PNGs. The copy pass writes all RGBA channels without blending; the vanilla outline blit deliberately omits alpha and cannot be used for icon export. Item components are included in the icon cache key. Transparent failed captures are discarded and retried, and icon cache format changes invalidate previous captures. Icons are static snapshots, including the glint phase at capture time. The web UI displays these images with pixel scaling and overlays current stack counts. A bitmap web font derived from this installation's vanilla ASCII font is included for the game UI; game assets remain subject to Mojang's rights. Specialized text-entry screens and custom mod widgets remain outside the current implementation.
 
-Use **Copy script step** on a selected slot to capture its expected name, count, identifier and full tooltip. Paste steps into **Scripts**, review, then run. See [the protocol and scripting reference](docs/protocol.md) for examples and the JavaScript SDK. Scripts have at most 100 steps and wait 800 ms between dispatched actions. This is a pacing setting, not a detection-avoidance guarantee. Request IDs use `crypto.getRandomValues()` so actions work from a plain HTTP LAN address; control availability does not depend on the phone and computer clocks matching.
+Request IDs use `crypto.getRandomValues()` so actions work from a plain HTTP LAN address; control availability does not depend on the phone and computer clocks matching.
 
 ## Auto sell
 
@@ -121,7 +120,7 @@ Auto Sell runs on the Node server and continues with the browser closed. Reconne
 - `api/`: authenticated gateway and production static server.
 - `app/`: Vue 3 interface and reusable JavaScript client.
 - `shared/`: price calculations, stack matching and asynchronous helpers shared between browser and server.
-- `tests/`: API, script, and mobile-browser checks using simulated game state.
+- `tests/`: API and mobile-browser checks using simulated game state.
 - `.build/`: setup, build, and local staging scripts.
 
 The pre-commit hook increments the root package patch version and stages `package.json` and `package-lock.json`. Setup installs it into an existing standard `.git/hooks` directory if no pre-commit hook exists. For a worktree, custom `core.hooksPath`, or an existing hook, integrate `.githooks/pre-commit` into that hook manually. No commit is created by setup.

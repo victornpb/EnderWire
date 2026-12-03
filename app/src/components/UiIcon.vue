@@ -19,7 +19,6 @@
 		<template v-else-if="name === 'world'"><circle cx="12" cy="12" r="8" /><path d="M12 1v6M12 17v6M1 12h6M17 12h6" /></template>
 		<template v-else-if="name === 'inventory'"><rect x="3" y="4" width="18" height="17" rx="2" /><path d="M3 10h18M9 10v11M15 10v11M3 15h18M9 4V2h6v2" /></template>
 		<template v-else-if="name === 'chat'"><path d="M21 11a8 8 0 0 1-8 8H7l-5 3 2-6a8 8 0 1 1 17-5Z" /><path d="M7 9h10M7 13h6" /></template>
-		<template v-else-if="name === 'scripts'"><path d="m8 6-6 6 6 6M16 6l6 6-6 6M14 3l-4 18" /></template>
 		<template v-else-if="name === 'market'"><path d="M3 20h18M5 16v-5M10 16V8M15 16v-3M20 16V4M4 7l5-3 6 4 5-6" /></template>
 		<template v-else-if="name === 'orders'"><path d="M5 4h14v18H5ZM9 2h6v4H9ZM8 10h8M8 14h8M8 18h5" /></template>
 		<template v-else-if="name === 'buy'"><path d="M5 8h14l2 13H3L5 8Zm4 0V6a3 3 0 0 1 6 0v2" /></template>

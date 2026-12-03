@@ -119,13 +119,3 @@ test('desktop layout displays the game board and inspector together', async ({ p
 	expect(inspector.x).toBeGreaterThan(board.x + board.width);
 	await page.screenshot({ path: '.local/desktop-container-v2.png', fullPage: true });
 });
-
-test('malformed scripts cannot be reviewed or executed', async ({ page }) => {
-	const state = fixture(); state.enabled = true;
-	await page.route('**/api/state', route => route.fulfill({ json: state }));
-	await page.getByRole('button', { name: 'Scripts', exact: true }).click();
-	await page.getByLabel('Sequence JSON').fill('[{"action":"wait","ms":"1000"}]');
-	await page.getByRole('button', { name: 'Review sequence' }).click();
-	await expect(page.getByRole('alert')).toContainText('Wait must be an integer');
-	await expect(page.getByRole('button', { name: 'Run sequence', exact: true })).not.toBeVisible();
-});

@@ -1,6 +1,6 @@
-# Protocol and scripting
+# Protocol
 
-The browser and external scripts use the gateway. Every private request requires `X-Password: <PASSWORD>`. JSON POST bodies require `Content-Type: application/json`. The plaintext password is sent in a header, never in URLs. Responses are JSON; failures contain an `error` string. State and chat are not written to disk by this application.
+The browser and external clients use the gateway. Every private request requires `X-Password: <PASSWORD>`. JSON POST bodies require `Content-Type: application/json`. The plaintext password is sent in a header, never in URLs. Responses are JSON; failures contain an `error` string. State and chat are not written to disk by this application.
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ The browser and external scripts use the gateway. Every private request requires
 
 The mod listens only on `127.0.0.1:25576`, with its own token from `config/mcremote.json`. Its paths omit `/api`. Never expose this bridge port on the network.
 
-Browser sessions use an opaque cookie with HttpOnly, SameSite=Strict and Path=/api. Cookie lifetime is 30 days; the in-memory session registry is cleared on gateway restart. HTTP private routes and WebSocket authentication accept a valid session cookie. Browser WebSockets send `{"type":"auth"}` (plus FPS for screenshots) after establishing that session; external clients can continue to send the password in their authentication message. Passwords are not saved in localStorage or sessionStorage. Restoring a browser session reconnects and reads current state; it does not enable controls or resume pending scripts/actions.
+Browser sessions use an opaque cookie with HttpOnly, SameSite=Strict and Path=/api. Cookie lifetime is 30 days; the in-memory session registry is cleared on gateway restart. HTTP private routes and WebSocket authentication accept a valid session cookie. Browser WebSockets send `{"type":"auth"}` (plus FPS for screenshots) after establishing that session; external clients can continue to send the password in their authentication message. Passwords are not saved in localStorage or sessionStorage. Restoring a browser session reconnects and reads current state; it does not enable controls or resume pending actions.
 
 ## WebSocket transport
 
@@ -68,7 +68,7 @@ The `click-slot`, `container-interact` and `container-key` rows are gateway help
 
 Action responses include the refreshed `state`. Interact responses also include `changes`, an array of `{slot, before, after}` fingerprints changed synchronously by that action, and `carriedChange: {before, after}`. `app/src/container.js` queues desktop gestures and rebases only those exact changes for subsequent queued gestures. Unrelated listing or cursor changes still cause validation failure. Cancellation discards unsent gestures and ignores a stale in-flight response; it cannot undo a gesture already executed.
 
-Items include plain `tooltip` lines for script comparisons and `tooltipRich` lines containing styled text runs for display. Each run has `text`, optional hex `color`, and boolean `bold`, `italic`, `underlined`, and `strikethrough` fields.
+Items include plain `tooltip` lines for item comparisons and `tooltipRich` lines containing styled text runs for display. Each run has `text`, optional hex `color`, and boolean `bold`, `italic`, `underlined`, and `strikethrough` fields.
 
 Auto sell requires bridge API v1 capabilities. Node stages stacks using generic `container-input` SWAP with source/destination fingerprint guards. It sells using generic `command` guarded by gameplay state, empty cursor, selected hotbar slot and exact held-stack fingerprint. Sell commands use k/m/b shorthand with at most one decimal. Price calculations round the listed amount to that precision before computing tax and the final total. Auction messages, price calculations, pacing, hotbar packing and waiting rules exist only in Node and shared JavaScript modules. The jar contains no auction-specific actions. No request is automatically retried.
 
@@ -92,7 +92,7 @@ Preview capture runs independently of state snapshots on the client tick schedul
 
 ## JavaScript SDK
 
-The SDK is `app/src/remote.js`. It works in Node.js, Bun, and a modern browser. It exposes `connect({onState, onSell, onStatus})`, `subscribe(listener)`, `state()`, `capabilities()`, `frames({fps, onFrame, onError})`, `enable(state)`, `action(state, action, fields)`, `startSell({selection, form, timing})`, `resumeSell(jobId)`, `sellStatus()`, `stop()`, `run(steps, options)`, and `close()`. Call `connect` to use the persistent transport; `state()` then reads its latest pushed state without a network request. `onSell` receives Node job snapshots, including the current snapshot on authentication. Closing this SDK connection does not stop a Node job; invoke `stop()` explicitly. `subscribe()` receives pushed states or `null` on disconnection and returns an unsubscribe function. `frames()` returns `{close(), setFps(integer)}`. Its callback receives `{session, capturedAt, jpeg}`, where `jpeg` is a Uint8Array. Without `connect`, explicit requests use HTTP.
+The SDK is `app/src/remote.js`. It works in Node.js, Bun, and a modern browser. It exposes `connect({onState, onSell, onStatus})`, `subscribe(listener)`, `state()`, `capabilities()`, `frames({fps, onFrame, onError})`, `enable(state)`, `action(state, action, fields)`, `startSell({selection, form, timing})`, `resumeSell(jobId)`, `sellStatus()`, `stop()`, and `close()`. Call `connect` to use the persistent transport; `state()` then reads its latest pushed state without a network request. `onSell` receives Node job snapshots, including the current snapshot on authentication. Closing this SDK connection does not stop a Node job; invoke `stop()` explicitly. `subscribe()` receives pushed states or `null` on disconnection and returns an unsubscribe function. `frames()` returns `{close(), setFps(integer)}`. Its callback receives `{session, capturedAt, jpeg}`, where `jpeg` is a Uint8Array. Without `connect`, explicit requests use HTTP.
 
 ```js
 import { createRemote } from '../app/src/remote.js';
@@ -108,41 +108,6 @@ const state = await remote.state();
 console.log(state.player);
 // Enabling and action calls are explicit. Keep the reviewed snapshot for each action.
 ```
-
-`run()` does not enable controls itself. It binds the sequence to the initial player session and control epoch. Disconnecting, stopping, or changing worlds prevents further actions. Cancellation uses `AbortController`; call `remote.stop()` as well to invalidate actions waiting in the mod. HTTP cancellation alone cannot recall an already dispatched action.
-
-## Sequence format
-
-The entire sequence is validated before the first action. There are no executable JavaScript strings or infinite loops in the web editor. Use external JavaScript and the SDK when broader program logic is needed.
-
-```json
-[
-	{ "action": "command", "text": "ah" },
-	{ "action": "wait-screen", "title": "Auction House", "timeoutMs": 5000 },
-	{ "action": "wait", "ms": 1000 }
-]
-```
-
-The screen title above is an example. Copy the actual title from the running client's state. A `wait-screen` step matches the title exactly and waits for at most its integer timeout (250-60000 ms). A `wait` step accepts integer `ms` from 0 through 60000. Any action can have an exact `screen` precondition; click and button steps require it.
-
-Example click step:
-
-```json
-{
-	"action": "click-slot",
-	"screen": "Auction House",
-	"slot": 0,
-	"mode": "left",
-	"expect": {
-		"itemId": "minecraft:diamond",
-		"name": "Diamond",
-		"count": 16,
-		"tooltip": ["Diamond", "Seller: Example", "Price: $40,000", "Click to inspect"]
-	}
-}
-```
-
-Use **Copy script step** rather than transcribing listing data. All tooltip lines must match in order. The SDK then supplies the fresh component fingerprint and state revision. It stops on an error and never retries a click or command. This does not make a multi-step transaction atomic; review each server confirmation screen explicitly.
 
 The Sell view always displays Start, Stop, Resume and job status. Stop invalidates pending client controls. Explicit Resume re-enables controls when necessary, retains the stored target, price form and confirmed listing count, and revalidates fresh inventory through a new guarded run. It checks auction capacity again instead of replaying old commands or purchase credits. Completed jobs cannot be resumed. Job state survives browser refresh. Stopped/error job metadata survives Node restart for explicit Resume; startup never resumes execution. The top status bar distinguishes actual world pause, a pause menu while the world runs, and normal gameplay.
 

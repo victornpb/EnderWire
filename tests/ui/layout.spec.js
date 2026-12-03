@@ -55,7 +55,7 @@ test('all views fit narrow and wide screens with coordinates only on Control', a
 	await page.evaluate(() => document.fonts.ready);
 	for (const width of [320, 390, 768, 1440]) {
 		await page.setViewportSize({ width, height: 900 });
-		for (const name of ['Inventory', 'Control', 'Buy Auction', 'Auto Sell', 'Market', 'Orders', 'Chat', 'Scripts']) {
+		for (const name of ['Inventory', 'Control', 'Buy Auction', 'Auto Sell', 'Market', 'Orders', 'Chat']) {
 			if (['Buy Auction', 'Auto Sell', 'Market', 'Orders'].includes(name)) {
 				await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 				await page.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button', { name, exact: true }).click();

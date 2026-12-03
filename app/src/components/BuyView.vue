@@ -9,20 +9,17 @@
 				<button v-if="page === null && !searchHistory.entries.length" class="filter-button search-shortcut" type="button" @click="showSavedSearches('recent')">Recent searches</button>
 				<button v-if="page === null && activeFilters" class="filter-clear" type="button" @click="clearFilters">Clear filters</button>
 			</form>
-			<div v-show="page !== null && savedSearchGroups.length" ref="suggestions-mount"></div>
 			<p v-if="page === null && !savedSearchGroups.length" class="buy-empty">Search for an item to open the live auction.</p>
 		</div>
-		<Teleport :to="suggestionsMount || 'body'" :disabled="page === null || !suggestionsMount">
-			<div v-if="savedSearchGroups.length" class="saved-suggestions" :class="{ 'near-search': page !== null }">
-				<section v-for="group in savedSearchGroups" :key="group.id" class="saved-group" :aria-labelledby="'auction-suggestions-' + group.id">
-					<div class="saved-heading">
-						<h2 :id="'auction-suggestions-' + group.id">{{ group.label }}</h2>
-						<button class="text-button saved-more" type="button" :aria-label="'Show all ' + group.label.toLowerCase()" @click="showSavedSearches(group.id)">More</button>
-					</div>
-					<AuctionSavedSearchList :group="group" :entries="page === null ? group.entries : group.entries.slice(0, 3)" :range-columns="rangeColumns" :enabled="enabled" :compact="page !== null" @open="repeatSearch" @remove="removeSavedSearch" />
-				</section>
-			</div>
-		</Teleport>
+		<div v-if="page === null && savedSearchGroups.length" class="saved-suggestions">
+			<section v-for="group in savedSearchGroups" :key="group.id" class="saved-group" :aria-labelledby="'auction-suggestions-' + group.id">
+				<div class="saved-heading">
+					<h2 :id="'auction-suggestions-' + group.id">{{ group.label }}</h2>
+					<button class="text-button saved-more" type="button" :aria-label="'Show all ' + group.label.toLowerCase()" @click="showSavedSearches(group.id)">More</button>
+				</div>
+				<AuctionSavedSearchList :group="group" :entries="group.entries" :range-columns="rangeColumns" :enabled="enabled" @open="repeatSearch" @remove="removeSavedSearch" />
+			</section>
+		</div>
 		<dialog ref="saved-search-dialog" class="dark-panel saved-dialog" aria-labelledby="auction-saved-title" @close="searchHistory.dialogGroup = ''">
 			<template v-if="activeSavedGroup">
 				<div class="panel-heading">
@@ -250,7 +247,6 @@ const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFracti
 const trend = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 const marketStats = reactive({ enabled: showMarketStats, loading: false, failed: false, byVariant: new Map() });
 const searchHistory = reactive({ entries: [], bookmarks: [], activeQuery: '', trackRecent: false, dialogGroup: '', failed: false });
-const suggestionsMount = useTemplateRef('suggestions-mount');
 const savedSearchDialog = useTemplateRef('saved-search-dialog');
 const searchGroups = computed(() => [
 	{ id: 'recent', label: 'Recent searches', openLabel: 'Repeat search for ', removeLabel: 'Remove recent search for ', entries: searchHistory.entries },
@@ -649,10 +645,8 @@ const visibleColumns = computed(() => {
 .buy-search input { width: 100%; min-width: 0; }
 .buy-search .search-shortcut { min-height: var(--touch); }
 .saved-suggestions { display: grid; justify-self: center; gap: var(--gap); width: min(100%, var(--buy-suggestions-width)); font-size: var(--market-label-size); }
-.saved-suggestions.near-search { --saved-search-align: start; width: 100%; gap: var(--gap-sm); }
 .saved-group { display: grid; gap: var(--gap-xs); min-width: 0; }
 .saved-heading { display: flex; align-items: center; justify-content: center; gap: var(--gap-sm); }
-.near-search .saved-heading { justify-content: flex-start; }
 .saved-heading h2 { margin: 0; color: var(--muted); font-size: inherit; }
 .saved-more { min-height: var(--market-dense-icon); padding: 0 var(--gap-xs); color: var(--accent); }
 .saved-dialog { position: fixed; inset: 0; margin: auto; width: min(var(--buy-suggestions-width), calc(100% - 2 * var(--gap))); max-height: 80dvh; overflow-y: auto; color: var(--text); font-size: var(--market-label-size); }

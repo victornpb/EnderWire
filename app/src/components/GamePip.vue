@@ -1,20 +1,26 @@
 <template>
-	<section ref="panel" class="game-pip" aria-label="Game picture-in-picture" data-local-keys
-		:style="{ left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', aspectRatio: box.ratio }"
+	<section ref="panel" class="game-pip" :class="{ docked }" aria-label="Game picture-in-picture" data-local-keys
+		:style="[{ '--pip-ratio': box.ratio }, !docked && { left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', aspectRatio: box.ratio }]"
 		@pointerdown="start($event)" @pointermove="move" @lostpointercapture="end">
 		<img v-if="image" :src="image" alt="Live Minecraft game view" draggable="false" @load="fitImage">
-		<span v-else>Waiting for game view...</span>
+		<span v-else class="waiting">Waiting for game view...</span>
 		<div class="pip-actions">
-			<button class="text-button" type="button" popovertarget="pip-quality"
-				aria-label="PiP streaming quality" title="PiP streaming quality" @pointerdown.stop><UiIcon name="settings" /></button>
-			<button class="text-button" type="button" aria-label="Open Control streaming settings" title="Open Control streaming settings"
-				@pointerdown.stop @click="emit('open-streaming')"><UiIcon name="expand-screen" /></button>
+			<button v-if="canDock" class="text-button" type="button" aria-label="Dock picture-in-picture" title="Dock or float picture-in-picture"
+				:aria-pressed="docked" @pointerdown.stop @click="toggleDock"><UiIcon name="pip-dock" /></button>
 			<button class="text-button" type="button" aria-label="Close picture-in-picture" title="Close picture-in-picture"
 				@pointerdown.stop @click="emit('close')"><UiIcon name="close" /></button>
 		</div>
-		<button v-for="corner in corners" :key="corner.name" class="text-button resize-handle" :class="corner.name"
-			type="button" :aria-label="'Resize picture-in-picture from ' + corner.name"
-			@pointerdown.stop="start($event, corner)" @keydown="resizeWithKeyboard($event, corner)"><span aria-hidden="true">&#9698;</span></button>
+		<div class="pip-actions pip-bottom">
+			<button class="text-button pip-quality-button" type="button" popovertarget="pip-quality"
+				aria-label="PiP streaming quality" title="PiP streaming quality" @pointerdown.stop><UiIcon name="settings" /></button>
+			<button class="text-button pip-expand" type="button" aria-label="Open Control streaming settings" title="Open Control streaming settings"
+				@pointerdown.stop @click="emit('open-streaming')"><UiIcon name="expand-screen" /></button>
+		</div>
+		<template v-if="!docked">
+			<button v-for="corner in corners" :key="corner.name" class="text-button resize-handle" :class="corner.name"
+				type="button" :aria-label="'Resize picture-in-picture from ' + corner.name"
+				@pointerdown.stop="start($event, corner)" @keydown="resizeWithKeyboard($event, corner)"></button>
+		</template>
 	</section>
 	<form id="pip-quality" ref="quality-menu" class="info-popover pip-quality" popover aria-label="Picture-in-picture quality"
 		data-local-keys @toggle="positionQuality" @submit.prevent="applyQuality">
@@ -27,12 +33,12 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, reactive, useTemplateRef } from 'vue';
+import { nextTick, onMounted, onUnmounted, reactive, useTemplateRef } from 'vue';
 import UiIcon from './UiIcon.vue';
 
 import PreviewQualityFields from './PreviewQualityFields.vue';
 
-const props = defineProps({ image: String, quality: { type: Object, required: true }, defaultQuality: { type: Object, required: true } });
+const props = defineProps({ image: String, quality: { type: Object, required: true }, defaultQuality: { type: Object, required: true }, docked: Boolean, canDock: Boolean });
 const draft = reactive({ ...props.quality });
 const pipRates = [1, 2, 5, 7, 10, 12, 15, 20];
 const corners = [
@@ -41,7 +47,7 @@ const corners = [
 	{ name: 'bottom-left', x: -1, y: 1 },
 	{ name: 'bottom-right', x: 1, y: 1 }
 ];
-const emit = defineEmits(['open-streaming', 'close', 'quality']);
+const emit = defineEmits(['open-streaming', 'close', 'quality', 'toggle-dock']);
 const qualityMenu = useTemplateRef('quality-menu');
 const panel = useTemplateRef('panel');
 const box = reactive({ left: 0, top: 0, width: 0, ratio: 16 / 9 });
@@ -65,7 +71,7 @@ function resize(origin, corner, width) {
 	fit(anchorX - (corner.x < 0 ? nextWidth : 0), anchorY - (corner.y < 0 ? nextWidth / box.ratio : 0), nextWidth);
 }
 function start(event, corner) {
-	if (event.button !== 0 || drag) return;
+	if (props.docked || event.button !== 0 || drag) return;
 	event.currentTarget.setPointerCapture(event.pointerId);
 	drag = { ...box, x: event.clientX, y: event.clientY, pointer: event.pointerId, corner };
 }
@@ -81,6 +87,12 @@ function move(event) {
 }
 function end(event) {
 	if (event.pointerId === drag?.pointer) drag = null;
+}
+async function toggleDock(event) {
+	const button = event.currentTarget;
+	emit('toggle-dock');
+	await nextTick();
+	button.focus();
 }
 function resizeWithKeyboard(event, corner) {
 	const step = { ArrowLeft: -16 * corner.x, ArrowRight: 16 * corner.x, ArrowUp: -16 * corner.y, ArrowDown: 16 * corner.y }[event.key];
@@ -145,25 +157,30 @@ onUnmounted(() => window.removeEventListener('resize', fitViewport));
 </script>
 
 <style scoped>
-.game-pip { position: fixed; z-index: var(--tooltip-layer); display: grid; place-items: center; overflow: hidden; background: var(--world-screen-off); box-shadow: var(--pip-shadow); cursor: move; user-select: none; touch-action: none; }
+.game-pip { position: fixed; z-index: var(--tooltip-layer); display: grid; place-items: center; container-type: inline-size; background: var(--world-screen-off); box-shadow: var(--pip-shadow); cursor: move; user-select: none; touch-action: none; }
+.game-pip.docked { position: absolute; inset: 0; z-index: auto; box-shadow: none; cursor: auto; touch-action: auto; }
 .game-pip img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
-.pip-actions button, .resize-handle { padding: var(--gap-sm); background: var(--dark-panel); }
-.pip-actions { position: absolute; z-index: 1; display: flex; gap: var(--gap-xs); top: var(--gap-xs); right: var(--touch); opacity: 0; pointer-events: none; }
-.game-pip:hover .pip-actions, .game-pip:focus-within .pip-actions { opacity: 1; pointer-events: auto; }
-.resize-handle { position: absolute; cursor: nwse-resize; opacity: 0; }
-.game-pip:hover .resize-handle, .resize-handle:focus-visible { opacity: 1; }
-.resize-handle.top-left { top: 0; left: 0; }
-.resize-handle.top-left span { transform: rotate(180deg); }
-.resize-handle.top-right { top: 0; right: 0; cursor: nesw-resize; }
-.resize-handle.top-right span { transform: rotate(-90deg); }
-.resize-handle.bottom-left { bottom: 0; left: 0; cursor: nesw-resize; }
-.resize-handle.bottom-left span { transform: rotate(90deg); }
-.resize-handle.bottom-right { bottom: 0; right: 0; }
-.resize-handle span { display: block; }
+.waiting { padding: var(--gap-xs); font-size: var(--control-label-size); text-align: center; }
+.pip-actions button { padding: var(--gap-sm); background: var(--dark-panel); }
+.pip-actions { position: absolute; z-index: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--gap-xs); top: var(--gap-xs); inset-inline: var(--gap-xs); opacity: 0; pointer-events: none; }
+.pip-bottom { top: auto; bottom: var(--gap-sm); flex-wrap: nowrap; justify-content: space-between; align-items: end; gap: var(--gap-xs); }
+.pip-bottom .pip-quality-button { padding-inline: var(--gap-xs); }
+.pip-bottom .pip-expand { width: max(var(--touch), 25cqw); min-height: 0; aspect-ratio: var(--pip-ratio); padding: var(--gap-xs); background: color-mix(in srgb, var(--dark-panel) 68%, transparent); }
+.pip-bottom .pip-expand:hover, .pip-bottom .pip-expand:focus-visible { background: var(--dark-panel); }
+.pip-expand :deep(svg) { width: max(var(--icon-size), 10cqw); height: auto; }
+.game-pip:hover .pip-actions, .game-pip:focus-within .pip-actions { opacity: 1; }
+.game-pip:hover .pip-actions button, .game-pip:focus-within .pip-actions button { pointer-events: auto; }
+.resize-handle { position: absolute; width: var(--touch); height: var(--touch); padding: 0; cursor: nwse-resize; touch-action: none; clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 50%, 50% 100%, 0 100%); }
+.resize-handle:focus-visible { background: var(--accent-dim); }
+.resize-handle.top-left { top: 0; left: 0; translate: -50% -50%; }
+.resize-handle.top-right { top: 0; right: 0; translate: 50% -50%; scale: -1 1; cursor: nesw-resize; }
+.resize-handle.bottom-left { bottom: 0; left: 0; translate: -50% 50%; scale: 1 -1; cursor: nesw-resize; }
+.resize-handle.bottom-right { bottom: 0; right: 0; translate: 50% 50%; scale: -1; }
 .pip-quality { position: fixed; inset: auto; margin: 0; width: min(var(--pip-width), calc(100vw - 2 * var(--gap))); }
 .pip-quality-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--gap-xs); }
 .pip-quality:popover-open { display: grid; gap: var(--gap-sm); }
 @media (hover: none) {
-	.pip-actions { opacity: 1; pointer-events: auto; }
+	.pip-actions { opacity: 1; }
+	.pip-actions button { pointer-events: auto; }
 }
 </style>

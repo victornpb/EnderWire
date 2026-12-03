@@ -332,6 +332,7 @@ test('picture-in-picture moves, resizes, and temporarily overrides stream qualit
 	await control.click();
 	await expect.poll(() => settings.at(-1)).toEqual(saved);
 
+	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
 	await page.getByRole('button', { name: 'Picture-in-picture', exact: true }).click();
 	const pip = page.getByRole('region', { name: 'Game picture-in-picture' });
 	await expect(pip).toBeVisible();
@@ -339,31 +340,28 @@ test('picture-in-picture moves, resizes, and temporarily overrides stream qualit
 	await inventory.click();
 	await expect(pip).toBeVisible();
 
-	async function drag(locator, dx, dy) {
+	async function drag(locator, dx, dy, y = 0.5) {
 		const box = await locator.boundingBox();
-		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+		await page.mouse.move(box.x + box.width / 2, box.y + box.height * y);
 		await page.mouse.down();
-		await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy);
+		await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height * y + dy);
 		await page.mouse.up();
 	}
-	await page.mouse.move(0, 0);
 	const grip = pip.getByRole('button', { name: 'Resize picture-in-picture from bottom-right' });
-	await expect(grip).toHaveCSS('opacity', '0');
-	await pip.hover();
-	await expect(grip).toHaveCSS('opacity', '1');
+	await expect(grip).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 	const initial = await pip.boundingBox();
 	await drag(pip, -30, -100);
 	const moved = await pip.boundingBox();
 	expect(moved.x).toBeCloseTo(initial.x - 30);
 	expect(moved.y).toBeCloseTo(initial.y - 100);
-	await drag(pip.getByRole('button', { name: 'Resize picture-in-picture from bottom-right' }), 32, 18);
+	await drag(grip, 32, 18, 0.75);
 	const resized = await pip.boundingBox();
 	expect(resized.width).toBeCloseTo(moved.width + 32);
 	expect(resized.height).toBeCloseTo(moved.height + 18);
 
 	for (const [corner, dx, dy] of [['top-left', 16, 9], ['top-right', -16, 9], ['bottom-left', 16, -9]]) {
 		const before = await pip.boundingBox();
-		await drag(pip.getByRole('button', { name: 'Resize picture-in-picture from ' + corner }), dx, dy);
+		await drag(pip.getByRole('button', { name: 'Resize picture-in-picture from ' + corner }), dx, dy, corner.startsWith('top') ? 0.25 : 0.75);
 		const after = await pip.boundingBox();
 		expect(after.width).toBeCloseTo(before.width - 16);
 		expect(after.height).toBeCloseTo(before.height - 9);

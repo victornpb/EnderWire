@@ -33,7 +33,7 @@ function resizeKey(event) {
 }
 </script>
 <style scoped>
-.dock-chat { grid-area: chat; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; padding: calc(var(--gap-xs) + var(--dock-grip)) var(--gap-sm) var(--gap-xs); background: var(--dark-panel); overflow: hidden; }
+.dock-chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: calc(var(--gap-xs) + var(--dock-grip)) var(--gap-sm) var(--gap-xs); overflow: hidden; }
 .dock-heading { display: flex; align-items: center; gap: var(--gap-xs); flex-wrap: nowrap; flex: none; }
 .dock-heading strong { margin-right: auto; font-size: var(--control-label-size); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dock-heading select, .dock-heading .text-button { min-height: var(--dock-control); padding: var(--gap-xs); font-size: var(--control-label-size); }

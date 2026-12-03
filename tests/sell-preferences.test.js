@@ -37,3 +37,16 @@ test('a stopped job restores for explicit Resume without automatically executing
 	await service.resume({ id: randomUUID(), jobId: service.snapshot().id }); await service.settled();
 	assert.equal(service.snapshot().listed, 2); assert.equal(saved.lastJob, null);
 });
+
+test('old directive hotbar settings migrate to the global setting on restore', () => {
+	const saved = {
+		settings: { total: 18, borrow: true, inspect: false },
+		directives: [
+			{ id: 'disabled', enabled: false, form: { hotbarMode: 'swap', stackSize: 64 } },
+			{ id: 'enabled', enabled: true, form: { hotbarMode: 'empty', stackSize: 1 } }
+		]
+	};
+	const status = createSellService({ preferences: { read: () => saved } }).snapshot();
+	assert.deepEqual(status.settings, { ...saved.settings, hotbarMode: 'empty' });
+	assert.deepEqual(status.directives.map(item => item.form), [{ stackSize: 64 }, { stackSize: 1 }]);
+});

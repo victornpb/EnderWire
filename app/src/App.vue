@@ -33,7 +33,7 @@
 		</header>
 		<div class="toolbar">
 			<nav aria-label="Remote views"><button v-for="tab in remoteTabs" :key="tab.id" class="game-button" :class="{ active: ui.tab === tab.id }" :aria-current="ui.tab === tab.id" @click="changeTab(tab.id)"><UiIcon :name="tab.icon || tab.id" /><span>{{ tab.label }}</span></button></nav>
-			<button v-if="ui.state.protocolVersion >= 6" class="game-button" type="button" aria-label="Picture-in-picture" :aria-pressed="ui.pip" @click="ui.pip = !ui.pip" data-local-keys>PiP</button>
+			<button v-if="ui.state.protocolVersion >= 6" class="game-button" type="button" aria-label="Picture-in-picture" :aria-pressed="ui.pip" @click="togglePip" data-local-keys>PiP</button>
 		</div>
 		<div v-if="ui.journal.error" class="message-bar error" role="alert">{{ ui.journal.error }}</div>
 		<div v-if="ui.error" class="message-bar error" role="alert"><span>{{ ui.error }}</span><button class="text-button" @click="ui.error = ''">Dismiss</button></div>
@@ -41,11 +41,11 @@
 		<div v-if="ui.notice" class="message-bar" role="status"><span>{{ ui.notice }}</span><button class="text-button" @click="ui.notice = ''">Dismiss</button></div>
 		<div class="workspace" :class="{ 'with-sidebar': hasSidebar, 'board-workspace': boardView }">
 			<section class="main-view" :class="{ 'interaction-blocked': boardView && ui.mode !== 'inspect' && interactionBlock }" :data-tap-mode="boardView ? ui.mode : null">
-				<WorldControls v-if="ui.tab === 'world' || ui.pip" ref="world-controls" :active="ui.tab === 'world'" :pip="ui.pip && ui.state.protocolVersion >= 6" @open-streaming="openStreamingFromPip" @close-pip="ui.pip = false" :remote="ui.remote" :state="ui.state" :enabled="canHoldInput" @error="ui.error = $event" @hotbar="selectHotbar" />
+				<WorldControls v-if="ui.tab === 'world' || ui.pip" ref="world-controls" :active="ui.tab === 'world'" :pip="ui.pip && ui.state.protocolVersion >= 6" :pip-docked="pipDocked" :can-dock-pip="dockExpanded" @toggle-pip-dock="ui.pipFloating = !ui.pipFloating" @open-streaming="openStreamingFromPip" @close-pip="ui.pip = false" :remote="ui.remote" :state="ui.state" :enabled="canHoldInput" @error="ui.error = $event" @hotbar="selectHotbar" />
 				<template v-if="ui.tab === 'donutsmp' && onDonutSmp">
 					<div class="toolbar"><nav aria-label="DonutSMP views"><button v-for="tab in donutTabs" :key="tab.id" class="game-button" :class="{ active: ui.donutTab === tab.id }" :aria-current="ui.donutTab === tab.id" @click="openDonutTab(tab.id)"><UiIcon :name="tab.id" /><span>{{ tab.label }}</span></button></nav></div>
 					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" />
-					<SellView v-else-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :selected="ui.sell.target" :form="ui.sell.form" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" @settings-toggle="editSell('settingsOpen', $event)" @update:timing="editSell('timing', $event)" @resume="resumeSelling" @select="editSell('target', $event)" @update:form="editSell('form', $event)" @start="startSelling" @stop="stop" />
+					<SellView v-else-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" @settings-toggle="editSell('settingsOpen', $event)" @update:timing="editSell('timing', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :watchlist-run="ui.market.watchlistRun" :view="ui.market.view" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @refresh-watchlist="refreshMarketWatchlist" :form="ui.market.form" :run="ui.market.run" :enabled="canAct" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :history-truncated="ui.market.historyTruncated" :sort-by="ui.market.sortBy" :direction="ui.market.direction" @update:form="editMarket('form', $event)" @search="searchMarket" @stop="stop" @history="loadMarketHistory" @latest="ui.market.historyMode = false" @sort="editMarket('sortBy', $event)" @direction="editMarket('direction', $event)" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
@@ -103,7 +103,10 @@
 			</div>
 		</div>
 		</div>
-		<ChatDock v-if="dockExpanded" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canAct" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="ui.message = $event" @send="sendMessage" />
+		<div class="chat-dock" :class="{ 'with-pip': pipDocked }">
+			<ChatDock v-if="dockExpanded" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canAct" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="ui.message = $event" @send="sendMessage" />
+			<div v-show="pipDocked" id="pip-dock" class="pip-dock"></div>
+		</div>
 		<div v-if="ui.tab !== 'chat' && !dockExpanded && ui.chatFilters.chat" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in ui.chatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>
 		<PlayerHud v-if="ui.state.player && ui.state.protocolVersion >= 7 && !ui.dock.hudCollapsed" :player="ui.state.player" :items="hotbar" :icons="icons" :offhand="offhand" :enabled="canHoldInput && ui.state.screen?.gameplay === true" :status-mode="ui.dock.statusMode" @select="selectHotbar" />
 		<dialog ref="review-dialog" class="dark-panel review-dialog" aria-labelledby="review-title" @cancel="ui.review = null"><h2 id="review-title">Run this sequence?</h2><p>These steps act in your current Minecraft session.</p><pre>{{ ui.review }}</pre><div class="dialog-actions"><button class="game-button" @click="closeReview">Cancel</button><button class="game-button" :disabled="!canAct" @click="runScript">Run sequence</button></div></dialog>
@@ -134,7 +137,8 @@ import OrdersView from './components/OrdersView.vue';
 import SellView from './components/SellView.vue';
 import { marketPeriodBounds } from '../../shared/market-period.js';
 import { defaultSellTiming } from '../../shared/sell-timing.js';
-import { defaultSellForm } from '../../shared/auction.js';
+import { defaultAuctionSlots, defaultSellForm, restoreSellConfig } from '../../shared/auction.js';
+import { createRequestId } from './request-id.js';
 import { createRemote, validateSteps } from './remote.js';
 import { createContainerController } from './container.js';
 
@@ -146,7 +150,7 @@ const worldControls = useTemplateRef('world-controls');
 const donutTabs = [{ id: 'buy', label: 'Buy Auction' }, { id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }, { id: 'market', label: 'Market' }];
 const tabs = [{ id: 'world', label: 'Control' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP', icon: 'market' }, { id: 'chat', label: 'Chat' }, { id: 'scripts', label: 'Scripts' }];
 const modes = [{ id: 'interact', label: 'Interact' }, { id: 'inspect', label: 'Inspect' }, { id: 'left', label: 'Left click' }, { id: 'right', label: 'Right click' }, { id: 'quick-move', label: 'Shift click' }];
-const ui = reactive({ password: '', remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: false, donutTab: 'sell', lastView: 'inventory', mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined, script: JSON.stringify([{ action: 'open-inventory' }, { action: 'wait', ms: 1000 }], null, '\t'), review: null, running: false, progress: 0, total: 0 });
+const ui = reactive({ password: '', remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: false, pipFloating: false, donutTab: 'sell', lastView: 'inventory', mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined, script: JSON.stringify([{ action: 'open-inventory' }, { action: 'wait', ms: 1000 }], null, '\t'), review: null, running: false, progress: 0, total: 0 });
 let controller;
 let chatTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -159,6 +163,11 @@ function resizeViewport() { ui.viewport.width = innerWidth; ui.viewport.height =
 const onDonutSmp = computed(() => !ui.offline && isDonutSmp(ui.state));
 const remoteTabs = computed(() => tabs.filter(tab => tab.id !== 'donutsmp' || onDonutSmp.value));
 const dockExpanded = computed(() => !ui.dock.collapsed && ui.tab !== 'chat');
+const pipDocked = computed(() => ui.pip && ui.state.protocolVersion >= 6 && dockExpanded.value && !ui.pipFloating);
+function togglePip() {
+	if (!ui.pip) ui.pipFloating = false;
+	ui.pip = !ui.pip;
+}
 const dockStyle = computed(() => ({ '--chat-bottom': `${ui.dock.bottom}dvh`, '--chat-side': `${ui.dock.right}vw` }));
 function saveDock() { try { localStorage.setItem(dockKey, JSON.stringify(ui.dock)); } catch { ui.error = 'Dock layout could not be saved in this browser.'; } }
 function editDock(key, value) { ui.dock[key] = value; saveDock(); }
@@ -176,7 +185,8 @@ function setChatFilter(stream, visible) {
 
 const seenMessages = new Set();
 let chatSession;
-ui.sell = { timing: { ...defaultSellTiming }, countdown: null, countdownUntil: 0, id: null, version: -1, target: null, form: { ...defaultSellForm }, starting: false, running: false, previousRun: null, phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '' };
+ui.sell = { timing: { ...defaultSellTiming }, countdown: null, countdownUntil: 0, id: null, version: -1, starting: false, running: false, phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '' };
+ui.sellConfig = { directives: [], settings: { ...defaultAuctionSlots }, settingsOpen: false };
 ui.orders = { selected: null, run: { id: null, version: -1, phase: 'idle', running: false, collected: 0, collectionReason: '', countdown: null, countdownUntil: 0 } };
 ui.market = { form: { query: '', pages: 3, stackSize: null, details: '', auctionSort: 'lowest-price' }, run: { id: null, version: -1, phase: 'idle', running: false, page: 0, observed: 0, results: [], countdown: null, form: {} }, history: [], distributions: [], historyMode: false, historyLoading: false, historyTruncated: false, catalog: { items: [], total: 0 }, catalogLoading: false, watchlistRun: { running: false, index: 0, total: 0, current: '' }, view: { catalogSearch: '', librarySort: 'recent', libraryPriceBasis: 'item', libraryCategory: 'all', watchlist: [], hideFilledShulkers: true, hideEnchanted: false, libraryPageSize: 50, compareSize: 64, distributionScope: 'latest', distributionQuantity: 1, distributionBuyQuantity: 64, distributionSellQuantity: 1, distributionRange: 'typical', distributionAxis: 'units', distributionScale: 'auto', distributionGrouping: 'exact', distributionPlot: 'candles', distributionPriceBasis: 'item', distributionPriceFrom: 0, distributionPriceTo: 100, distributionTrimPercentile: 0, period: 'all', from: '', to: '', fee: 2, grouped: true, onlyDeals: false, pageSize: 50, variant: null }, sortBy: 'unit-price', direction: 'asc' };
 const marketDraftKey = __APP_SLUG_NAME__ + ':market-draft';
@@ -227,7 +237,7 @@ function applyMarket(job) {
 	if (job.id && (!hasMarketDraft || job.running)) editMarket('form', { ...job.form });
 	if (job.capture?.lastAt && job.capture.lastAt !== capturedAt && ui.remote && ui.tab === 'donutsmp' && ui.donutTab === 'market') { if (ui.market.historyMode) void loadMarketHistory(); else void loadMarketCatalog(); }
 	if (wasRunning && !job.running && ui.remote) void loadMarketCatalog();
-	if (job.running && !wasRunning) { ui.market.historyMode = false; openDonutTab('market'); }
+	if (job.running && !wasRunning) { ui.market.historyMode = false; openDonutTab('market', true); }
 	if (!job.running && marketJobWaiter?.id === job.id) { marketJobWaiter.resolve({ ...job }); marketJobWaiter = undefined; }
 }
 async function searchMarket() {
@@ -272,24 +282,24 @@ const sellDraftKey = __APP_SLUG_NAME__ + ':sell-draft';
 let hasSavedDraft = false;
 try {
 	const saved = JSON.parse(localStorage.getItem(sellDraftKey));
-	if (saved && saved.form && saved.timing) {
-		ui.sell.form = { ...ui.sell.form, ...saved.form };
+	if (saved?.timing) {
 		ui.sell.timing = { ...defaultSellTiming, ...saved.timing };
-		ui.sell.target = saved.target;
-		ui.sell.settingsOpen = saved.settingsOpen === true;
+		const directives = saved.directives || (saved.target ? [{ id: createRequestId(), selection: saved.target, form: { ...defaultSellForm, ...saved.form }, slots: 1, enabled: true }] : []);
+		Object.assign(ui.sellConfig, restoreSellConfig(directives, saved.settings));
+		ui.sellConfig.settingsOpen = saved.settingsOpen === true;
 		hasSavedDraft = true;
 	}
 } catch { }
 function saveSellDraft() {
 	try {
-		localStorage.setItem(sellDraftKey, JSON.stringify({ form: ui.sell.form, timing: ui.sell.timing, target: ui.sell.target, settingsOpen: ui.sell.settingsOpen === true }));
+		localStorage.setItem(sellDraftKey, JSON.stringify({ ...ui.sellConfig, timing: ui.sell.timing }));
 		hasSavedDraft = true;
 	} catch { ui.error = 'Browser storage is unavailable. Sell fields cannot be saved on this device.'; }
 }
 function editSell(field, value) {
 	if ((ui.sell.running || ui.sell.starting) && field !== 'settingsOpen') return;
-	ui.sell[field] = JSON.parse(JSON.stringify(value));
-	if (field === 'target' && value) ui.sell.form.stackSize = value.count;
+	const target = field === 'timing' ? ui.sell : ui.sellConfig;
+	target[field] = JSON.parse(JSON.stringify(value));
 	saveSellDraft();
 }
 let desktop;
@@ -337,14 +347,50 @@ const selectionStale = computed(() => {
 	return !current || current.fingerprint !== ui.selected.fingerprint;
 });
 const canClick = computed(() => canAct.value && ui.state.screen?.interactive && selectedSlot.value !== undefined && !selectionStale.value);
-function openDonutTab(tab) { if (onDonutSmp.value) { ui.donutTab = tab; changeTab('donutsmp'); } }
+function openDonutTab(donutTab, automatic = false) {
+	if (onDonutSmp.value) changeTab('donutsmp', { donutTab, automatic });
+}
 async function openStreamingFromPip() {
 	ui.pip = false;
 	changeTab('world');
 	await nextTick();
 	worldControls.value?.openStreaming();
 }
-function changeTab(tab) { if (tab === 'donutsmp' && !onDonutSmp.value) tab = 'inventory'; if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab; if (tab === 'world' && ui.tab !== 'world') ui.pip = false; ui.gesture = null; ui.tab = tab; ui.selected = null; ui.confirmDrop = false; }
+function readTabRoute() {
+	const path = location.pathname.replace(/\/$/, '');
+	const [tab, donutTab = 'sell'] = path.slice(1).split('/');
+	if (tab === 'donutsmp' && (path === '/donutsmp' || path === `/donutsmp/${donutTab}`) && donutTabs.some(view => view.id === donutTab)) return { tab, donutTab };
+	if (tab !== 'donutsmp' && path === `/${tab}` && tabs.some(view => view.id === tab)) return { tab };
+	return null;
+}
+function restoreTab() {
+	if (!ui.remote) return;
+	const route = readTabRoute();
+	if (route?.tab === 'donutsmp' && !onDonutSmp.value) {
+		changeTab('inventory', { automatic: true });
+		return;
+	}
+	changeTab(route?.tab ?? 'inventory', { donutTab: route?.donutTab, fromHistory: true });
+}
+function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory = false } = {}) {
+	// The first game snapshot and job updates must leave explicit URLs available for restoration after login.
+	if (automatic && !ui.remote && readTabRoute()) return;
+	if (tab === 'donutsmp' && !onDonutSmp.value) tab = 'inventory';
+	if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab;
+	if (tab === 'world' && ui.tab !== 'world') ui.pip = false;
+	ui.gesture = null;
+	ui.tab = tab;
+	ui.donutTab = donutTab;
+	ui.selected = null;
+	ui.confirmDrop = false;
+	if (fromHistory) return;
+	const url = new URL(location.href);
+	const path = tab === 'donutsmp' ? `/donutsmp/${donutTab}` : `/${tab}`;
+	if (url.pathname === path || (url.pathname === '/' && tab === 'inventory')) return;
+	url.pathname = path;
+	if (automatic) history.replaceState(null, '', url);
+	else history.pushState(null, '', url);
+}
 function setMode(mode) { ui.gesture = null; ui.mode = mode; }
 function applyState(state) {
 	if (ui.state.session === state.session && state.sequence !== undefined && ui.state.sequence !== undefined && state.sequence < ui.state.sequence) return;
@@ -368,24 +414,29 @@ function applyState(state) {
 	const wasOnDonutSmp = onDonutSmp.value;
 	const menuClosed = ui.state.screen?.interactive && !state.screen?.interactive;
 	ui.state = state;
+	if (!hasSavedDraft && ui.sell.session === state.session && ui.sell.directives) syncSellConfig(ui.sell);
 	if (wasOnDonutSmp && !onDonutSmp.value) leaveDonutSmp();
 	if (!wasOnDonutSmp && onDonutSmp.value) showRunningDonutJob();
 	const container = `${state.session}:${state.screen?.generation}`;
 	if (container !== ui.lastContainer) { ui.gesture = null; desktop?.cancel(); }
-	if (state.screen?.interactive && container !== ui.lastContainer && !isRunning.value && !worldControls.value?.hasCapture() && !(ui.tab === 'donutsmp' && ui.donutTab === 'orders' && state.screen.title.startsWith('Orders')) && !(ui.tab === 'donutsmp' && ['market', 'buy'].includes(ui.donutTab) && auctionPage(state.screen) !== null)) changeTab('inventory');
-	if (menuClosed && boardView.value) changeTab('inventory');
+	if (state.screen?.interactive && container !== ui.lastContainer && !isRunning.value && !worldControls.value?.hasCapture() && !(ui.tab === 'donutsmp' && ui.donutTab === 'orders' && state.screen.title.startsWith('Orders')) && !(ui.tab === 'donutsmp' && ['market', 'buy'].includes(ui.donutTab) && auctionPage(state.screen) !== null)) changeTab('inventory', { automatic: true });
+	if (menuClosed && boardView.value) changeTab('inventory', { automatic: true });
 	ui.lastContainer = container;
 }
 function applySell(sell) {
 	if (sell.id === ui.sell.id && sell.version < ui.sell.version) return;
 	const wasRunning = ui.sell.running;
-	const draft = hasSavedDraft && !sell.running ? { form: ui.sell.form, timing: ui.sell.timing, target: ui.sell.target } : {};
+	const draft = hasSavedDraft && !sell.running ? { timing: ui.sell.timing } : {};
 	Object.assign(ui.sell, sell, draft);
-	ui.sell.form = { ...defaultSellForm, ...ui.sell.form };
-	ui.sell.previousRun = sell.id && sell.target && sell.form ? { target: sell.target, form: { ...defaultSellForm, ...sell.form } } : null;
-	saveSellDraft();
+	if (sell.directives && (sell.running || wasRunning || (!hasSavedDraft && sell.session === ui.state.session))
+		&& (!wasRunning || !sell.running || sell.directives.some((item, index) => item.enabled !== ui.sellConfig.directives[index]?.enabled))) syncSellConfig(sell);
 	ui.sell.countdownUntil = sell.countdown ? performance.now() + sell.countdown.remainingMs : 0;
-	if (sell.running && !wasRunning) openDonutTab('sell');
+	if (sell.running && !wasRunning) openDonutTab('sell', true);
+}
+
+function syncSellConfig(sell) {
+	Object.assign(ui.sellConfig, restoreSellConfig(sell.directives, sell.settings));
+	saveSellDraft();
 }
 
 function applyOrders(job) {
@@ -393,7 +444,7 @@ function applyOrders(job) {
 	const wasRunning = ui.orders.run.running;
 	Object.assign(ui.orders.run, job);
 	ui.orders.run.countdownUntil = job.countdown ? performance.now() + job.countdown.remainingMs : 0;
-	if (job.running && !wasRunning) openDonutTab('orders');
+	if (job.running && !wasRunning) openDonutTab('orders', true);
 }
 function loadAuctionMarketStats(variants, signal) {
 	return ui.remote.marketCatalog({ variants }, signal);
@@ -462,12 +513,12 @@ async function resumeOrderCollection() {
 	finally { ui.busy = false; }
 }
 function showRunningDonutJob() {
-	if (ui.sell.running) openDonutTab('sell');
-	else if (ui.orders.run.running) openDonutTab('orders');
-	else if (ui.market.run.running) openDonutTab('market');
+	if (ui.sell.running) openDonutTab('sell', true);
+	else if (ui.orders.run.running) openDonutTab('orders', true);
+	else if (ui.market.run.running) openDonutTab('market', true);
 }
 function leaveDonutSmp() {
-	if (ui.tab === 'donutsmp') changeTab('inventory');
+	if (ui.tab === 'donutsmp') changeTab('inventory', { automatic: true });
 	ui.orders.selected = null;
 	watchlistGeneration++;
 	if (marketJobWaiter) { marketJobWaiter.resolve({ ...ui.market.run, running: false, phase: 'error' }); marketJobWaiter = undefined; }
@@ -486,6 +537,7 @@ async function connect(restore = false) {
 		desktop = createContainerController({ remote, getState: () => ui.state, setState: applyState, onBusy: busy => { ui.desktopBusy = busy; }, onError: message => { ui.error = message; ui.gesture = null; } });
 		ui.password = '';
 		ui.offline = false;
+		restoreTab();
 	} catch (error) { ui.loginError = error.message; }
 	finally { ui.connecting = false; }
 }
@@ -506,14 +558,22 @@ async function stop() {
 	try { await ui.remote.stop(); }
 	catch (error) { ui.error = `Stop could not reach the client: ${error.message}`; }
 }
-async function startSelling({ target }) {
+async function startSelling() {
 	const restartJobId = !ui.state.enabled && ui.state.session === ui.sell.session && ['stopped', 'error'].includes(ui.sell.phase) ? ui.sell.id : undefined;
 	if (!canLaunchSell.value || (!ui.state.enabled && !restartJobId)) return;
 	ui.busy = true; ui.sell.starting = true; ui.error = '';
 	try {
-		applySell(await ui.remote.startSell({ selection: { itemId: target.itemId, name: target.name, tooltip: target.tooltip }, form: { ...ui.sell.form }, timing: { ...ui.sell.timing }, restartJobId }));
+		applySell(await ui.remote.startSell({ directives: ui.sellConfig.directives, settings: ui.sellConfig.settings, timing: ui.sell.timing, restartJobId }));
 	} catch (error) { ui.error = error.message; }
 	finally { ui.sell.starting = false; ui.busy = false; }
+}
+async function toggleSelling({ id, enabled }) {
+	if (!ui.sell.running) {
+		editSell('directives', ui.sellConfig.directives.map(item => item.id === id ? { ...item, enabled } : item));
+		return;
+	}
+	try { applySell(await ui.remote.toggleSell(ui.sell.id, id, enabled)); }
+	catch (error) { ui.error = error.message; }
 }
 async function resumeSelling() {
 	if (!canLaunchSell.value) return;
@@ -639,6 +699,7 @@ async function runScript() {
 }
 onMounted(async () => {
 	window.addEventListener('resize', resizeViewport);
+	window.addEventListener('popstate', restoreTab);
 	chatTimer = setInterval(() => { ui.chatOverlay = ui.chatOverlay.filter(message => message.expires > Date.now()); }, 500);
 	window.addEventListener('pointermove', movePointer); window.addEventListener('pointerup', endGesture); window.addEventListener('pointercancel', cancelGesture); window.addEventListener('blur', cancelGesture); window.addEventListener('keydown', containerKey);
 	ui.connecting = true;
@@ -648,7 +709,7 @@ onMounted(async () => {
 	} catch { }
 	finally { ui.connecting = false; }
 });
-onUnmounted(() => { window.removeEventListener('resize', resizeViewport); clearInterval(chatTimer); ui.remote?.close(); controller?.abort(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
+onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('popstate', restoreTab); clearInterval(chatTimer); ui.remote?.close(); controller?.abort(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
 </script>
 
 <style>
@@ -656,6 +717,8 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); clearI
 :root {
 	--buy-dim-opacity: .3; --buy-icon-size: 42px; --buy-row-padding: 2px; --buy-meter-width: 76px; --market-field-width: 120px; --market-label-size: 12px; --market-dense-icon: 24px; --market-row-height: 32px; --market-item-width: 230px; --market-mobile-item-width: 140px; --market-chart-height: 90px; --market-distribution-height: 270px; --market-size-card-width: 220px; --market-size-track-height: 6px; --market-stripe: #ffffff04; --market-hover: #ffffff0c; --market-icon-size: 36px; --market-meta-size: 11px;
 	--buy-row-hover: color-mix(in srgb, var(--accent) 18%, var(--dark-panel));
+	--sell-disabled-opacity: .6;
+	--auction-slot-size: 36px; --auction-slot-icon-size: 22px; --auction-chevron-size: 7px;
 	color-scheme: dark;
 	--bg: #252525; --text: #eee; --muted: #b5b5b5; --white: #fff; --accent: #ffff8b; --accent-dim: #8c8c66; --error: #ff8c8c; --online: #90e780;
 	--buy-suggestions-width: 600px;
@@ -733,6 +796,14 @@ img { image-rendering: pixelated; }
 .app-shell.chat-collapsed { grid-template-rows: minmax(0, 1fr) auto 0; }
 .app-shell.dock-right { grid-template-areas: 'body chat' 'hud chat'; grid-template-columns: minmax(0, 1fr) clamp(var(--dock-min-width), var(--chat-side), 60vw); grid-template-rows: minmax(0, 1fr) auto; }
 .app-shell.dock-right.chat-collapsed { grid-template-columns: minmax(0, 1fr) 0; }
+.chat-dock { grid-area: chat; position: relative; display: flex; min-width: 0; min-height: 0; background: var(--dark-panel); }
+.chat-dock.with-pip { padding-top: var(--dock-grip); }
+.chat-dock.with-pip :deep(.dock-chat) { padding-top: var(--gap-xs); }
+.pip-dock { position: relative; flex: none; width: min(var(--pip-width), 40%, max(25%, 100% - var(--dock-min-width))); }
+.dock-right .chat-dock { flex-direction: column; }
+.dock-right .chat-dock.with-pip { padding-top: 0; padding-left: var(--dock-grip); }
+.dock-right .chat-dock.with-pip :deep(.dock-chat) { padding-left: calc(var(--gap-sm) - var(--dock-grip)); }
+.dock-right .pip-dock { order: -1; width: 100%; aspect-ratio: 16 / 9; max-height: 50%; }
 .app-body { grid-area: body; position: relative; width: 100%; max-width: var(--max-width); margin-inline: auto; min-height: 0; min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: var(--gap-sm); container-type: inline-size; }
 .app-body.chat-page, .app-body.world-page { display: flex; flex-direction: column; max-width: none; overflow: hidden; scrollbar-gutter: auto; }
 .chat-page > .topbar, .chat-page > .toolbar, .chat-page > .message-bar { flex: none; }

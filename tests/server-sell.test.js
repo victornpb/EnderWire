@@ -9,36 +9,83 @@ import { fixture } from './fixture.js';
 const selection = { itemId: 'minecraft:deepslate', name: 'Deepslate', tooltip: ['Deepslate'] };
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function waitFor(predicate) { const end = Date.now() + 12000; while (!predicate()) { if (Date.now() > end) throw new Error('Timed out waiting for Node auto sell'); await pause(10); } }
-async function setup(t, { recordMarket = false, delayEnable = false } = {}) {
-	const state = fixture(); state.enabled = true;
+async function setup(t, { recordMarket = false, delayEnable = false, unlockedFirstPage = false, returnToAuction = false, personalPrice = '$ 45K (+$ 900 tax)', personalCapacity = 2 } = {}) {
+	const state = fixture(); state.enabled = true; state.sequence = 0;
 	Object.assign(state.screen, { interactive: false, gameplay: true, inventory: true });
 	Object.assign(state.inventory[9], { itemId: 'minecraft:deepslate', stackKey: 'deepslate64', maxStackSize: 64, tooltip: ['Deepslate'], name: 'Deepslate', count: 64, fingerprint: 'deepslate64' });
 	const listeners = new Set();
 	const game = { state, full: true, calls: [], listeners };
+	const playerSlots = state.screen.slots;
+	const ownSlot = (slot, itemId, name, tooltip = [name], count = 1) => ({ slot, itemId, name, tooltip, count, fingerprint: itemId + '-' + slot });
+	const personalListings = [];
+	function menu(title, slots) { Object.assign(state.screen, { title, slots, generation: state.screen.generation + 1, interactive: true, gameplay: false, inventory: false }); }
+	function auctionHome() { menu('Auction (Page 1)', [ownSlot(0, 'minecraft:chest', 'Your Items')]); }
+	const personalTitle = 'Auction -> Your Items';
+	function ownPage(second) {
+		const slots = Array.from({ length: 54 }, (_, slot) => ownSlot(slot, 'minecraft:air', '', [], 0));
+		const empty = slot => ownSlot(slot, 'minecraft:gray_stained_glass_pane', 'List', ['List', 'Click to sell an item']);
+		for (let slot = 0; slot < 45; slot++) slots[slot] = !second && unlockedFirstPage ? empty(slot) : ownSlot(slot, 'minecraft:red_stained_glass_pane', 'Locked');
+		if (second) {
+			slots[0] = empty(0);
+			slots[45] = ownSlot(45, 'minecraft:arrow', 'Previous Page');
+		} else {
+			slots[0] = ownSlot(0, 'minecraft:deepslate', 'Deepslate', ['Deepslate', personalPrice, 'Time Left:', '23h 58m'], 64);
+			for (let slot = 1; slot < personalCapacity; slot++) {
+				const listing = personalListings[slot - 1];
+				slots[slot] = listing ? { ...listing, slot, fingerprint: listing.itemId + '-' + slot } : empty(slot);
+			}
+		}
+		slots[53] = ownSlot(53, 'minecraft:arrow', 'Next Page');
+		menu(personalTitle, slots);
+	}
 	function publish() { state.sequence = (state.sequence || 0) + 1; for (const listener of listeners) listener(structuredClone(state)); }
 	game.chat = text => { state.chat.push({ id: state.chat.at(-1).id + 1, kind: 'system', text }); publish(); };
+	game.purchase = (name, price) => {
+		const index = personalListings.findIndex(item => item.name === name);
+		assert.notEqual(index, -1);
+		personalListings.splice(index, 1);
+		game.chat('Buyer bought your ' + name + ' for $ ' + price);
+	};
 	const server = createGateway({ password: 'foobar', recordMarket,
 		async bridge(path, method, body) {
-			game.calls.push({ path, body });
+			game.calls.push({ path, body, at: Date.now() });
 			if (path === '/state') return { status: 200, body: structuredClone(state) };
 			if (path === '/enable') state.enabled = true;
 			if (path === '/stop') { state.enabled = false; state.controlEpoch++; }
 			if (path === '/action') {
-				if (body.action === 'open-inventory') Object.assign(state.screen, { interactive: true, gameplay: false, inventory: true });
-				if (body.action === 'close-screen') Object.assign(state.screen, { interactive: false, gameplay: true });
+				if (body.action === 'open-inventory') Object.assign(state.screen, { title: 'Inventory', interactive: true, gameplay: false, inventory: true });
+				if (body.action === 'close-screen') {
+					if (returnToAuction && state.screen.title === personalTitle) auctionHome();
+					else Object.assign(state.screen, { title: 'Game', interactive: false, gameplay: true, slots: playerSlots });
+				}
 				if (body.action === 'container-input') {
 					for (const entry of body.expect || []) assert.deepEqual(entry.path.reduce((value, key) => value?.[key], state), entry.value);
 					const click = body.clicks[0]; const sourceIndex = state.screen.slots[click.slot].inventoryIndex;
-					const source = state.inventory[sourceIndex]; const destination = state.inventory[click.button];
-					state.inventory[click.button] = { ...source, index: click.button, hotbarIndex: click.button };
-					state.inventory[sourceIndex] = { ...destination, index: sourceIndex };
+					if (state.screen.title === 'Auction (Page 1)' && click.slot === 0) {
+						ownPage(false);
+					} else if (state.screen.title === personalTitle && click.slot === 53) {
+						assert.equal(state.screen.slots[45].count, 0, 'The scanner should stop on the first page with locked slots');
+						ownPage(true);
+					} else {
+						const source = state.inventory[sourceIndex]; const destination = state.inventory[click.button];
+						state.inventory[click.button] = { ...source, index: click.button, hotbarIndex: click.button };
+						state.inventory[sourceIndex] = { ...destination, index: sourceIndex };
+					}
 				}
 				if (body.action === 'select-hotbar') state.player.selectedSlot = body.slot;
 				if (body.action === 'command') {
 					for (const entry of body.expect) assert.deepEqual(entry.path.reduce((value, key) => value?.[key], state), entry.value);
-					assert.equal(body.text, 'ah sell 45k');
-					if (game.full) game.chat('You have too many listed items');
-					else { Object.assign(state.inventory[state.player.selectedSlot], { count: 0, fingerprint: 'empty' }); game.chat('You listed 64 Deepslate for $ 45K (+$ 900 tax)'); }
+					if (body.text === 'ah') auctionHome();
+					else {
+						const item = state.inventory[state.player.selectedSlot];
+						assert.equal(body.text, item.name === 'Anvil' ? 'ah sell 1k' : 'ah sell 45k');
+						if (game.full) game.chat('You have too many listed items');
+						else {
+							personalListings.push(ownSlot(1, item.itemId, item.name, [...item.tooltip, '$ ' + body.text.slice(8)], item.count));
+							game.chat('You listed ' + item.count + ' ' + item.name + ' for $ ' + body.text.slice(8).toUpperCase() + ' (+$ 20 tax)');
+							Object.assign(item, { count: 0, fingerprint: 'empty' });
+						}
+					}
 				}
 			}
 			if (path === '/action' && body.action === 'container-input') state.screen.stateId++;
@@ -52,7 +99,7 @@ async function setup(t, { recordMarket = false, delayEnable = false } = {}) {
 	});
 	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 	t.after(async () => { await server.dispatch('stop', {}); await server.sell.settled(); server.closeSockets(); server.closeAllConnections(); server.close(); });
-	return { ...game, server, baseUrl: `http://127.0.0.1:${server.address().port}`, chat: game.chat, setFull(value) { game.full = value; } };
+	return { ...game, ownPage, publish, server, baseUrl: `http://127.0.0.1:${server.address().port}`, chat: game.chat, setFull(value) { game.full = value; } };
 }
 
 test('Node continues selling with every browser disconnected and restores the result on reconnect', async t => {
@@ -145,4 +192,152 @@ test('DonutSMP operations reject other and unidentified servers without dispatch
 		}
 	}
 	assert.ok(game.calls.every(call => call.path === '/state'));
+});
+
+const fastTiming = { ...defaultSellTiming, menuMs: 0, menuJitterMs: 0, actionMs: 0, actionJitterMs: 0, listingMs: 0, listingJitterMs: 0, purchaseMs: 0, purchaseJitterMs: 0 };
+function configureDirectives(game, { deepslate = 2, anvils = 2, total = 2, borrow = false, inspect = false } = {}) {
+	for (let index = 10; index < 9 + deepslate; index++) Object.assign(game.state.inventory[index], game.state.inventory[9], { index });
+	for (let index = 20; index < 20 + anvils; index++) Object.assign(game.state.inventory[index], { itemId: 'minecraft:anvil', name: 'Anvil', tooltip: ['Anvil'], maxStackSize: 64, count: 1, fingerprint: 'anvil' });
+	game.setFull(false);
+	game.publish();
+	return { directives: [
+		{ id: 'deepslate', selection: game.state.inventory[9], form: { price: '45k', tax: 2, basis: 'before', stackSize: 64 }, slots: 1, enabled: true },
+		{ id: 'anvil', selection: game.state.inventory[20], form: { price: '1k', tax: 2, basis: 'before', stackSize: 1 }, slots: 1, enabled: true }
+	], settings: { total, borrow, inspect, hotbarMode: 'swap' }, timing: fastTiming };
+}
+
+test('the global empty-slots hotbar policy applies to every sell directive', async t => {
+	const game = await setup(t);
+	const config = configureDirectives(game);
+	for (const item of game.state.inventory.slice(0, 9)) Object.assign(item, { itemId: 'minecraft:stone', name: 'Stone', count: 64, tooltip: ['Stone'] });
+	game.publish();
+	config.settings.hotbarMode = 'empty';
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	await game.server.sell.settled();
+	const status = game.server.sell.snapshot();
+	assert.equal(status.listed, 0);
+	assert.equal(status.directiveStatus.deepslate.reason, 'hotbar-full');
+	assert.equal(status.directiveStatus.anvil.reason, 'hotbar-full');
+	assert.ok(status.directives.every(item => !Object.hasOwn(item.form, 'hotbarMode')));
+});
+
+test('each managed sale replenishes its own allocation after its item sells', async t => {
+	const game = await setup(t);
+	const remote = createRemote({ baseUrl: game.baseUrl, password: 'foobar' });
+	t.after(() => remote.close());
+	await remote.connect();
+	const started = await remote.startSell(configureDirectives(game));
+	const status = () => game.server.sell.snapshot();
+	await waitFor(() => status().phase === 'full' && status().listed === 2);
+	await remote.toggleSell(started.id, 'anvil', false);
+	game.chat('Buyer bought your Anvil for $ 1K');
+	await waitFor(() => status().auction.used === 1);
+	assert.equal(status().directiveStatus.deepslate.listed, 1);
+	assert.equal(status().directiveStatus.anvil.listed, 1);
+	await remote.toggleSell(started.id, 'anvil', true);
+	await waitFor(() => status().directiveStatus.anvil.listed === 2);
+	assert.equal(status().directiveStatus.deepslate.listed, 1);
+	game.chat('Buyer bought your Deepslate for $ 45K');
+	await game.server.sell.settled();
+	assert.equal(status().directiveStatus.deepslate.listed, 2);
+	assert.equal(status().phase, 'complete');
+});
+
+test('a directive can use a completed directive allocation when borrowing is enabled', async t => {
+	const game = await setup(t);
+	const config = configureDirectives(game, { deepslate: 3, anvils: 1, total: 2, borrow: true });
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	const status = () => game.server.sell.snapshot();
+	await waitFor(() => status().phase === 'full' && status().listed === 2);
+	game.chat('Buyer bought your Anvil for $ 1K');
+	await waitFor(() => status().phase === 'full' && status().listed === 3);
+	assert.equal(status().directiveStatus.deepslate.occupied, 2);
+	assert.equal(status().directiveStatus.anvil.phase, 'complete');
+});
+
+test('checking Your Items counts active and empty slots, skips Locked, and guards the chest click', async t => {
+	const game = await setup(t);
+	const config = configureDirectives(game, { anvils: 2, total: 3, borrow: true, inspect: true });
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	const status = () => game.server.sell.snapshot();
+	await waitFor(() => status().phase === 'full' && status().auction?.empty === 0);
+	assert.equal(status().auction.used, 2);
+	assert.equal(status().auction.free, 0);
+	assert.equal(status().directiveStatus.deepslate.occupied, 1);
+	assert.equal(status().directiveStatus.deepslate.listed, 0);
+	assert.equal(status().directiveStatus.anvil.listed, 1);
+	assert.deepEqual(status().auction.items.map(item => item.name), ['Deepslate', 'Anvil']);
+	assert.deepEqual(status().auction.items.map(item => item.price), [null, 1000]);
+	assert.deepEqual(game.calls.filter(call => call.body?.action === 'command').map(call => call.body.text), ['ah', 'ah sell 1k']);
+	assert.equal(game.calls.some(call => call.body?.clicks?.[0]?.slot === 53), false);
+});
+
+test('Your Items opens once per listing round and refreshes after a slot wait', async t => {
+	const game = await setup(t, { personalCapacity: 3 });
+	const config = configureDirectives(game, { anvils: 3, total: 3, inspect: true });
+	config.directives[1].slots = 2;
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	const status = () => game.server.sell.snapshot();
+	const commands = () => game.calls.filter(call => call.body?.action === 'command').map(call => call.body.text);
+	await waitFor(() => status().phase === 'full' && status().listed === 2);
+	assert.deepEqual(commands(), ['ah', 'ah sell 1k', 'ah sell 1k']);
+	game.purchase('Anvil', '1K');
+	await waitFor(() => status().phase === 'full' && status().listed === 3);
+	assert.deepEqual(commands(), ['ah', 'ah sell 1k', 'ah sell 1k', 'ah', 'ah sell 1k']);
+});
+
+test('Your Items advances only after a fully unlocked page and handles a title without a page number', async t => {
+	const game = await setup(t, { unlockedFirstPage: true });
+	const config = configureDirectives(game, { total: 3, inspect: true });
+	game.setFull(true);
+	game.ownPage(true);
+	game.publish();
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	const status = () => game.server.sell.snapshot();
+	await waitFor(() => status().phase === 'full');
+	assert.equal(status().auction.empty, 45);
+	assert.equal(status().auction.used, 1);
+	assert.equal(game.calls.filter(call => call.body?.clicks?.[0]?.slot === 53).length, 1);
+});
+
+test('Your Items continues when closing a personal page opens the Auction House', async t => {
+	const game = await setup(t, { returnToAuction: true });
+	const config = configureDirectives(game, { deepslate: 1, anvils: 1, total: 2, inspect: true });
+	game.ownPage(true);
+	game.publish();
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	await waitFor(() => game.server.sell.snapshot().listed === 1);
+	const actions = game.calls.filter(call => call.path === '/action').map(call => call.body.text || call.body.action);
+	assert.deepEqual(actions.slice(0, 4), ['close-screen', 'container-input', 'close-screen', 'close-screen']);
+	assert.ok(actions.includes('ah sell 1k'));
+});
+
+test('Your Items uses the inventory menu delay after opening, paging, and closing', async t => {
+	const game = await setup(t, { unlockedFirstPage: true, returnToAuction: true });
+	const config = configureDirectives(game, { total: 3, inspect: true });
+	game.setFull(true);
+	config.timing = { ...fastTiming, menuMs: 50 };
+	const countdowns = [];
+	const unsubscribe = game.server.sell.subscribe(({ phase, countdown }) => {
+		if (phase === 'checking-auction' && countdown) countdowns.push(countdown);
+	});
+	t.after(unsubscribe);
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	await waitFor(() => game.server.sell.snapshot().phase === 'full');
+	const actions = game.calls.filter(call => call.path === '/action');
+	assert.deepEqual(actions.slice(0, 5).map(call => call.body.text || call.body.action), ['ah', 'container-input', 'container-input', 'close-screen', 'close-screen']);
+	assert.deepEqual(countdowns.map(({ kind, durationMs }) => [kind, durationMs]), Array.from({ length: 5 }, () => ['menu', 50]));
+	for (let index = 0; index < 5; index++) assert.ok(actions[index + 1].at - actions[index].at >= 45);
+});
+
+test('Your Items ignores tooltip prices and sends the price from the directive', async t => {
+	const game = await setup(t, { personalPrice: '$ price pending' });
+	const config = configureDirectives(game, { total: 2, inspect: true });
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	const status = () => game.server.sell.snapshot();
+	await waitFor(() => status().phase === 'full' && status().listed === 1);
+	assert.equal(status().directiveStatus.deepslate.occupied, 1);
+	assert.equal(status().auction.items[0].price, null);
+	assert.equal(status().directiveStatus.anvil.listed, 1);
+	assert.equal(game.calls.find(call => call.body?.text?.startsWith('ah sell')).body.text, 'ah sell 1k');
 });

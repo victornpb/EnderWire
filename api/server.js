@@ -72,6 +72,7 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 		if (method === 'sell-status') return { status: 200, body: sell.snapshot() };
 		if (method === 'sell-resume') return { status: 200, body: await sell.resume(body) };
 		if (method === 'sell-start') return { status: 200, body: await sell.start(body) };
+		if (method === 'sell-toggle') return { status: 200, body: sell.toggle(body) };
 		if (method === 'stop') { sell.cancel(); orders.cancel(); market.cancel(); }
 		const releasingInput = body?.action === 'input' && Array.isArray(body.controls) && body.controls.length === 0
 			&& (body.keyboard === undefined || Array.isArray(body.keyboard) && body.keyboard.every(event => event?.action === 0));
@@ -158,6 +159,7 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 				}
 				const endpoints = { '/api/journal': ['GET', 'journal'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
+				if (url.pathname === '/api/sell/toggle') endpoints['/api/sell/toggle'] = ['POST', 'sell-toggle'];
 				if (url.pathname === '/api/orders' && request.method === 'POST') endpoints['/api/orders'] = ['POST', 'orders-collect'];
 				if (url.pathname === '/api/market' && request.method === 'POST') endpoints['/api/market'] = ['POST', 'market-start'];
 				const endpoint = endpoints[url.pathname];

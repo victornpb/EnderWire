@@ -8,7 +8,7 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 	const subscribers = new Set();
 	async function request(path, body, signal) {
 		if (live) return live.request(path, body, signal);
-		const endpoint = path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-resume' ? 'sell/resume' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
+		const endpoint = path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
 		const response = await fetchImpl(`${baseUrl}/api/${endpoint}`, {
 			method: body === undefined ? 'GET' : 'POST',
 			headers: { 'X-Password': password, 'Content-Type': 'application/json' },
@@ -37,7 +37,8 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		state: async signal => live ? live.state() : request('state', undefined, signal),
 		enable: (state, signal) => request('enable', guard(state), signal),
 		stop: () => request('stop', {}),
-		startSell: ({ selection, form, timing, restartJobId }, signal) => request('sell-start', { id: createRequestId(), selection, form, timing, restartJobId }, signal),
+		startSell: (config, signal) => request('sell-start', { ...config, id: createRequestId() }, signal),
+		toggleSell: (jobId, directiveId, enabled) => request('sell-toggle', { jobId, directiveId, enabled }),
 		resumeSell: (jobId, timing, signal) => request('sell-resume', { id: createRequestId(), jobId, timing }, signal),
 		collectOrders: (selection, timing, signal) => request('orders-collect', { id: createRequestId(), selection, timing }, signal),
 		resumeOrders: (jobId, timing, signal) => request('orders-resume', { id: createRequestId(), jobId, timing }, signal),

@@ -1,12 +1,12 @@
 import { orderMenus } from '../shared/orders.js';
 import { collectOrders } from './order-collect.js';
 import { planStackAssembly } from './stack-plan.js';
-import { defaultSellTiming, validateSellTiming } from '../shared/sell-timing.js';
+import { defaultSellTiming, sellDelayMs, validateSellTiming } from '../shared/sell-timing.js';
 import { delay } from '../shared/async.js';
 import { matchesAuctionStack, matchesAuctionItem, sameAuctionItem, isAuctionValueLine, countAuctionStacks, auctionChat, formatAuctionPrice } from '../shared/auction.js';
 import { supportsBridge, expectValue } from '../shared/bridge.js';
 
-export async function runAutoSell({ remote, target, price, signal, onProgress = () => {}, onState = () => {}, random = Math.random, sleep = delay, initialListed = 0, initialCollected = 0, recoverCarried = false, autoCollect = false, collectStackLimit = 0, hotbarMode = 'swap', mode = 'sell', timing = defaultSellTiming }) {
+export async function runAutoSell({ remote, target, price, signal, onProgress = () => {}, onState = () => {}, random = Math.random, sleep = delay, initialListed = 0, initialCollected = 0, recoverCarried = false, autoCollect = false, collectStackLimit = 0, hotbarMode = 'swap', mode = 'sell', timing = defaultSellTiming, listingLimit = Infinity, canList = () => true, onListed = () => {} }) {
 	if (!target || !Number.isInteger(target.count) || target.count < 1 || typeof target.itemId !== 'string' || typeof target.name !== 'string') throw new Error('Select a stack before starting');
 	if (!Number.isSafeInteger(price) || price < 1 || price > 1_000_000_000_000) throw new Error('Invalid listing price');
 	timing = validateSellTiming(timing);
@@ -34,7 +34,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 	function canUseHotbarSlot(item) { return hotbarMode === 'swap' || !item.count || matchesAuctionStack(item, target); }
 	function saleInventory(state) { return state.inventory.filter(item => item.index >= 9 || canUseHotbarSlot(item)); }
 	function countRemaining(state) { return countAuctionStacks(saleInventory(state), target); }
-	function duration(kind) { return timing[kind + 'Ms'] + Math.floor(random() * (timing[kind + 'JitterMs'] + 1)); }
+	function duration(kind) { return sellDelayMs(timing, kind, random); }
 	async function waitDelay(kind, ms) {
 		if (!ms) return;
 		progress(phase, currentSlot, { kind, endsAt: Date.now() + ms, durationMs: ms });
@@ -145,7 +145,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 	async function prepareHotbar() {
 		while (true) {
 			let state = await read(); inventory(state);
-			const needed = Math.min(hotbarCapacity(state), remaining) - preparedCount(state);
+			const needed = Math.min(hotbarCapacity(state), remaining, listingLimit - listed + initialListed) - preparedCount(state);
 			if (needed <= 0) return;
 			const hotbar = state.inventory.slice(0, 9);
 			const empty = hotbar.filter(item => !item.count);
@@ -214,7 +214,8 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 				return { listed, collected };
 			}
 			if (!remaining) { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
-			if (preparedCount(state) < Math.min(hotbarCapacity(state), remaining)) {
+			if (!canList()) return { listed, collected };
+			if (preparedCount(state) < Math.min(hotbarCapacity(state), remaining, listingLimit - listed + initialListed)) {
 				progress('opening');
 				if (!state.screen.interactive) {
 					if (state.paused) await dispatch('resume-game');
@@ -237,6 +238,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 					state = await read(); game(state);
 					if (!remaining) { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
 					if (!matchesAuctionStack(state.inventory.find(item => item.index === slot), target)) break;
+					if (!canList()) return { listed, collected };
 					if (blocked && !credits.length) {
 						progress('full', slot);
 						await waitFor(next => { game(next); return credits.length > 0 || remaining === 0 || !matchesAuctionStack(next.inventory.find(item => item.index === slot), target); }, null);
@@ -255,6 +257,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 					state = await read(); game(state);
 					if (!matchesAuctionStack(state.inventory.find(item => item.index === slot), target)) break;
 					if (state.player.selectedSlot !== slot) throw new Error('Held slot changed; no sell command was sent');
+					if (!canList()) return { listed, collected };
 					if (blocked && !credits.length) continue;
 					if (blocked) credits.shift();
 					const serial = fullSerial;
@@ -266,15 +269,20 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 						game(next);
 						const held = next.inventory.find(item => item.index === slot);
 						if (lastListing?.id > afterChat && held.count === 0) return 'listed';
-						if (!remaining) return 'complete';
+						if (listingLimit === Infinity && !remaining) return 'complete';
 						if (fullSerial > serial) return 'full';
 						if (!matchesAuctionStack(held, target) && held.count !== 0) throw new Error('Held stack changed while waiting for the auction confirmation. Check the game.');
 						return false;
 					});
 					if (outcome.result === 'complete') { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
-					if (outcome.result === 'full') continue;
+					if (outcome.result === 'full') {
+						if (listingLimit !== Infinity) return { listed, collected, full: true };
+						continue;
+					}
 					if (fullSerial === serial) { blocked = false; credits = []; }
-					listed++; progress('listing', slot); break;
+					listed++; onListed(); progress('listing', slot);
+					if (listed - initialListed >= listingLimit) return { listed, collected, full: blocked };
+					break;
 				}
 			}
 		}

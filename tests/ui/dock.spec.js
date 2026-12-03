@@ -41,6 +41,46 @@ test('chat follows window orientation while the hotbar always stays horizontal a
 	await expect(page.locator('.app-shell')).not.toHaveClass(/dock-right/);
 });
 
+test('PiP docks with chat and can switch to a floating window', async ({ page }) => {
+	const toggle = page.getByRole('button', { name: 'Picture-in-picture', exact: true });
+	const chatToggle = page.getByRole('button', { name: 'Toggle chat panel', exact: true });
+	const pip = page.getByRole('region', { name: 'Game picture-in-picture' });
+	const chat = page.getByRole('region', { name: 'Docked chat' });
+	const dockToggle = pip.getByRole('button', { name: 'Dock picture-in-picture', exact: true });
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await toggle.click();
+	await expect(pip).toHaveCSS('position', 'absolute');
+	const top = await pip.boundingBox();
+	const column = await chat.boundingBox();
+	expect(top.x + top.width).toBeCloseTo(column.x + column.width);
+	expect(top.y + top.height).toBeCloseTo(column.y);
+	await expect(chat.getByRole('button', { name: 'Collapse chat' })).toBeInViewport();
+
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(page.locator('.app-shell')).not.toHaveClass(/dock-right/);
+	const right = await pip.boundingBox();
+	const row = await chat.boundingBox();
+	expect(row.x + row.width).toBeCloseTo(right.x);
+	expect(row.y + row.height).toBeCloseTo(right.y + right.height);
+	await expect(chat.getByRole('button', { name: 'Collapse chat' })).toBeInViewport();
+
+	await pip.hover();
+	await expect(dockToggle).toHaveAttribute('aria-pressed', 'true');
+	await dockToggle.click();
+	await expect(pip).toHaveCSS('position', 'fixed');
+	await expect(dockToggle).toBeFocused();
+	await dockToggle.click();
+	await expect(pip).toHaveCSS('position', 'absolute');
+
+	await chatToggle.click();
+	await expect(pip).toHaveCSS('position', 'fixed');
+	await toggle.click();
+	await toggle.click();
+	await expect(pip).toHaveCSS('position', 'fixed');
+	await chatToggle.click();
+	await expect(pip).toHaveCSS('position', 'absolute');
+});
+
 test('drag and keyboard resizing, collapse, position and hotbar choices persist on refresh', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.getByLabel('Chat position', { exact: true }).selectOption('bottom');
@@ -51,8 +91,9 @@ test('drag and keyboard resizing, collapse, position and hotbar choices persist 
 	await expect(handle).toHaveAttribute('aria-valuenow', /3\d/);
 	await page.getByLabel('Chat position', { exact: true }).selectOption('right');
 	handle = page.getByRole('separator', { name: 'Resize chat', exact: true });
+	const initialRight = Number(await handle.getAttribute('aria-valuenow'));
 	await handle.focus(); await page.keyboard.press('ArrowLeft');
-	await expect(handle).toHaveAttribute('aria-valuenow', '22');
+	await expect(handle).toHaveAttribute('aria-valuenow', String(initialRight + 2));
 	const right = await handle.boundingBox();
 	await page.mouse.move(right.x + right.width / 2, right.y + right.height / 2);
 	await page.mouse.down(); await page.mouse.move(right.x - 100, right.y + right.height / 2); await page.mouse.up();

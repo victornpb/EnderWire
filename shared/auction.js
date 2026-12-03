@@ -1,5 +1,21 @@
-export const defaultSellForm = Object.freeze({ price: '45k', tax: 2, basis: 'before', stackSize: 64, hotbarMode: 'swap', autoCollect: false, collectStackLimit: 0 });
+export const defaultSellForm = Object.freeze({ price: '45k', tax: 2, basis: 'before', stackSize: 64, autoCollect: false, collectStackLimit: 0 });
 export const collectionSlotOptions = Object.freeze([1, 9, 18, 27, 36, 0]);
+export const defaultAuctionSlots = Object.freeze({ total: 6, borrow: false, inspect: false, hotbarMode: 'swap' });
+
+export function restoreSellConfig(directives, settings) {
+	const previous = directives.find(item => item.enabled && item.form.hotbarMode !== undefined) ?? directives[0];
+	return {
+		settings: { ...defaultAuctionSlots, hotbarMode: previous?.form.hotbarMode ?? defaultAuctionSlots.hotbarMode, ...settings },
+		directives: directives.map(({ form: { hotbarMode, ...form }, ...item }) => ({ ...item, form }))
+	};
+}
+
+export function validateAuctionSlots(settings) {
+	if (!Number.isInteger(settings?.total) || settings.total < 1 || settings.total > 100) throw new Error('Set total auction slots to a whole number from 1 to 100');
+	if (typeof settings.borrow !== 'boolean' || typeof settings.inspect !== 'boolean') throw new Error('Invalid auction slot settings');
+	if (!['empty', 'swap'].includes(settings.hotbarMode)) throw new Error('Choose a hotbar mode');
+	return { total: settings.total, borrow: settings.borrow, inspect: settings.inspect, hotbarMode: settings.hotbarMode };
+}
 
 export function parsePrice(text) {
 	if (typeof text !== 'string') throw new Error('Enter a price, such as 45000 or 45k');
@@ -59,6 +75,7 @@ export function auctionChat(entry) {
 	if (text === 'You have too many listed items') return { type: 'full' };
 	const listed = /^You listed ([1-9]\d*) (.+) for \$\s*[\d,.]+[KMB]? \(\+\$\s*[\d,.]+[KMB]? tax\)$/.exec(text);
 	if (listed && Number.isSafeInteger(Number(listed[1]))) return { type: 'listed', count: Number(listed[1]), name: listed[2] };
-	if (/^\S+ bought your .+ for \$\s*[\d,.]+[KMB]?$/.test(text)) return { type: 'purchase' };
+	const purchase = /^\S+ bought your (.+) for \$\s*([\d,.]+[KMB]?)$/.exec(text);
+	if (purchase) return { type: 'purchase', name: purchase[1], price: purchase[2].replaceAll(',', '').toLowerCase() };
 	return null;
 }

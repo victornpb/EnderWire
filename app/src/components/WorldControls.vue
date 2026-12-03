@@ -115,8 +115,8 @@
 			</section>
 		</div>
 	</section>
-	<Teleport to="body">
-		<GamePip v-if="pip" :quality="pipSettings" :default-quality="defaultPipSettings" :image="ui.frame?.session === state.session ? ui.frame?.image : undefined" @open-streaming="emit('open-streaming')" @close="emit('close-pip')" @quality="configurePip" />
+	<Teleport v-if="pip" :to="pipDocked ? '#pip-dock' : 'body'">
+		<GamePip :docked="pipDocked" :can-dock="canDockPip" :quality="pipSettings" :default-quality="defaultPipSettings" :image="ui.frame?.session === state.session ? ui.frame?.image : undefined" @toggle-dock="emit('toggle-pip-dock')" @open-streaming="emit('open-streaming')" @close="emit('close-pip')" @quality="configurePip" />
 	</Teleport>
 </template>
 <script setup>
@@ -126,8 +126,8 @@ import { defaultPreviewSettings, previewLimits, validatePreviewSettings } from '
 import UiIcon from './UiIcon.vue';
 import GamePip from './GamePip.vue';
 import PreviewQualityFields from './PreviewQualityFields.vue';
-const props = defineProps({ remote: { type: Object, required: true }, state: { type: Object, required: true }, enabled: Boolean, active: Boolean, pip: Boolean });
-const emit = defineEmits(['error', 'hotbar', 'open-streaming', 'close-pip']);
+const props = defineProps({ remote: { type: Object, required: true }, state: { type: Object, required: true }, enabled: Boolean, active: Boolean, pip: Boolean, pipDocked: Boolean, canDockPip: Boolean });
+const emit = defineEmits(['error', 'hotbar', 'open-streaming', 'close-pip', 'toggle-pip-dock']);
 const streamingMenu = useTemplateRef('streaming-menu');
 const streamingTrigger = useTemplateRef('streaming-trigger');
 const gameView = useTemplateRef('game-view');

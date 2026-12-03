@@ -2,8 +2,9 @@ import { isDonutSmp } from '../shared/donutsmp.js';
 import { orderMenus, deliveredOrder } from '../shared/orders.js';
 import { defaultSellTiming, validateSellTiming } from '../shared/sell-timing.js';
 import { randomUUID } from 'node:crypto';
-import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultSellForm, matchesAuctionItem, sameAuctionItem } from '../shared/auction.js';
+import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultAuctionSlots, defaultSellForm, matchesAuctionItem, restoreSellConfig, sameAuctionItem, validateAuctionSlots } from '../shared/auction.js';
 import { runAutoSell } from './auto-sell.js';
+import { runSellDirectives } from './sell-directives.js';
 import { supportsBridge } from '../shared/bridge.js';
 
 export function createSellService({ bridge, channel, preferences, run = runAutoSell, mode = 'sell' }) {
@@ -11,6 +12,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 	const saved = preferences?.read();
 	if (saved) {
 		Object.assign(job, { target: saved.target, form: { ...defaultSellForm, ...saved.form }, timing: saved.timing });
+		if (saved.directives) Object.assign(job, restoreSellConfig(saved.directives, saved.settings));
 		if (saved.lastJob) Object.assign(job, saved.lastJob, { version: saved.lastJob.version + 1, running: false, countdown: null });
 	}
 	let starting = false;
@@ -19,28 +21,66 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 	let finished = Promise.resolve();
 	const listeners = new Set();
 	const accepted = new Set();
+	const events = new EventTarget();
+	let ledger = saved?.ledger;
+	let activeDirectives;
 	function snapshot() { const value = structuredClone(job); if (value.countdown) value.countdown.remainingMs = Math.max(0, value.countdown.endsAt - Date.now()); return value; }
 	function publish(fields) { job = { ...job, ...fields, version: job.version + 1 }; for (const listener of [...listeners]) listener(snapshot()); }
 	function publicError(message, status = 409) { const error = new Error(message); error.status = status; error.publicMessage = message; return error; }
+	function sale(selection, form) {
+		if (!selection || typeof selection.itemId !== 'string' || typeof selection.name !== 'string' || !Array.isArray(selection.tooltip) || !selection.tooltip.every(line => typeof line === 'string') || !form) throw publicError('Invalid auto-sell item', 400);
+		if (form.autoCollect !== undefined && typeof form.autoCollect !== 'boolean') throw publicError('autoCollect must be a boolean', 400);
+		const collectStackLimit = form.collectStackLimit ?? defaultSellForm.collectStackLimit;
+		if (!collectionSlotOptions.includes(collectStackLimit)) throw publicError('Choose a valid number of collection slots', 400);
+		let price;
+		try { price = calculateAuctionPrice(form.price, form.tax, form.basis).listed; }
+		catch (error) { throw publicError(error.message, 400); }
+		return { price, form: { price: form.price, tax: form.tax, basis: form.basis, stackSize: form.stackSize, autoCollect: form.autoCollect === true, collectStackLimit } };
+	}
 	const service = {
 		snapshot,
 		active() { return starting || job.running; },
 		subscribe(listener) { listeners.add(listener); listener(snapshot()); return () => listeners.delete(listener); },
+		toggle(request) {
+			const directive = activeDirectives?.find(item => item.id === request?.directiveId);
+			if (!job.running || job.id !== request?.jobId || !directive || typeof request.enabled !== 'boolean') throw publicError('The active sell directives changed');
+			directive.enabled = request.enabled;
+			publish({ directives: job.directives.map(item => item.id === directive.id ? { ...item, enabled: directive.enabled } : item) });
+			events.dispatchEvent(new Event('change'));
+			return snapshot();
+		},
 		async start(request, resumeFrom) {
 			if (mode === 'collect' && request) request = { ...request, form: { price: '1', tax: 0, basis: 'before', stackSize: 1, autoCollect: false } };
-			if (!request || typeof request.id !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(request.id) || !request.selection || typeof request.selection.itemId !== 'string' || typeof request.selection.name !== 'string' || !Array.isArray(request.selection.tooltip) || !request.selection.tooltip.every(line => typeof line === 'string') || !request.form) throw publicError('Invalid auto-sell request', 400);
-			if (request.form.autoCollect !== undefined && typeof request.form.autoCollect !== 'boolean') throw publicError('autoCollect must be a boolean', 400);
-			const hotbarMode = request.form.hotbarMode === undefined ? defaultSellForm.hotbarMode : request.form.hotbarMode;
-			if (hotbarMode !== 'empty' && hotbarMode !== 'swap') throw publicError('Choose a hotbar mode', 400);
-			const collectStackLimit = request.form.collectStackLimit === undefined ? defaultSellForm.collectStackLimit : request.form.collectStackLimit;
-			if (!collectionSlotOptions.includes(collectStackLimit)) throw publicError('Choose 1, 9, 18, 27, or 36 collection slots, or fill inventory', 400);
+			if (!request || typeof request.id !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(request.id)) throw publicError('Invalid auto-sell request', 400);
+			const managed = mode === 'sell' && request.directives !== undefined;
 			if (accepted.has(request.id)) { if (job.id === request.id) return snapshot(); throw publicError('Duplicate auto-sell start rejected'); }
 			if (starting || job.running) throw publicError('Auto sell is already running');
 			const restarting = request.restartJobId !== undefined;
 			if (restarting && (mode !== 'sell' || request.restartJobId !== job.id || !['stopped', 'error'].includes(job.phase))) throw publicError('There is no stopped auto-sell job to replace');
-			let pricing; let timing;
-			try { timing = validateSellTiming(request.timing ?? defaultSellTiming); pricing = calculateAuctionPrice(request.form.price, request.form.tax, request.form.basis); }
+			let timing; let settings;
+			try {
+				timing = validateSellTiming(request.timing ?? defaultSellTiming);
+				if (managed) settings = validateAuctionSlots(request.settings);
+			}
 			catch (error) { throw publicError(error.message, 400); }
+			let directives;
+			if (managed) {
+				if (!Array.isArray(request.directives) || !request.directives.length || request.directives.length > settings.total) throw publicError('Add at least one sell directive within your auction slot limit', 400);
+				directives = request.directives.map((item, index) => {
+					if (typeof item?.id !== 'string' || !/^[a-z\d-]{1,80}$/i.test(item.id) || typeof item.enabled !== 'boolean' || !Number.isInteger(item.slots) || item.slots < 1 || item.slots > settings.total) throw publicError('Invalid sell directive or slot allocation', 400);
+					const entry = sale(item.selection, item.form);
+					if (request.directives.slice(0, index).some(other => other.id === item.id || sameAuctionItem(other.selection, item.selection))) throw publicError('Each item can have one sell directive', 400);
+					const previous = resumeFrom?.directiveStatus?.[item.id];
+					return { ...entry, id: item.id, slots: item.slots, enabled: item.enabled, selection: item.selection, listed: previous?.listed ?? 0, collected: previous?.collected ?? 0, phase: 'ready', reason: '' };
+				});
+				if (!directives.some(item => item.enabled) || directives.reduce((sum, item) => sum + item.slots, 0) > settings.total) throw publicError('Enable a sell directive and keep allocated slots within your total', 400);
+			}
+			const single = managed ? null : sale(request.selection, request.form);
+			if (single) {
+				const hotbarMode = request.form.hotbarMode ?? defaultAuctionSlots.hotbarMode;
+				if (!['empty', 'swap'].includes(hotbarMode)) throw publicError('Choose a hotbar mode', 400);
+				single.form.hotbarMode = hotbarMode;
+			}
 			starting = true;
 			const attempt = generation;
 			try {
@@ -49,16 +89,28 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				if (attempt !== generation) throw publicError('Auto-sell start was canceled');
 				if (!isDonutSmp(initial.body)) throw publicError('Connect to DonutSMP to use Auto Sell or Orders.');
 				if (!supportsBridge(initial.body, ['container-input', 'command', 'select-hotbar', 'open-inventory', 'close-screen'])) throw publicError('Bridge API v1 with guarded inventory and commands is required');
-				const source = mode === 'collect' ? initial.body.screen.title === orderMenus.own && initial.body.screen.slots.find(item => deliveredOrder(item, request.selection.itemId)) : initial.body.inventory.find(item => matchesAuctionItem(item, request.selection));
 				if (resumeFrom && initial.body.session !== resumeFrom.session) throw publicError('The player session changed. Select the item again.');
 				if (restarting && initial.body.session !== job.session) throw publicError('The player session changed. Enable controls before starting auto sell.');
-				const fallback = resumeFrom?.target || (mode === 'sell' && request.form.autoCollect && job.target && sameAuctionItem(job.target, request.selection) ? job.target : null);
-				const selected = source || fallback;
-				if (!selected) throw publicError('The selected stack changed. Select it again.');
-				if (!Number.isInteger(request.form.stackSize) || request.form.stackSize < 1 || request.form.stackSize > selected.maxStackSize) throw publicError('Choose a valid stack size', 400);
-				const target = { ...selected, count: request.form.stackSize };
-				if (initial.body.screen.carried.count && (!resumeFrom || !initial.body.screen.interactive || (mode === 'collect' ? initial.body.screen.carried.itemId !== target.itemId : !sameAuctionItem(initial.body.screen.carried, target)))) throw publicError('Place the carried stack before starting auto sell');
-				const form = { price: request.form.price, tax: request.form.tax, basis: request.form.basis, stackSize: request.form.stackSize, hotbarMode, autoCollect: request.form.autoCollect === true, collectStackLimit };
+				function resolveTarget(selection, form, fallback) {
+					const source = mode === 'collect' ? initial.body.screen.title === orderMenus.own && initial.body.screen.slots.find(item => deliveredOrder(item, selection.itemId)) : initial.body.inventory.find(item => matchesAuctionItem(item, selection));
+					const selected = source || fallback;
+					if (!selected) throw publicError('The selected stack changed. Select it again.');
+					if (!Number.isInteger(form.stackSize) || form.stackSize < 1 || form.stackSize > selected.maxStackSize) throw publicError('Choose a valid stack size', 400);
+					return { ...selected, count: form.stackSize };
+				}
+				const carried = initial.body.screen.carried;
+				if (managed) for (const item of directives) {
+					const selection = item.selection;
+					if (!Number.isInteger(selection.maxStackSize) || selection.maxStackSize < 1 || selection.maxStackSize > 99) throw publicError('Invalid item stack limit', 400);
+					item.target = resolveTarget(selection, item.form, selection);
+					item.remaining = countAuctionStacks(initial.body.inventory, item.target);
+				}
+				const form = single?.form || { ...defaultSellForm };
+				const fallback = resumeFrom?.target || (single?.form.autoCollect && job.target && sameAuctionItem(job.target, request.selection) ? job.target : null);
+				const target = single ? resolveTarget(request.selection, form, fallback) : null;
+				const recoverCarried = Boolean(resumeFrom && carried.count && initial.body.screen.interactive);
+				const recoveryTarget = managed ? directives.find(item => item.enabled && sameAuctionItem(carried, item.target))?.target : target;
+				if (carried.count && (!recoverCarried || !recoveryTarget || (mode === 'collect' ? carried.itemId !== recoveryTarget.itemId : !sameAuctionItem(carried, recoveryTarget)))) throw publicError('Place the carried stack before starting auto sell');
 				if ((resumeFrom || restarting) && !initial.body.enabled) {
 					// The shared stream may still cache controls-off state until the enable event arrives.
 					initial.body = await new Promise((resolve, reject) => {
@@ -83,7 +135,10 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				}
 				if (!initial.body.enabled) throw publicError('Enable controls before starting auto sell');
 				if (attempt !== generation) throw publicError('Auto-sell start was canceled');
-				preferences?.save({ target, form, timing });
+				const configured = directives?.map(({ target, id, slots, enabled, form }) => ({ selection: target, id, slots, enabled, form }));
+				activeDirectives = directives;
+				if (managed && ledger?.session !== initial.body.session) ledger = { session: initial.body.session, cursor: Math.max(0, ...initial.body.chat.map(entry => entry.id)), listings: [] };
+				preferences?.save({ target, form, timing, directives: configured, settings, ledger });
 				controller = new AbortController();
 				const activeController = controller;
 				const session = initial.body.session;
@@ -109,11 +164,14 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 					}
 				};
 				accepted.add(request.id); if (accepted.size > 2048) accepted.delete(accepted.values().next().value);
-				publish({ mode, collected: resumeFrom?.collected || 0, collectionReason: '', session: initial.body.session, timing, countdown: null, id: request.id, running: true, phase: 'opening', listed: resumeFrom?.listed || 0, remaining: countAuctionStacks(initial.body.inventory, target), credits: 0, slot: 0, error: '', target: structuredClone(target), form, price: pricing.listed });
+				publish({ mode, collected: resumeFrom?.collected || 0, collectionReason: '', session: initial.body.session, timing, countdown: null, id: request.id, running: true, phase: 'opening', listed: resumeFrom?.listed || 0, remaining: target ? countAuctionStacks(initial.body.inventory, target) : directives.reduce((sum, item) => sum + (item.enabled ? item.remaining : 0), 0), credits: 0, slot: 0, error: '', target, form, price: single?.price ?? null, directives: configured, settings, directiveStatus: resumeFrom?.directiveStatus ?? {}, auction: null, activeDirectiveId: null });
 				const result = snapshot();
 				finished = Promise.resolve().then(async () => {
 					try {
-						await run({ initialCollected: resumeFrom?.collected || 0, mode, autoCollect: form.autoCollect, collectStackLimit, hotbarMode, timing, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target: structuredClone(target), price: pricing.listed, signal: activeController.signal, onProgress(progress) { if (!activeController.signal.aborted) publish(progress); } });
+						const signal = activeController.signal;
+						function onProgress(progress) { if (!signal.aborted) publish(progress); }
+						if (managed) await runSellDirectives({ remote, directives, settings, timing, signal, ledger, events, recoverCarried, run, onProgress });
+						else await run({ ...form, initialCollected: resumeFrom?.collected || 0, mode, timing, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target, price: single.price, signal, onProgress });
 					} catch (error) {
 						publish({ phase: error.name === 'AbortError' ? 'stopped' : 'error', error: error.message });
 						if (!activeController.signal.aborted) {
@@ -121,17 +179,18 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 							if (current?.session === session) { try { await bridge('/stop', 'POST', {}); } catch { } }
 						}
 					} finally {
-						upstream.close(); observers.clear(); publish({ running: false, countdown: null });
-						const lastJob = ['stopped', 'error'].includes(job.phase) ? { id: job.id, version: job.version, session: job.session, phase: job.phase, listed: job.listed, remaining: job.remaining, error: job.error, collected: job.collected, collectionReason: job.collectionReason } : null;
-						preferences?.save({ target: job.target, form: job.form, timing: job.timing, lastJob });
+						upstream.close(); observers.clear(); activeDirectives = null; publish({ running: false, countdown: null });
+						const lastJob = ['stopped', 'error'].includes(job.phase) ? { id: job.id, version: job.version, session: job.session, phase: job.phase, listed: job.listed, remaining: job.remaining, error: job.error, collected: job.collected, collectionReason: job.collectionReason, directiveStatus: job.directiveStatus } : null;
+						preferences?.save({ target: job.target, form: job.form, timing: job.timing, directives: job.directives, settings: job.settings, ledger, lastJob });
 					}
 				});
 				return result;
 			} finally { starting = false; }
 		},
 		async resume(request) {
-			if (!request || request.jobId !== job.id || !job.target || !['stopped', 'error'].includes(job.phase) || starting || job.running) throw publicError('There is no stopped auto-sell job to resume');
+			if (!request || request.jobId !== job.id || !(job.target || job.directives?.length) || !['stopped', 'error'].includes(job.phase) || starting || job.running) throw publicError('There is no stopped auto-sell job to resume');
 			const previous = snapshot();
+			if (previous.directives) return service.start({ id: request.id, directives: previous.directives, settings: previous.settings, timing: request.timing ?? previous.timing }, previous);
 			return service.start({ id: request.id, selection: { itemId: previous.target.itemId, name: previous.target.name, tooltip: previous.target.tooltip }, form: previous.form, timing: request.timing ?? previous.timing }, previous);
 		},
 		cancel() { generation++; controller?.abort(); },

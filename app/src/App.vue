@@ -790,7 +790,7 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window
 	--buy-suggestions-width: 600px;
 	--modal-backdrop: #000b;
 	--panel: #c6c6c6; --panel-text: #303030; --panel-light: #fff; --panel-shadow: #555; --dark-panel: #171717ee; --dark-border: #080808;
-	--board: #c6c6c6; --slot-bg: #8b8b8b; --slot-hover: #b0b0b0; --slot-label: #333; --slot-border: 2px solid; --slot-shadow: inset 2px 2px #373737, inset -2px -2px #fff; --slot-radius: 0; --slot-gap: 0px; --slot-edge: 2px; --slot-icon-size: 88.8889%;
+	--board: #c6c6c6; --slot-bg: #8b8b8b; --slot-hover: #b0b0b0; --slot-label: #333; --slot-border: 2px solid; --slot-shadow: inset 2px 2px #373737, inset -2px -2px #fff; --slot-radius: 0; --slot-gap: 0px; --slot-edge: 2px; --slot-icon-size: 88.8889%; --slot-count-size: min(40cqw, 20px); --slot-number-size: min(25cqw, 10px);
 	--button: #777; --button-light: #aaa; --button-shadow: #444; --button-active: #96966f; --input: #080808; --line: #444; --danger: #a55858;
 	--resume-bg: #356a37; --resume-hover: #478247;
 	--gap-xs: 4px; --gap-sm: 8px; --gap: 16px; --gap-lg: 24px; --gap-xl: 40px; --radius-sm: 2px; --touch: 40px; --icon-size: 18px;
@@ -799,7 +799,7 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window
 	--control-label-size: 13px; --control-border: 2px solid #111; --equipped-bg: #356d78; --equipped-border: #a4f0ff; --equipped-ring: inset 0 0 0 3px var(--equipped-border); --movement-pad-width: 260px;
 	--tooltip-layer: 1000; --tooltip-max-width: 420px; --tooltip-frame: 2px solid var(--tooltip-border); --tooltip-shadow: 0 0 0 2px #160b20; --cursor-size: 36px;
 	--dock-min-height: 160px; --dock-min-width: 240px; --dock-control: 32px; --dock-grip: 6px; --top-item-size: 24px; --vital-icon-size: 14px; --hud-status-width: 240px;
-	--compact-chat-height: 240px; --chat-log-size: 14px; --chat-preview-size: 13px; --sell-content-width: 720px; --sell-inventory-width: 420px; --delay-icon-size: 28px; --pip-width: 320px; --pip-min-width: 160px; --pip-shadow: 0 8px 24px rgb(0 0 0 / 55%); --world-panel-width: 336px; --world-touch: 44px; --world-screen-off: #000;
+	--compact-chat-height: 240px; --chat-log-size: 14px; --chat-preview-size: 13px; --sell-content-width: 720px; --sell-inventory-width: 420px; --sell-card-width: 280px; --sell-editor-width: 640px; --delay-icon-size: 28px; --pip-width: 320px; --pip-min-width: 160px; --pip-shadow: 0 8px 24px rgb(0 0 0 / 55%); --world-panel-width: 336px; --world-touch: 44px; --world-screen-off: #000;
 	--touch-stick-size: 152px; --touch-actions-width: 212px; --touch-key-min: 44px; --touch-key-size: 52px; --touch-actions-height: calc(2 * var(--touch-key-size) + var(--touch-key-min) + 2 * var(--gap-sm)); --touch-key-radius: 12px; --touch-jump-icon: 26px; --touch-edit-handle: 24px; --touch-edit-stick-min: 72px;
 	--touch-portrait-stick-size: 184px; --touch-portrait-deck-min: 212px; --touch-grid-line: rgb(255 255 255 / 26%); --touch-grid-subline: rgb(255 255 255 / 10%);
 	--landscape-nav-height: 36px; --landscape-menu-key-height: 28px;

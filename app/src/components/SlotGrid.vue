@@ -9,13 +9,13 @@
 			<span class="slot-id">{{ item.slot ?? item.index }}</span>
 		</button>
 	</div>
-	<ItemTooltip :item="hovered" :x="ui.x" :y="ui.y" />
+	<ItemTooltip :local="localTooltip" :item="hovered" :x="ui.x" :y="ui.y" />
 </template>
 
 <script setup>
 import { computed, reactive } from 'vue';
 import ItemTooltip from './ItemTooltip.vue';
-const props = defineProps({ items: { type: Array, required: true }, label: { type: String, required: true }, icons: { type: Object, default: () => ({}) }, selected: { type: Number, default: -1 }, equippedIndex: { type: Number, default: -1 }, frame: { type: Object, default: null }, layout: Boolean, hotbar: Boolean, native: Boolean, disabled: Boolean, tooltips: { type: Boolean, default: true }, dragged: { type: Array, default: () => [] } });
+const props = defineProps({ items: { type: Array, required: true }, label: { type: String, required: true }, icons: { type: Object, default: () => ({}) }, selected: { type: Number, default: -1 }, equippedIndex: { type: Number, default: -1 }, frame: { type: Object, default: null }, layout: Boolean, hotbar: Boolean, native: Boolean, disabled: Boolean, localTooltip: Boolean, tooltips: { type: Boolean, default: true }, dragged: { type: Array, default: () => [] } });
 const emit = defineEmits(['select', 'activate', 'secondary', 'gesture']);
 const ui = reactive({ hover: undefined, x: 0, y: 0 });
 const hovered = computed(() => props.tooltips ? props.items.find(item => (item.slot ?? item.index) === ui.hover) : null);
@@ -46,7 +46,7 @@ function slotLabel(item) {
 
 <style scoped>
 .slots { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: var(--slot-gap); width: 100%; background: var(--board); padding: 0; border-radius: var(--radius-sm); }
-.tile { position: relative; display: grid; place-items: center; aspect-ratio: 1; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: var(--slot-radius); overflow: hidden; touch-action: manipulation; }
+.tile { container-type: inline-size; position: relative; display: grid; place-items: center; aspect-ratio: 1; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: var(--slot-radius); overflow: hidden; touch-action: manipulation; }
 .tile:hover:not(.equipped):not(:disabled) { background: var(--slot-hover); }
 .tile:disabled { opacity: 1; }
 .tile.selected { background: var(--accent-dim); outline: var(--slot-edge) solid var(--accent); outline-offset: calc(-1 * var(--slot-edge)); }
@@ -54,13 +54,13 @@ function slotLabel(item) {
 .tile.native { touch-action: none; }
 .tile.dragged { background: var(--accent-dim); border-color: var(--accent); }
 .item-icon { width: var(--slot-icon-size); height: var(--slot-icon-size); image-rendering: pixelated; object-fit: contain; pointer-events: none; }
-.count { position: absolute; bottom: 1px; right: 3px; color: var(--white); font: var(--font-count); text-shadow: var(--count-shadow); pointer-events: none; }
-.slot-key { position: absolute; top: 2px; left: 4px; color: var(--slot-label); font: var(--font-small); pointer-events: none; }
+.count { position: absolute; bottom: 1px; right: 3px; color: var(--white); font: var(--font-count); font-size: var(--slot-count-size); text-shadow: var(--count-shadow); pointer-events: none; }
+.slot-key { position: absolute; top: 2px; left: 4px; color: var(--slot-label); font: var(--font-small); font-size: var(--slot-number-size); pointer-events: none; }
 .equipped:not(.selected):not(.dragged) .slot-key { color: var(--white); text-shadow: var(--count-shadow); }
-.slot-id { position: absolute; top: 2px; right: 3px; font: var(--font-small); color: var(--slot-label); opacity: 0; }
+.slot-id { position: absolute; top: 2px; right: 3px; font: var(--font-small); font-size: var(--slot-number-size); color: var(--slot-label); opacity: 0; }
 .tile:hover .slot-id, .tile:focus-visible .slot-id { opacity: 1; }
 .loading-icon { width: 55%; height: 55%; border: 1px dashed var(--muted); border-radius: var(--radius-sm); opacity: .4; }
 .empty-icon { opacity: .6; }
 .positioned { display: block; position: relative; padding: 0; }
-.positioned .tile { position: absolute; border-width: 0; aspect-ratio: auto; }
+.positioned .tile { container-type: inline-size; position: absolute; border-width: 0; aspect-ratio: auto; }
 </style>

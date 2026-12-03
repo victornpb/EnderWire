@@ -1,10 +1,10 @@
 <template>
-	<Teleport to="body"><div v-if="item?.count > 0" ref="tooltip" class="item-tooltip" role="tooltip" :style="position"><TooltipLines :item="item" /></div></Teleport>
+	<Teleport to="body" :disabled="local"><div v-if="item?.count > 0" ref="tooltip" class="item-tooltip" role="tooltip" :style="position"><TooltipLines :item="item" /></div></Teleport>
 </template>
 <script setup>
 import { computed, onUpdated, reactive, useTemplateRef } from 'vue';
 import TooltipLines from './TooltipLines.vue';
-const props = defineProps({ item: { type: Object, default: null }, x: { type: Number, default: 0 }, y: { type: Number, default: 0 } });
+const props = defineProps({ local: Boolean, item: { type: Object, default: null }, x: { type: Number, default: 0 }, y: { type: Number, default: 0 } });
 const element = useTemplateRef('tooltip');
 const size = reactive({ width: 240, height: 80 });
 const position = computed(() => {

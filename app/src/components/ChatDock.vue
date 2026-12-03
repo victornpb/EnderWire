@@ -2,16 +2,17 @@
 	<section class="dock-chat" :class="{ right: position === 'right' }" aria-label="Docked chat" data-local-keys>
 		<div class="dock-resize" role="separator" tabindex="0" aria-label="Resize chat" :aria-orientation="orientation" :aria-valuenow="size" aria-valuemin="10" aria-valuemax="60" @pointerdown="beginResize" @pointermove="resize" @pointerup="endResize" @pointercancel="endResize" @lostpointercapture="endResize" @keydown.stop="resizeKey"></div>
 		<header class="dock-heading"><strong>Chat</strong><label class="sr-only" for="chat-position">Chat position</label><select id="chat-position" :value="dock.position" title="Portrait windows always dock chat at the bottom." @change="$emit('change', 'position', $event.target.value)"><option value="auto">Auto</option><option value="bottom">Bottom</option><option value="right">Right</option></select><ChatFilters :filters="filters" @filter="(...args) => $emit('filter', ...args)" /><button class="text-button" aria-label="Open full chat" title="Open full chat" @click="$emit('full')"><UiIcon name="chat" /></button><button class="text-button" aria-label="Collapse chat" title="Collapse chat" @click="$emit('change', 'collapsed', true)"><UiIcon name="collapse" /></button></header>
-		<div class="dock-content"><ChatLog :messages="messages" :filters="filters" compact /><form class="composer" @submit.prevent="$emit('send')"><label class="sr-only" for="dock-message">Message or slash command</label><input id="dock-message" :value="message" maxlength="256" placeholder="Chat or /command" :disabled="!enabled" autocomplete="off" @input="$emit('message', $event.target.value)"><button class="game-button" :disabled="!enabled || !message.trim()">Send</button></form></div>
+		<div class="dock-content"><ChatLog :messages="messages" :filters="filters" compact /><form class="composer" @submit.prevent="$emit('send')"><label class="sr-only" for="dock-message">Message or slash command</label><input ref="message-input" id="dock-message" :value="message" maxlength="256" placeholder="Chat or /command" :disabled="!enabled" autocomplete="off" @input="$emit('message', $event.target.value)"><button class="game-button" :disabled="!enabled || !message.trim()">Send</button></form></div>
 	</section>
 </template>
 <script setup>
-import { computed, reactive } from 'vue';
+import { computed, reactive, useTemplateRef } from 'vue';
 import ChatLog from './ChatLog.vue';
 import ChatFilters from './ChatFilters.vue';
 import UiIcon from './UiIcon.vue';
 const props = defineProps({ position: { type: String, required: true }, dock: { type: Object, required: true }, messages: { type: Array, required: true }, filters: { type: Object, required: true }, message: { type: String, required: true }, enabled: Boolean });
 const emit = defineEmits(['change', 'resize', 'save', 'full', 'filter', 'message', 'send']);
+const messageInput = useTemplateRef('message-input');
 const drag = reactive({ pointer: null });
 const size = computed(() => props.dock[props.position]);
 const orientation = computed(() => props.position === 'right' ? 'vertical' : 'horizontal');
@@ -31,6 +32,8 @@ function resizeKey(event) {
 	else return;
 	event.preventDefault(); emit('change', props.position, Math.max(10, Math.min(60, value)));
 }
+function focusMessage() { messageInput.value?.focus(); }
+defineExpose({ focusMessage });
 </script>
 <style scoped>
 .dock-chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: calc(var(--gap-xs) + var(--dock-grip)) var(--gap-sm) var(--gap-xs); overflow: hidden; }

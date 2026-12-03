@@ -27,7 +27,8 @@
 				<button class="text-button square-button" aria-label="Toggle chat panel" title="Show or hide chat" :aria-pressed="dockExpanded || ui.tab === 'chat'" @click="toggleChat" data-local-keys><UiIcon name="chat" /></button>
 				<button v-if="!ui.state.enabled" class="game-button enable" :disabled="!ui.state.connected || ui.offline || ui.busy" @click="enable">Enable controls</button>
 				<button v-if="ui.state.paused" class="game-button resume-button" :disabled="!canAct" @click="act('resume-game')"><UiIcon name="play" />Resume game</button>
-				<button v-else class="game-button" :disabled="!canAct || !updated || ui.state.screen?.interactive" @click="act('pause-game')"><UiIcon name="pause" />Pause game</button>
+				<button v-else-if="ui.state.screen?.gameplay === true" class="game-button" :disabled="!canAct || !updated" @click="act('pause-game')"><UiIcon name="pause" />Pause game</button>
+				<button v-else class="game-button" :disabled="!canHoldInput" @click="sendEscape"><UiIcon name="close" />Close screen</button>
 				<button class="game-button stop-button" @click="stop"><UiIcon name="stop" />Stop</button>
 			</div>
 		</header>
@@ -103,7 +104,7 @@
 		</div>
 		</div>
 		<div class="chat-dock" :class="{ 'with-pip': pipDocked }">
-			<ChatDock v-if="dockExpanded" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canAct" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="ui.message = $event" @send="sendMessage" />
+			<ChatDock v-if="dockExpanded" ref="chat-dock" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canAct" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="ui.message = $event" @send="sendMessage" />
 			<div v-show="pipDocked" id="pip-dock" class="pip-dock"></div>
 		</div>
 		<div v-if="ui.tab !== 'chat' && !dockExpanded && ui.chatFilters.chat" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in ui.chatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>
@@ -137,13 +138,14 @@ import { marketPeriodBounds } from '../../shared/market-period.js';
 import { defaultSellTiming } from '../../shared/sell-timing.js';
 import { defaultAuctionSlots, defaultSellForm, restoreSellConfig } from '../../shared/auction.js';
 import { createRequestId } from './request-id.js';
-import { createRemote } from './remote.js';
+import { createRemote, createInputController } from './remote.js';
 import { createContainerController } from './container.js';
 
 const appName = __APP_NAME__;
 const appTagline = __APP_TAGLINE__;
 document.title = appName;
 const worldControls = useTemplateRef('world-controls');
+const chatDock = useTemplateRef('chat-dock');
 const donutTabs = [{ id: 'buy', label: 'Buy Auction' }, { id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }, { id: 'market', label: 'Market' }];
 const tabs = [{ id: 'world', label: 'Control' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP', icon: 'market' }, { id: 'chat', label: 'Chat' }];
 const modes = [{ id: 'interact', label: 'Interact' }, { id: 'inspect', label: 'Inspect' }, { id: 'left', label: 'Left click' }, { id: 'right', label: 'Right click' }, { id: 'quick-move', label: 'Shift click' }];
@@ -299,6 +301,9 @@ function editSell(field, value) {
 	saveSellDraft();
 }
 let desktop;
+let escapeInput;
+let containerReturnTab;
+let containerReturnDonutTab;
 let lastPress = { slot: -1, button: -1, time: 0 };
 const boardView = computed(() => ui.tab === 'inventory');
 const inventoryOpen = computed(() => Boolean(ui.state.screen?.interactive && ui.state.screen.inventory));
@@ -390,6 +395,7 @@ function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory
 function setMode(mode) { ui.gesture = null; ui.mode = mode; }
 function applyState(state) {
 	if (ui.state.session === state.session && state.sequence !== undefined && ui.state.sequence !== undefined && state.sequence < ui.state.sequence) return;
+	if (ui.state.session !== state.session) { containerReturnTab = undefined; containerReturnDonutTab = undefined; }
 	if (chatSession !== state.session) {
 		chatSession = state.session;
 		seenMessages.clear();
@@ -415,8 +421,15 @@ function applyState(state) {
 	if (!wasOnDonutSmp && onDonutSmp.value) showRunningDonutJob();
 	const container = `${state.session}:${state.screen?.generation}`;
 	if (container !== ui.lastContainer) { ui.gesture = null; desktop?.cancel(); }
-	if (state.screen?.interactive && container !== ui.lastContainer && !isRunning.value && !worldControls.value?.hasCapture() && !(ui.tab === 'donutsmp' && ui.donutTab === 'orders' && state.screen.title.startsWith('Orders')) && !(ui.tab === 'donutsmp' && ['market', 'buy'].includes(ui.donutTab) && auctionPage(state.screen) !== null)) changeTab('inventory', { automatic: true });
-	if (menuClosed && boardView.value) changeTab('inventory', { automatic: true });
+	if (state.screen?.interactive && container !== ui.lastContainer && !isRunning.value && !(ui.tab === 'donutsmp' && ui.donutTab === 'orders' && state.screen.title.startsWith('Orders')) && !(ui.tab === 'donutsmp' && ['market', 'buy'].includes(ui.donutTab) && auctionPage(state.screen) !== null)) {
+		if (ui.tab !== 'inventory') { containerReturnTab = ui.tab; containerReturnDonutTab = ui.donutTab; }
+		changeTab('inventory', { automatic: true });
+	}
+	if (menuClosed) {
+		if (boardView.value && containerReturnTab) changeTab(containerReturnTab, { donutTab: containerReturnDonutTab, automatic: true });
+		containerReturnTab = undefined;
+		containerReturnDonutTab = undefined;
+	}
 	ui.lastContainer = container;
 }
 function applySell(sell) {
@@ -530,6 +543,8 @@ async function connect(restore = false) {
 		const remote = createRemote({});
 		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onJournal(value) { ui.journal = value; }, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
 		ui.remote = markRaw(remote);
+		escapeInput?.close();
+		escapeInput = createInputController({ remote, getState: () => ui.state, onError: error => { ui.error = error.message; } });
 		desktop = createContainerController({ remote, getState: () => ui.state, setState: applyState, onBusy: busy => { ui.desktopBusy = busy; }, onError: message => { ui.error = message; ui.gesture = null; } });
 		ui.password = '';
 		ui.offline = false;
@@ -579,6 +594,8 @@ async function resumeSelling() {
 async function disconnect() {
 	ui.pip = false;
 	await stop();
+	escapeInput?.close();
+	escapeInput = undefined;
 	try {
 		const response = await fetch('/api/session', { method: 'DELETE' });
 		if (!response.ok) throw new Error('Could not clear the saved session');
@@ -603,6 +620,14 @@ async function act(action, fields = {}) {
 		return true;
 	} catch (error) { ui.error = error.message; return false; }
 	finally { ui.busy = false; }
+}
+function sendEscape() {
+	if (ui.state.capabilities?.keyboardInput && escapeInput) {
+		const key = { scan: 41, modifiers: 0, text: '' };
+		escapeInput.key({ ...key, action: 1 });
+		escapeInput.key({ ...key, action: 0 });
+	} else if (ui.state.paused) void act('resume-game');
+	else if (ui.state.screen?.interactive) void closeMenu();
 }
 async function sendMessage() {
 	const text = ui.message;
@@ -659,11 +684,19 @@ function endGesture(event) {
 }
 function cancelGesture() { ui.gesture = null; }
 function containerKey(event) {
-	if (event.defaultPrevented || document.querySelector(':popover-open, dialog:modal') || event.target instanceof Element && event.target.closest('[data-local-keys]')) return;
-	if (event.code === 'Escape' && ui.state.screen?.interactive) { event.preventDefault(); void closeMenu(); return; }
-	if (ui.mode !== 'interact' || !canNative.value || !boardView.value || event.repeat || event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
-	const target = event.target instanceof Element ? event.target.closest('[data-menu-slot]') : null;
-	const slot = target?.matches(':focus-visible') ? Number(target.dataset.menuSlot) : ui.hoveredSlot;
+	const target = event.target instanceof Element ? event.target : null;
+	if (event.defaultPrevented || document.querySelector(':popover-open, dialog:modal') || target?.closest('[data-local-keys], input, textarea, select, [contenteditable="true"]')) return;
+	if (event.code === 'Escape') { event.preventDefault(); sendEscape(); return; }
+	if (event.key === '/' && ui.tab !== 'chat') {
+		event.preventDefault();
+		if (!ui.message) ui.message = '/';
+		editDock('collapsed', false);
+		void nextTick(() => chatDock.value?.focusMessage());
+		return;
+	}
+	if (ui.mode !== 'interact' || !canNative.value || !boardView.value || event.repeat) return;
+	const menuTarget = target?.closest('[data-menu-slot]');
+	const slot = menuTarget?.matches(':focus-visible') ? Number(menuTarget.dataset.menuSlot) : ui.hoveredSlot;
 	const item = ui.state.screen.slots.find(item => item.slot === slot);
 	if (!item || !(/^Digit[1-9]$/.test(event.code) || event.code === 'KeyQ')) return;
 	event.preventDefault();
@@ -683,7 +716,7 @@ onMounted(async () => {
 	} catch { }
 	finally { ui.connecting = false; }
 });
-onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('popstate', restoreTab); clearInterval(chatTimer); ui.remote?.close(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
+onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('popstate', restoreTab); clearInterval(chatTimer); escapeInput?.close(); ui.remote?.close(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
 </script>
 
 <style>

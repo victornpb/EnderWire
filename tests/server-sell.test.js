@@ -284,6 +284,31 @@ test('each managed sale replenishes its own allocation after its item sells', as
 	assert.equal(status().phase, 'complete');
 });
 
+for (const [name, relistThreshold, expected] of [['default', null, 2], ['custom', 3, 3]]) {
+	test(`a four-slot directive waits for its ${name} relist threshold`, async t => {
+		const game = await setup(t);
+		const config = configureDirectives(game, { deepslate: 8, anvils: 0, total: 4 });
+		config.directives = [{ ...config.directives[0], slots: 4, relistThreshold }];
+		await game.server.sell.start({ ...config, id: randomUUID() });
+		const status = () => game.server.sell.snapshot();
+		await waitFor(() => status().phase === 'full' && status().listed === 4);
+		for (let sales = 1; sales < expected; sales++) {
+			game.chat('Buyer bought your Deepslate for $ 45K');
+			await waitFor(() => status().phase === 'waiting-slots' && status().auction.used === 4 - sales);
+			assert.equal(status().listed, 4);
+		}
+		// A single prepared stack forces the refill to continue across hotbar batches.
+		const prepared = game.state.inventory.find(item => item.index >= 9 && item.count === 64 && item.itemId === 'minecraft:deepslate');
+		const hotbar = game.state.inventory.find(item => item.index < 9 && !item.count);
+		Object.assign(hotbar, prepared, { index: hotbar.index });
+		Object.assign(prepared, { itemId: 'minecraft:air', count: 0 });
+		game.publish();
+		game.chat('Buyer bought your Deepslate for $ 45K');
+		await waitFor(() => status().phase === 'full' && status().listed === 4 + expected);
+		assert.equal(status().auction.used, 4);
+	});
+}
+
 test('a directive can use a completed directive allocation when borrowing is enabled', async t => {
 	const game = await setup(t);
 	const config = configureDirectives(game, { deepslate: 3, anvils: 1, total: 2, borrow: true });

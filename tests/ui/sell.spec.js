@@ -489,6 +489,10 @@ test('all edited Sell fields and Settings state survive refresh without starting
 	await page.getByRole('radio', { name: 'After tax', exact: true }).check();
 	await page.getByLabel('Tax', { exact: true }).fill('3');
 	await page.getByLabel('Stack', { exact: true }).fill('32');
+	await page.getByLabel('Auction slots', { exact: true }).fill('4');
+	const relist = page.getByLabel('Free slots to relist');
+	await expect(relist.locator('option:checked')).toHaveText('Half (2)');
+	await relist.selectOption({ label: '3' });
 	await page.getByRole('button', { name: 'Save directive' }).click();
 	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
 	await page.getByLabel('After a purchase random extra', { exact: true }).fill('15000');
@@ -498,6 +502,7 @@ test('all edited Sell fields and Settings state survive refresh without starting
 	await editDeepslate(page);
 	await expect(page.getByLabel('Collect delivered orders when sellable inventory runs out')).toBeChecked();
 	await expect(limit).toHaveValue('9');
+	await expect(relist).toHaveValue('3');
 	await expect(hotbarMode).toHaveValue('empty');
 	await expect(page.getByLabel('Price $', { exact: true })).toHaveValue('15.3k');
 	await expect(page.getByRole('radio', { name: 'After tax', exact: true })).toBeChecked();

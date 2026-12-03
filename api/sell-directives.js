@@ -1,4 +1,4 @@
-import { auctionChat, countAuctionStacks, formatAuctionPrice, parsePrice, sameAuctionItem } from '../shared/auction.js';
+import { auctionChat, countAuctionStacks, defaultRelistThreshold, formatAuctionPrice, parsePrice, sameAuctionItem } from '../shared/auction.js';
 import { expectValue } from '../shared/bridge.js';
 import { delay } from '../shared/async.js';
 import { auctionPage } from '../shared/market.js';
@@ -150,10 +150,13 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	};
 	let scanned = false;
 	let auctionEmpty = null;
+	const refilling = new Set();
 	function freeSlots() { return Math.max(0, Math.min(settings.total - ledger.listings.length, auctionEmpty ?? Infinity)); }
 	function occupied(directive) { return ledger.listings.filter(item => sameAuctionItem(item, directive.target)).length; }
+	function unfilledAllocation(item) { return Math.max(0, item.slots - occupied(item)); }
+	function relistThreshold(item) { return item.relistThreshold ?? defaultRelistThreshold(item.slots); }
 	function unfilledAllocations() {
-		return directives.reduce((sum, item) => sum + (item.enabled && item.phase !== 'complete' ? Math.max(0, item.slots - occupied(item)) : 0), 0);
+		return directives.reduce((sum, item) => sum + (item.enabled && item.phase !== 'complete' ? unfilledAllocation(item) : 0), 0);
 	}
 	function finishStep(status = step?.kind === 'wait-slot' || (step?.kind === 'listing-batch' && !step.progress?.current)
 		? 'skipped' : 'completed') {
@@ -277,11 +280,16 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			}
 			purchasedDirective = null;
 			const room = !full && freeSlots() > 0;
-			const reserved = unfilledAllocations();
+			if (!room) refilling.clear();
+			const spareSlots = settings.borrow ? Math.max(0, freeSlots() - unfilledAllocations()) : 0;
+			const ownsRoom = item => {
+				const available = Math.min(unfilledAllocation(item), freeSlots());
+				return available > 0 && (refilling.has(item.id) || available >= relistThreshold(item));
+			};
+			const canBorrow = item => !unfilledAllocation(item) && spareSlots >= relistThreshold(item);
 			const next = (recoverCarried && pending.find(item => sameAuctionItem(state.screen.carried, item.target)))
 				|| pending.find(item => !item.remaining && item.form.autoCollect)
-				|| (room && (pending.find(item => occupied(item) < item.slots)
-				|| (settings.borrow && freeSlots() > reserved ? pending[0] : null)));
+				|| (room && (pending.find(ownsRoom) || pending.find(canBorrow)));
 			if (!recoverCarried && (manualRefresh || settings.inspect && (!scanned || refreshAfterPurchase || (waitingForSlots && next?.remaining)))) {
 				advanceStep(next ?? pending[0], 'inspect');
 				progress('checking-auction');
@@ -310,8 +318,10 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			}
 			if (next.remaining && room) waitingForSlots = false;
 			active = next;
-			const ownSlots = Math.max(0, next.slots - occupied(next));
-			const spareSlots = settings.borrow ? Math.max(0, freeSlots() - reserved) : 0;
+			const ownSlots = unfilledAllocation(next);
+			const canRefill = room && (ownsRoom(next) || canBorrow(next));
+			// Finish filling the allocation even when the hotbar requires more than one batch.
+			if (canRefill && ownSlots) refilling.add(next.id);
 			const hotbar = state.inventory.filter(slot => slot.index < 9);
 			const ready = hotbar.filter(slot => slot.count === next.target.count && sameAuctionItem(slot, next.target)).length;
 			const hotbarSlots = settings.hotbarMode === 'swap' ? hotbar.length : ready + hotbar.filter(slot => !slot.count).length;
@@ -322,7 +332,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				remote, target: next.target, price: next.price, signal, timing, listingLimit: batchLimit,
 				autoCollect: next.form.autoCollect, collectStackLimit: next.form.collectStackLimit, hotbarMode: settings.hotbarMode,
 				recoverCarried, initialListed, initialCollected: next.collected,
-				canList: () => next.enabled && room && freeSlots() > 0 && !refreshRequested() && !(recoverCarried && settings.inspect) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),
+				canList: () => next.enabled && canRefill && freeSlots() > 0 && !refreshRequested() && !(recoverCarried && settings.inspect) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),
 				onListed() {
 					const { itemId, name, count, tooltip, iconKey } = next.target;
 					const buyerPrice = Math.min(1_000_000_000_000, Math.round(next.price * (1 + next.form.tax / 100)));
@@ -346,6 +356,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				}
 			});
 			finishStep();
+			if (!unfilledAllocation(next) || result.full) refilling.delete(next.id);
 			recoverCarried = false;
 			active = null;
 			if (result.full) { full = true; waitingForSlots = true; }

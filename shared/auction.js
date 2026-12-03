@@ -2,11 +2,15 @@ export const defaultSellForm = Object.freeze({ price: '45k', tax: 2, basis: 'bef
 export const collectionSlotOptions = Object.freeze([1, 9, 18, 27, 36, 0]);
 export const defaultAuctionSlots = Object.freeze({ total: 6, borrow: false, inspect: false, hotbarMode: 'swap' });
 
+export function defaultRelistThreshold(slots) {
+	return Math.ceil(slots / 2);
+}
+
 export function restoreSellConfig(directives, settings) {
 	const previous = directives.find(item => item.enabled && item.form.hotbarMode !== undefined) ?? directives[0];
 	return {
 		settings: { ...defaultAuctionSlots, hotbarMode: previous?.form.hotbarMode ?? defaultAuctionSlots.hotbarMode, ...settings },
-		directives: directives.map(({ form: { hotbarMode, ...form }, ...item }) => ({ ...item, form }))
+		directives: directives.map(({ form: { hotbarMode, ...form }, ...item }) => ({ ...item, relistThreshold: item.relistThreshold ?? null, form }))
 	};
 }
 

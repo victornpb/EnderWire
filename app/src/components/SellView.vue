@@ -110,7 +110,7 @@
 									<strong v-else-if="run.phase === 'packing' || run.phase === 'selecting'">Preparing hotbar slot {{ run.slot + 1 }}</strong>
 									<strong v-else-if="run.phase === 'listing' || run.phase === 'awaiting'">Listing stack from slot {{ run.slot + 1 }}</strong>
 									<strong v-else-if="run.phase === 'full'" class="sale-wait"><UiIcon name="hourglass" /><span>Auction house full. Waiting for a sale.</span></strong>
-									<strong v-else-if="run.phase === 'waiting-slots'" class="sale-wait"><UiIcon name="hourglass" /><span>Waiting for a sale to free an allocated slot.</span></strong>
+									<strong v-else-if="run.phase === 'waiting-slots'" class="sale-wait"><UiIcon name="hourglass" /><span v-if="waitingThreshold === 1">Waiting for a sale to free an allocated slot.</span><span v-else>Waiting for {{ waitingThreshold }} allocated slots to free up.</span></strong>
 									<strong v-else-if="run.phase === 'complete'">Completed enabled directives.</strong>
 									<strong v-else-if="resumable && !resumeDraft && carried?.count">Place the held stack before starting a new run.</strong>
 									<strong v-else-if="run.phase === 'stopped' && resumeDraft">Auto sell stopped. Edit the sale to start a new run.</strong>
@@ -167,7 +167,10 @@
 									<span v-else>No more matching stacks to list</span>
 								</p>
 								<p v-else-if="active" class="directive-status muted">Active</p>
-								<p v-else-if="item.enabled && run.running && stats.phase === 'waiting'" class="directive-status muted">Waiting for an auction slot</p>
+								<p v-else-if="item.enabled && run.running && stats.phase === 'waiting'" class="directive-status muted">
+									<template v-if="(item.relistThreshold ?? defaultRelistThreshold(item.slots)) === 1">Waiting for an auction slot</template>
+									<template v-else>Waiting for {{ item.relistThreshold ?? defaultRelistThreshold(item.slots) }} free slots</template>
+								</p>
 							</template>
 							<footer class="directive-actions">
 								<label><input type="checkbox" role="switch" :aria-label="'Enable ' + item.selection.name" :checked="item.enabled" :disabled="run.starting || (run.refreshingAuction && !run.running) || editor.open" @change="toggle(item, $event)"><span v-if="item.enabled">Enabled</span><span v-else>Disabled</span></label>
@@ -210,7 +213,12 @@
 					<label for="sell-price">Price <span>$</span></label>
 					<input id="sell-price" :value="form.price" placeholder="45k" autocomplete="off" :disabled="locked" @input="update('price', $event.target.value)">
 					<label for="sell-slots">Auction slots</label>
-					<input id="sell-slots" type="number" min="1" :max="slotLimit" step="1" v-model.number="editor.slots" :disabled="locked" required>
+					<input id="sell-slots" type="number" min="1" :max="slotLimit" step="1" :value="editor.slots" :disabled="locked" required @input="updateAllocation($event.target.valueAsNumber)">
+					<label for="sell-relist">Free slots to relist</label>
+					<select id="sell-relist" v-model="editor.relistThreshold" :disabled="locked">
+						<option :value="null">Half ({{ defaultRelistThreshold(editorSlots) }})</option>
+						<option v-for="slots in editorSlots" :key="slots" :value="slots">{{ slots }}</option>
+					</select>
 					<fieldset class="price-basis" :disabled="locked">
 						<legend class="sr-only">Price basis</legend>
 						<label><input type="radio" name="price-basis" :checked="form.basis === 'before'" @change="update('basis', 'before')">Before tax</label>
@@ -264,7 +272,7 @@ import JobCountdown from './JobCountdown.vue';
 import SellActivityTimeline from './SellActivityTimeline.vue';
 import SlotGrid from './SlotGrid.vue';
 import UiIcon from './UiIcon.vue';
-import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultSellForm, formatAuctionPrice, matchesAuctionItem, sameAuctionItem, validateAuctionSlots } from '../../../shared/auction.js';
+import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultRelistThreshold, defaultSellForm, formatAuctionPrice, matchesAuctionItem, sameAuctionItem, validateAuctionSlots } from '../../../shared/auction.js';
 import { supportsBridge } from '../../../shared/bridge.js';
 import { createRequestId } from '../request-id.js';
 
@@ -279,7 +287,7 @@ function toggleInventory() {
 	panel.inventoryOpen = !panel.inventoryOpen;
 	try { localStorage.setItem(inventoryPreferenceKey, String(panel.inventoryOpen)); } catch { }
 }
-const editor = reactive({ open: false, id: null, selection: null, icon: '', slots: 1, form: { ...defaultSellForm } });
+const editor = reactive({ open: false, id: null, selection: null, icon: '', slots: 1, relistThreshold: null, form: { ...defaultSellForm } });
 const selected = computed(() => editor.selection);
 const editorIcon = computed(() => selected.value ? directiveIcon(selected.value, editor.icon) : '');
 const form = computed(() => editor.form);
@@ -287,6 +295,7 @@ const timingValid = computed(() => { try { validateSellTiming(props.run.timing);
 const settingsValid = computed(() => { try { validateAuctionSlots(props.config.settings); return true; } catch { return false; } });
 const allocated = computed(() => props.config.directives.reduce((total, item) => total + item.slots, 0));
 const slotLimit = computed(() => Math.max(0, props.config.settings.total - allocated.value + (props.config.directives.find(item => item.id === editor.id)?.slots || 0)));
+const editorSlots = computed(() => Number.isInteger(editor.slots) && editor.slots >= 1 && editor.slots <= slotLimit.value ? editor.slots : 1);
 const backpack = computed(() => props.state.inventory.filter(item => item.index >= 9 && item.index < 36));
 const hotbar = computed(() => props.state.inventory.filter(item => item.index < 9));
 const container = computed(() => {
@@ -335,6 +344,10 @@ const currentDirective = computed(() => {
 	return pending.find(({ item, active }) => active || item.id === props.run.activityDirectiveId)
 		|| pending.find(({ stats }) => stats?.phase === 'waiting') || pending[0];
 });
+const waitingThreshold = computed(() => {
+	const item = currentDirective.value?.item;
+	return item ? item.relistThreshold ?? defaultRelistThreshold(item.slots) : 1;
+});
 const resumable = computed(() => !locked.value && props.run.id && props.run.session === props.state.session && ['stopped', 'error'].includes(props.run.phase));
 const resumeDraft = computed(() => {
 	const previous = props.run.directives;
@@ -343,6 +356,7 @@ const resumeDraft = computed(() => {
 		&& props.config.directives.every((item, index) => {
 			const saved = previous[index];
 			return item.id === saved.id && item.enabled === saved.enabled && item.slots === saved.slots && sameAuctionItem(item.selection, saved.selection)
+				&& (item.relistThreshold ?? null) === (saved.relistThreshold ?? null)
 				&& Object.keys(defaultSellForm).every(key => item.form[key] === saved.form[key]);
 		});
 });
@@ -352,7 +366,8 @@ const pricing = computed(() => { try { return { value: calculateAuctionPrice(for
 const duplicate = computed(() => selected.value && props.config.directives.some(item => item.id !== editor.id && sameAuctionItem(item.selection, selected.value)));
 const canSave = computed(() => selected.value && !locked.value && !duplicate.value && pricing.value.value
 	&& Number.isInteger(form.value.stackSize) && form.value.stackSize >= 1 && form.value.stackSize <= selected.value.maxStackSize
-	&& Number.isInteger(editor.slots) && editor.slots >= 1 && editor.slots <= slotLimit.value);
+	&& Number.isInteger(editor.slots) && editor.slots >= 1 && editor.slots <= slotLimit.value
+	&& (editor.relistThreshold === null || editor.relistThreshold <= editor.slots));
 const canStart = computed(() => (props.enabled || (props.available && resumable.value)) && !locked.value
 	&& cards.value.some(({ item, matching }) => item.enabled && (matching || item.form.autoCollect))
 	&& !carried.value?.count && supported.value && timingValid.value && settingsValid.value && allocated.value <= props.config.settings.total);
@@ -366,6 +381,10 @@ function directiveIcon(selection, savedIcon) {
 	return matchingStack ? props.icons[matchingStack.iconKey] : savedIcon;
 }
 function update(field, value) { editor.form[field] = value; }
+function updateAllocation(slots) {
+	editor.slots = slots;
+	if (Number.isInteger(slots) && slots >= 1 && editor.relistThreshold > slots) editor.relistThreshold = slots;
+}
 function updateSettings(field, value) { emit('update:settings', { ...props.config.settings, [field]: value }); }
 function select(item) {
 	if (!editor.open || locked.value || (item && !item.count)) return;
@@ -374,13 +393,13 @@ function select(item) {
 	if (item) editor.form.stackSize = item.count;
 }
 function openEditor(item) {
-	Object.assign(editor, { open: true, id: item?.id ?? null, selection: item?.selection ?? null, icon: item?.icon ?? '', slots: item?.slots ?? 1, form: { ...defaultSellForm, ...item?.form } });
+	Object.assign(editor, { open: true, id: item?.id ?? null, selection: item?.selection ?? null, icon: item?.icon ?? '', slots: item?.slots ?? 1, relistThreshold: item?.relistThreshold ?? null, form: { ...defaultSellForm, ...item?.form } });
 	editorDialog.value.showModal();
 }
 function saveDirective() {
 	if (!canSave.value) return;
 	const previous = props.config.directives.find(item => item.id === editor.id);
-	const directive = { id: editor.id || createRequestId(), enabled: previous?.enabled ?? true, selection: editor.selection, icon: editorIcon.value, slots: editor.slots, form: editor.form };
+	const directive = { id: editor.id || createRequestId(), enabled: previous?.enabled ?? true, selection: editor.selection, icon: editorIcon.value, slots: editor.slots, relistThreshold: editor.relistThreshold, form: editor.form };
 	emit('update:directives', previous ? props.config.directives.map(item => item === previous ? directive : item) : [...props.config.directives, directive]);
 	editorDialog.value.close();
 }

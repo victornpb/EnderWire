@@ -94,10 +94,12 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				if (!Array.isArray(request.directives) || !request.directives.length || request.directives.length > settings.total) throw publicError('Add at least one sell directive within your auction slot limit', 400);
 				directives = request.directives.map((item, index) => {
 					if (typeof item?.id !== 'string' || !/^[a-z\d-]{1,80}$/i.test(item.id) || typeof item.enabled !== 'boolean' || !Number.isInteger(item.slots) || item.slots < 1 || item.slots > settings.total) throw publicError('Invalid sell directive or slot allocation', 400);
+					const relistThreshold = item.relistThreshold ?? null;
+					if (relistThreshold !== null && (!Number.isInteger(relistThreshold) || relistThreshold < 1 || relistThreshold > item.slots)) throw publicError('Set free slots to relist between 1 and the directive allocation', 400);
 					const entry = sale(item.selection, item.form);
 					if (request.directives.slice(0, index).some(other => other.id === item.id || sameAuctionItem(other.selection, item.selection))) throw publicError('Each item can have one sell directive', 400);
 					const previous = resumeFrom?.directiveStatus?.[item.id];
-					return { ...entry, id: item.id, slots: item.slots, enabled: item.enabled, selection: item.selection, listed: previous?.listed ?? 0, collected: previous?.collected ?? 0, phase: 'ready', reason: '' };
+					return { ...entry, id: item.id, slots: item.slots, relistThreshold, enabled: item.enabled, selection: item.selection, listed: previous?.listed ?? 0, collected: previous?.collected ?? 0, phase: 'ready', reason: '' };
 				});
 				if (!directives.some(item => item.enabled) || directives.reduce((sum, item) => sum + item.slots, 0) > settings.total) throw publicError('Enable a sell directive and keep allocated slots within your total', 400);
 			}
@@ -161,10 +163,10 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				}
 				if (!initial.body.enabled) throw publicError('Enable controls before starting auto sell');
 				if (attempt !== generation) throw publicError('Auto-sell start was canceled');
-				const configured = directives?.map(({ target, id, slots, enabled, form }) => {
+				const configured = directives?.map(({ target, id, slots, relistThreshold, enabled, form }) => {
 					const previous = job.directives?.find(item => item.id === id && sameAuctionItem(item.selection, target));
 					const icon = initial.body.icons?.[target.iconKey] ?? previous?.icon;
-					return { selection: target, id, slots, enabled, form, icon };
+					return { selection: target, id, slots, relistThreshold, enabled, form, icon };
 				});
 				activeDirectives = directives;
 				if (managed && ledger?.session !== initial.body.session) ledger = { session: initial.body.session, cursor: Math.max(0, ...initial.body.chat.map(entry => entry.id)), listings: [] };

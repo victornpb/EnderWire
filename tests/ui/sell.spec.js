@@ -111,6 +111,7 @@ test('Node keeps selling across refresh and restores its full-house wait', async
 	test.setTimeout(30000);
 	await page.getByText('Sell settings', { exact: true }).click();
 	await expect(page.getByLabel('Total auction slots', { exact: true })).toHaveValue('6');
+	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
 	for (const [label, base, extra] of [
 		['Open / close inventory', '1000', '1500'],
 		['Item moves / hotbar selection', '250', '500'],
@@ -123,7 +124,8 @@ test('Node keeps selling across refresh and restores its full-house wait', async
 	await expect(page.getByLabel('Confirmation timeout', { exact: true })).toHaveValue('10000');
 	await page.getByLabel('After a purchase base delay', { exact: true }).fill('250');
 	await page.getByLabel('After a purchase random extra', { exact: true }).fill('0');
-	await page.getByText('Sell settings', { exact: true }).click();
+	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
+	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await page.request.post('/__fixture', { data: { full: true } });
 	await page.getByRole('button', { name: /^Start (auto sell|new run)$/ }).click();
 	await expect(page.locator('.sell-status')).toContainText('Auction house full', { timeout: 15000 });
@@ -230,8 +232,7 @@ test('editing a stopped sale offers a new run and starts it with the edited pric
 });
 
 test('custom purchase delay counts down across refresh before a replacement listing', async ({ page }) => {
-	await expect(page.getByLabel('Open / close inventory base delay', { exact: true })).toBeHidden();
-	await page.getByText('Sell settings', { exact: true }).click();
+	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
 	await page.getByLabel('Open / close inventory base delay', { exact: true }).fill('0');
 	await page.getByLabel('Open / close inventory random extra', { exact: true }).fill('0');
 	await page.getByLabel('Item moves / hotbar selection base delay', { exact: true }).fill('50');
@@ -277,6 +278,7 @@ test('all edited Sell fields and Settings state survive refresh without starting
 	await page.getByLabel('Tax', { exact: true }).fill('3');
 	await page.getByLabel('Stack', { exact: true }).fill('32');
 	await page.getByRole('button', { name: 'Save directive' }).click();
+	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
 	await page.getByLabel('After a purchase random extra', { exact: true }).fill('15000');
 	await page.reload();
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
@@ -289,8 +291,11 @@ test('all edited Sell fields and Settings state survive refresh without starting
 	await expect(page.getByRole('radio', { name: 'After tax', exact: true })).toBeChecked();
 	await expect(page.getByLabel('Tax', { exact: true })).toHaveValue('3');
 	await expect(page.getByLabel('Stack', { exact: true })).toHaveValue('32');
+	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
 	await expect(page.getByLabel('After a purchase random extra', { exact: true })).toBeVisible();
 	await expect(page.getByLabel('After a purchase random extra', { exact: true })).toHaveValue('15000');
+	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
+	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await expect(page.locator('.sell-form .sell-target')).toContainText('Deepslate');
 });
 

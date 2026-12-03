@@ -23,6 +23,10 @@ final class RemoteInput {
 	private String owner = "";
 	private long expiresAt;
 
+	boolean isAttackHeld() {
+		return held.contains("key.attack") && System.nanoTime() < expiresAt;
+	}
+
 	void update(Minecraft client, String controller, long sequence, Set<String> requested, int leaseMs, double yaw, double pitch, List<KeyboardEvent> keyboard) {
 		if (sequence <= sequences.getOrDefault(controller, -1L)) throw new IllegalArgumentException("Outdated input update");
 		if ((!held.isEmpty() || !heldKeys.isEmpty()) && System.nanoTime() >= expiresAt) release(client);

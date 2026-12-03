@@ -77,7 +77,7 @@ test('look buttons send camera deltas and the mobile controls fit', async ({ pag
 	await page.getByRole('button', { name: 'Look left', exact: true }).click();
 	await expect.poll(() => updates.at(-1)?.yawDelta).toBe(-15);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-	await page.screenshot({ path: '.local/mobile-world.png', fullPage: true });
+	await page.screenshot({ path: '.local/mobile-control.png', fullPage: true });
 });
 
 test('capture cursor enables relative looking and mouse actions, then releases with Escape', async ({ page }) => {

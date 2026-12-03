@@ -9,6 +9,9 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 	async function request(path, body, signal) {
 		if (live) return live.request(path, body, signal);
 		const endpoint = path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
+		return requestHttp(endpoint, body, signal);
+	}
+	async function requestHttp(endpoint, body, signal) {
 		const response = await fetchImpl(`${baseUrl}/api/${endpoint}`, {
 			method: body === undefined ? 'GET' : 'POST',
 			headers: { 'X-Password': password, 'Content-Type': 'application/json' },
@@ -16,6 +19,7 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 			signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000),
 			cache: 'no-store'
 		});
+		if (response.status === 404 && endpoint === 'touch-layouts') throw new Error('Restart the app server to enable server-side touch layouts.');
 		const result = await response.json();
 		if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
 		return result;
@@ -35,6 +39,8 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		subscribe(listener) { subscribers.add(listener); return () => subscribers.delete(listener); },
 		frames(options) { if (!live) throw new Error('Connect before subscribing to screenshots'); return live.frames(options); },
 		state: async signal => live ? live.state() : request('state', undefined, signal),
+		touchLayouts: () => requestHttp('touch-layouts'),
+		saveTouchLayout: (orientation, layout) => requestHttp('touch-layouts', { orientation, layout }),
 		enable: (state, signal) => request('enable', guard(state), signal),
 		stop: () => request('stop', {}),
 		startSell: (config, signal) => request('sell-start', { ...config, id: createRequestId() }, signal),

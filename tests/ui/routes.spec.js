@@ -10,6 +10,8 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, requ
 	const tabs = page.getByRole('navigation', { name: 'Remote views' });
 	const donutTabs = page.getByRole('navigation', { name: 'DonutSMP views' });
 	await expect(donutTabs.getByRole('button', { name: 'Buy Auction', exact: true })).toHaveAttribute('aria-current', 'true');
+	await expect(tabs.getByRole('button')).toHaveText(['Control', 'Inventory', 'Chat', 'DonutSMP', 'Control Panel']);
+	await expect(page.locator('header[aria-label="Session and game settings"]').getByRole('button', { name: 'Picture-in-picture' })).toBeVisible();
 
 	for (const [nav, name, path] of [
 		[donutTabs, 'Auto Sell', '/donutsmp/sell'],
@@ -17,8 +19,9 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, requ
 		[donutTabs, 'Market', '/donutsmp/market'],
 		[donutTabs, 'Buy Auction', '/donutsmp/buy'],
 		[tabs, 'Inventory', '/inventory'],
-		[tabs, 'Control', '/world'],
-		[tabs, 'Chat', '/chat']
+		[tabs, 'Control', '/control'],
+		[tabs, 'Chat', '/chat'],
+		[tabs, 'Control Panel', '/control-panel']
 	]) {
 		const tab = nav.getByRole('button', { name, exact: true });
 		await tab.click();
@@ -27,6 +30,7 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, requ
 		await expect(tab).toHaveAttribute('aria-current', 'true');
 		await expect(page).toHaveURL(path);
 	}
+	await expect(page.getByRole('region', { name: 'Control Panel' }).getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
 });
 
 test('DonutSMP routes fall back to Inventory on other servers', async ({ page, request }) => {

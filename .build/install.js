@@ -8,9 +8,11 @@ const name = `${pkg.name}-${pkg.version}.jar`;
 const target = realpathSync(modsDir);
 const pending = join(target, `${name}.pending`);
 const backups = [];
-copyFileSync(join('mod/build/libs', name), pending);
+if (process.argv.includes('--activate')) {
+	if (!existsSync(pending)) throw new Error(`No staged mod found at ${pending}.`);
+} else copyFileSync(join('mod/build/libs', name), pending);
 if (process.argv.includes('--prepare')) {
-	console.log(`Prepared ${join(modsDir, name + '.pending')}. Close Minecraft, then run npm run install:mod to activate it.`);
+	console.log(`Prepared ${pending}. Close Minecraft, then run npm run install:mod -- --activate.`);
 	process.exit(0);
 }
 try {
@@ -25,7 +27,7 @@ try {
 } catch (error) {
 	for (const { original, backup } of backups.reverse()) renameSync(backup, original);
 	if (error.code === 'EBUSY' || error.code === 'EPERM') {
-		console.error(`Minecraft has the installed jar locked. Close the game and run npm run install:mod again. Pending update: ${join(modsDir, name + '.pending')}`);
+		console.error(`Minecraft has the installed jar locked. Close the game and run npm run install:mod -- --activate. Pending update: ${pending}`);
 		process.exitCode = 1;
 	} else {
 		if (existsSync(pending)) unlinkSync(pending);

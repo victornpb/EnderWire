@@ -1,6 +1,7 @@
 <template>
 	<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 		<template v-if="name === 'hand'"><path d="M8 13V6a2 2 0 0 1 4 0v5-7a2 2 0 0 1 4 0v7-4a2 2 0 0 1 4 0v8c0 4-3 7-7 7H9l-6-7a2 2 0 0 1 3-3l2 2" /></template>
+		<template v-else-if="name === 'mine'"><path d="m4 20 11-11M7 5l3-2c5 1 9 5 11 10l-2 3C16 11 12 7 7 5Z" /></template>
 		<template v-else-if="name === 'interact'"><path d="M5 3v17l5-5 4 7 3-2-4-7h7Z" fill="currentColor" stroke="none" /></template>
 		<template v-else-if="name === 'inspect'"><path d="M9 2h6v7h7v6h-7v7H9v-7H2V9h7Z" fill="currentColor" stroke="none" /></template>
 		<template v-else-if="name === 'left' || name === 'right' || name === 'quick-move'">
@@ -19,6 +20,10 @@
 		<template v-else-if="name === 'world'"><circle cx="12" cy="12" r="8" /><path d="M12 1v6M12 17v6M1 12h6M17 12h6" /></template>
 		<template v-else-if="name === 'inventory'"><rect x="3" y="4" width="18" height="17" rx="2" /><path d="M3 10h18M9 10v11M15 10v11M3 15h18M9 4V2h6v2" /></template>
 		<template v-else-if="name === 'chat'"><path d="M21 11a8 8 0 0 1-8 8H7l-5 3 2-6a8 8 0 1 1 17-5Z" /><path d="M7 9h10M7 13h6" /></template>
+		<template v-else-if="name === 'donutsmp'">
+			<circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3" />
+			<path d="m8 7 1 1m5-2 1 1m3 4-1 1m-1 5-1 1m-5-1-1 1m-3-6 1 1" />
+		</template>
 		<template v-else-if="name === 'market'"><path d="M3 20h18M5 16v-5M10 16V8M15 16v-3M20 16V4M4 7l5-3 6 4 5-6" /></template>
 		<template v-else-if="name === 'orders'"><path d="M5 4h14v18H5ZM9 2h6v4H9ZM8 10h8M8 14h8M8 18h5" /></template>
 		<template v-else-if="name === 'buy'"><path d="M5 8h14l2 13H3L5 8Zm4 0V6a3 3 0 0 1 6 0v2" /></template>

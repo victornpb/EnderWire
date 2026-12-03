@@ -181,6 +181,7 @@
 				<p v-else class="auction-body muted">Slot activity appears when Auto Sell starts.</p>
 			</details>
 		</section>
+		<p class="muted"><button type="button" class="text-button" @click="$emit('open-control-panel')">Change sell delays in Control Panel</button></p>
 		<details class="dark-panel sell-settings" :open="config.settingsOpen"><summary @click.prevent="$emit('settings-toggle', !config.settingsOpen)">Sell settings</summary><fieldset class="auction-fields" :disabled="locked || editor.open">
 			<legend>Auction slots</legend>
 			<label>Total auction slots <input type="number" min="1" max="100" :value="config.settings.total" @input="updateSettings('total', $event.target.valueAsNumber)"></label>
@@ -195,7 +196,7 @@
 				<option value="empty">Empty slots only</option>
 				<option value="swap">Allow swaps in all slots</option>
 			</select>
-		</fieldset><fieldset class="timing-fields" :disabled="locked"><legend>Timing (milliseconds)</legend><div class="timing-row timing-heading"><span>Delay</span><span>Base</span><span>Random extra</span></div><div v-for="row in timingRows" :key="row.key" class="timing-row"><span>{{ row.label }}</span><input type="number" min="0" max="300000" step="50" :aria-label="row.label + ' base delay'" :value="run.timing[row.key + 'Ms']" @input="updateTiming(row.key + 'Ms', $event.target.valueAsNumber)"><input type="number" min="0" max="300000" step="50" :aria-label="row.label + ' random extra'" :value="run.timing[row.key + 'JitterMs']" @input="updateTiming(row.key + 'JitterMs', $event.target.valueAsNumber)"></div><label class="timing-timeout">Confirmation timeout<input type="number" min="100" max="120000" step="100" :value="run.timing.responseTimeoutMs" @input="updateTiming('responseTimeoutMs', $event.target.valueAsNumber)"></label><p class="muted">Confirmation timeout is the maximum wait for chat or inventory to confirm an action. If it expires, auto sell stops without retrying.</p><p class="muted">Each wait uses the base plus a random amount from zero to the configured extra. Zero extra disables randomness. Stop to edit; Resume applies the new timing.</p><p v-if="!timingValid" class="error">Use whole milliseconds within the displayed limits.</p></fieldset></details>
+		</fieldset></details>
 	</section>
 </template>
 <script setup>
@@ -209,11 +210,10 @@ import { supportsBridge } from '../../../shared/bridge.js';
 import { createRequestId } from '../request-id.js';
 
 const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, config: { type: Object, required: true }, run: { type: Object, required: true }, enabled: Boolean, available: Boolean });
-const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'update:timing', 'settings-toggle', 'update:settings', 'update:directives']);
+const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'settings-toggle', 'update:settings', 'update:directives', 'open-control-panel']);
 const editor = reactive({ open: false, id: null, selection: null, slots: 1, form: { ...defaultSellForm } });
 const selected = computed(() => editor.selection);
 const form = computed(() => editor.form);
-const timingRows = [{ key: 'menu', label: 'Open / close inventory' }, { key: 'action', label: 'Item moves / hotbar selection' }, { key: 'listing', label: 'Between listings' }, { key: 'purchase', label: 'After a purchase' }];
 const timingValid = computed(() => { try { validateSellTiming(props.run.timing); return true; } catch { return false; } });
 const settingsValid = computed(() => { try { validateAuctionSlots(props.config.settings); return true; } catch { return false; } });
 const allocated = computed(() => props.config.directives.reduce((total, item) => total + item.slots, 0));
@@ -269,7 +269,6 @@ const formatter = new Intl.NumberFormat('en-US', { notation: 'compact', maximumF
 function money(value) { return '$' + formatter.format(value); }
 function salePrice(form) { return money(calculateAuctionPrice(form.price, form.tax, form.basis).listed); }
 function update(field, value) { editor.form[field] = value; }
-function updateTiming(field, value) { emit('update:timing', { ...props.run.timing, [field]: value }); }
 function updateSettings(field, value) { emit('update:settings', { ...props.config.settings, [field]: value }); }
 function select(item) {
 	if (locked.value || (item && !item.count)) return;
@@ -342,11 +341,6 @@ function toggle(item, event) {
 }
 .sell-settings summary { cursor: pointer; }
 .sell-settings[open] summary { margin-bottom: var(--gap); }
-.timing-fields { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: stretch; }
-.timing-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--gap-sm); }
-.timing-row input { width: 100%; min-width: 0; }
-.timing-timeout { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); }
-.timing-timeout input { max-width: var(--tax-input-width); }
 .auto-collect { display: flex; align-items: center; gap: var(--gap-sm); }
 .auto-collect input { width: auto; min-height: 0; }
 .sell-section { grid-column: 1 / -1; display: grid; gap: var(--gap-sm); border-top: 1px solid var(--line); padding-top: var(--gap-sm); }

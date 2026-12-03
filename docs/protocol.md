@@ -56,6 +56,7 @@ The jar has no feature pacing policy. Node auto sell uses configurable menu, act
 | `pause-game` | Opens the game's pause menu from the game view |
 | `resume-game` | Closes an open pausing client screen |
 | `select-hotbar` | `slot`: integer 0-8 |
+| `menu-pointer` | `controller` UUID, menu `generation`, and 1–32 ordered pointer `events` |
 | `container-input` | `clicks`: native `{slot, button, input}` batch; optional `expect` snapshot assertions |
 | `key-press` | `binding`: registered key binding ID from capabilities |
 | `click-slot` | `slot`, `fingerprint`, `mode`: `left`, `right`, `quick-move`, `swap`, `drop-one`, `drop-stack`; swap requires `hotbarSlot` 0-8 |
@@ -63,6 +64,8 @@ The jar has no feature pacing policy. Node auto sell uses configurable menu, act
 | `container-interact` | `generation`, `carriedFingerprint`, `carriedCount`, `path`: slot/fingerprint points, `button`: `left`/`right`, boolean `shift`, `doubleClick` |
 | `container-key` | `generation`, `carriedFingerprint`, `carriedCount`, one-point `path`, `key`: `drop`/`hotbar`, boolean `control`, `hotbarSlot`: 0-8 for hotbar |
 | `input` | Held control names, controller UUID, sequence, lease duration, and look deltas; see below |
+
+The `menuPointer` capability enables the preview cursor. Frames from a supporting mod include `screenGeneration` in their binary metadata. The browser sends menu pointer events only when this generation matches the current screen state. The mod checks the screen and session again before dispatching the events. Each event contains `type`, normalized `x` and `y` in [0, 1], and either `button` (1 for left, 2 for right, 3 for middle) for `down`, `up`, and `click`, or a signed `scroll` amount for `scroll`. The optional `modifiers` field carries SDL Shift bits for mouse button and drag events. A `move` event drags while the button is held. A `leave` event releases the held button. A hold also expires after 900 ms without input. Pointer actions call the current screen's GUI handlers and do not move the operating system cursor.
 
 The `click-slot`, `container-interact` and `container-key` rows are gateway helpers implemented in `api/actions.js`. The jar accepts only native `container-input`, not these helper names. Their path contains 1-128 points; each point is `{slot, fingerprint}`. Slot `-1` means inside menu padding and `-999` means outside the menu. All referenced active slots and the carried stack are validated before dispatch. These actions call `handleContainerInput` with the normal pickup, quick-move, quick-craft, pickup-all, swap and throw modes. No game-screen cursor coordinates, hovered fields, reflection or startup access transformations are used. A drag emits the standard quick-craft start, slot additions and finish sequence. The gateway translates gestures into native inputs guarded by screen generation, carried-stack fingerprint/count and slot fingerprints instead of a full-inventory revision check.
 

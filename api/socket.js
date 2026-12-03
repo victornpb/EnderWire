@@ -4,7 +4,7 @@ import { createUpdates } from './socket-updates.js';
 
 const stateRefreshMs = 60_000;
 
-export function attachSockets(server, { authenticate, hasSession, sessionId, request: dispatch, channel, sell, orders, market, journal }) {
+export function attachSockets(server, { authenticate, hasSession, guestSession, redactState, sessionId, request: dispatch, channel, sell, orders, market, journal }) {
 	const sockets = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
 	server.on('upgrade', (request, socket, head) => {
 		const path = new URL(request.url, 'http://localhost').pathname;
@@ -18,6 +18,7 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 			ws.on('error', () => {});
 			let authenticated = false;
 			let cookieAuthenticated = false;
+			let guest = false;
 			ws.sessionId = sessionId(request);
 			let subscription;
 			let unsubscribeJournal; let unsubscribeSell; let unsubscribeOrders; let unsubscribeMarket;
@@ -33,7 +34,7 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 			let latestState;
 			const timeout = setTimeout(() => ws.close(4401, 'Authentication required'), 5000);
 			const heartbeat = setInterval(() => {
-				if (cookieAuthenticated && !hasSession(request)) { ws.close(4401, 'Session ended'); return; }
+				if (cookieAuthenticated && !hasSession(request) && !guestSession(request)) { ws.close(4401, 'Session ended'); return; }
 				if (!alive) { ws.terminate(); return; }
 				alive = false;
 				if (!stateOffline && stateRefreshDue(Date.now())) publish('state', latestState);
@@ -61,6 +62,7 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 			}
 			function publish(type, value) {
 				const isState = type === 'state';
+				if (guest && isState) value = redactState(value);
 				const now = isState ? Date.now() : 0;
 				const full = isState && (stateOffline || stateRefreshDue(now));
 				const change = update(type, value, full);
@@ -81,7 +83,9 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 				try { if (binary) throw new Error(); message = JSON.parse(bytes.toString()); if (!message || Array.isArray(message) || typeof message !== 'object') throw new Error(); }
 				catch { ws.close(4400, 'Expected a JSON object'); return; }
 				if (!authenticated) {
-					cookieAuthenticated = hasSession(request);
+					guest = Boolean(guestSession(request));
+					ws.guest = guest;
+					cookieAuthenticated = guest || hasSession(request);
 					const status = cookieAuthenticated ? 200 : authenticate(request.socket.remoteAddress, message.password);
 					if (message.type !== 'auth' || status !== 200) { send({ type: 'error', error: status === 429 ? 'Too many authentication attempts' : 'Password is invalid' }); ws.close(4401, 'Authentication failed'); return; }
 					if (path === '/api/screenshots') {
@@ -98,7 +102,7 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 					}, preview);
 					return;
 				}
-				if (cookieAuthenticated && !hasSession(request)) { ws.close(4401, 'Session ended'); return; }
+				if (cookieAuthenticated && !hasSession(request) && !guestSession(request)) { ws.close(4401, 'Session ended'); return; }
 				if (path === '/api/screenshots') {
 					if (message.type !== 'configure') { ws.close(4400, 'Expected preview settings'); return; }
 					let settings;
@@ -111,15 +115,17 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 					return;
 				}
 				if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'enable', 'stop', 'sell-start', 'sell-resume', 'sell-toggle', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
+				if (guest && !['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history'].includes(message.method)) { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
+				if (guest && message.method === 'auction-history' && message.body.operation !== 'list') { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
 				if (pending >= 32) { send({ type: 'response', id: message.id, status: 429, body: { error: 'Too many pending requests' } }); return; }
 				pending++;
 				try {
 					const session = latestState?.session;
 					let result;
-					if (message.method === 'action' && message.body.action === 'input') {
+					if (message.method === 'action' && ['input', 'menu-pointer'].includes(message.body.action)) {
 						// The mod applies relative deltas and held-key changes in arrival order.
 						const input = inputTail.then(() => {
-							if (ws.readyState !== WebSocket.OPEN || (cookieAuthenticated && !hasSession(request))) throw new Error('Input connection closed');
+							if (ws.readyState !== WebSocket.OPEN || (cookieAuthenticated && !hasSession(request) && !guestSession(request))) throw new Error('Input connection closed');
 							return dispatch(message.method, message.body);
 						});
 						inputTail = input.catch(() => {});
@@ -132,7 +138,7 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 					if (data) {
 						const current = latestState && session !== latestState.session && data.session !== latestState.session
 							? latestState : currentState(data);
-						stateUpdate = update('state', current);
+						stateUpdate = update('state', guest ? redactState(current) : current);
 						if (Object.keys(stateUpdate).length) stateResponsePending = true;
 						if (stateBody) body = undefined;
 						else {
@@ -149,6 +155,7 @@ export function attachSockets(server, { authenticate, hasSession, sessionId, req
 	});
 	server.on('close', () => { for (const ws of sockets.clients) ws.terminate(); sockets.close(); });
 	function close() { for (const ws of sockets.clients) ws.terminate(); }
+	close.guests = () => [...new Set([...sockets.clients].filter(ws => ws.guest && ws.readyState === WebSocket.OPEN).map(ws => ws.sessionId))];
 	close.revokeSession = id => { if (id) for (const ws of sockets.clients) if (ws.sessionId === id) ws.close(4401, 'Session ended'); };
 	return close;
 }

@@ -112,6 +112,7 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 		progress('orders-opening-collection');
 		state = await openFrom(state, collect, orderMenus.collect);
 		const collectedPages = new Set();
+		let pickupRefreshed = false;
 		while (true) {
 			state = await read();
 			if (state.screen.title !== orderMenus.collect || !state.screen.interactive) {
@@ -125,25 +126,30 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 			const source = found ? { ...found } : null;
 			if (!source) {
 				const key = orderPageKey(state.screen); if (collectedPages.has(key)) break; collectedPages.add(key);
-				state = await nextPage(state); if (!state) break; continue;
+				state = await nextPage(state); if (!state) break;
+				pickupRefreshed = false;
+				continue;
 			}
 			progress('orders-taking');
+			const sourcePath = ['screen', 'slots', source.slot];
 			const pickup = {
-				expect: [...guards(state, source), expectValue(['screen', 'slots', source.slot, 'fingerprint'], source.fingerprint), expectValue(['inventory', destination.index, 'count'], 0)],
+				expect: [...guards(state, source), expectValue([...sourcePath, 'fingerprint'], source.fingerprint), expectValue(['inventory', destination.index, 'count'], 0)],
 				clicks: [{ slot: source.slot, input: 'PICKUP', button: 0 }]
 			};
 			try {
 				await dispatch('container-input', pickup);
 			} catch (error) {
-				if (error.message !== 'Precondition failed: ["screen","carried","count"]') throw error;
-				// The bridge rejected the pickup before clicking. Let the previous placement settle.
+				const sourceChanged = ['fingerprint', 'itemId', 'name'].some(field => error.message === 'Precondition failed: ' + JSON.stringify([...sourcePath, field]));
+				const cursorChanged = error.message === 'Precondition failed: ["screen","carried","count"]';
+				if (pickupRefreshed || (!sourceChanged && !cursorChanged)) throw error;
+				// These checks failed before a click. Wait for the new snapshot, then select a fresh source and destination.
+				pickupRefreshed = true;
 				await paceAction();
 				await waitFor(next => {
-					if (!next.screen.interactive || next.screen.generation !== state.screen.generation || next.screen.title !== orderMenus.collect ||
-						next.screen.slots[source.slot]?.fingerprint !== source.fingerprint || next.inventory[destination.index].count) throw error;
-					return !next.screen.carried.count;
-				}, undefined, 'The cursor did not clear before the next order pickup');
-				await dispatch('container-input', pickup);
+					if (!next.screen.interactive || next.screen.generation !== state.screen.generation || next.screen.title !== orderMenus.collect) throw error;
+					return !next.screen.carried.count && (!sourceChanged || next.screen.slots[source.slot]?.fingerprint !== source.fingerprint);
+				}, undefined, 'The collection menu did not settle after the pickup was rejected');
+				continue;
 			}
 			state = (await waitFor(next => next.screen.title === orderMenus.collect && next.screen.carried.count === source.count && sameAuctionItem(next.screen.carried, source), undefined, 'Order item pickup did not complete')).state;
 			const slot = state.screen.slots.find(item => item.playerInventory && item.inventoryIndex === destination.index);
@@ -156,6 +162,7 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 			state = (await waitFor(next => !next.screen.carried.count && next.inventory[destination.index].count === source.count && sameAuctionItem(next.inventory[destination.index], source), undefined, 'Order item placement did not complete')).state;
 			collected += source.count;
 			filledSlots++;
+			pickupRefreshed = false;
 			progress('orders-collected');
 			if (filledSlots >= slotsToFill) {
 				await close(state);

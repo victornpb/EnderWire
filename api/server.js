@@ -23,9 +23,19 @@ const __APP_SLUG_NAME__ = pkg.name;
 const __APP_TAGLINE__ = pkg.prodTagline || pkg.description;
 const __APP_VERSION__ = pkg.version;
 
-export function createGateway({ password, bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal() }) {
+function redactState(state) {
+	if (!state?.player) return state;
+	const player = { ...state.player };
+	delete player.x; delete player.y; delete player.z;
+	const target = state.target ? { ...state.target } : state.target;
+	if (target) { delete target.x; delete target.y; delete target.z; }
+	return { ...state, player, target };
+}
+
+export function createGateway({ password, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal() }) {
 	if (typeof password !== 'string' || password.length === 0) throw new Error('PASSWORD must be a nonempty string. Set it in .env.');
 	const attempts = new Map();
+	const guests = new Map();
 	const sessions = createSessions(sessionPath, password);
 	const cookieName = `${__APP_SLUG_NAME__}_session`;
 	const sessionSeconds = 30 * 24 * 60 * 60;
@@ -33,14 +43,38 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 	const sell = createSellService({ bridge, preferences: sellPreferences, channel: streams.channel });
 	const orders = createSellService({ bridge, preferences: orderPreferences, channel: streams.channel, mode: 'collect' });
 	const auctionHistory = createAuctionHistory(auctionHistoryPreferences);
+	let touchLayouts = touchLayoutPreferences?.read() ?? { portrait: null, landscape: null };
 	const marketDatabase = marketStore || createMarketStore();
 	const market = createMarketService({ bridge, channel: streams.channel, store: marketDatabase });
 	let recorder; let journalRecorder;
 	async function dispatch(method, body) {
 		if (method === 'journal') return { status: 200, body: journal.snapshot() };
+		if (method === 'touch-layouts') return { status: 200, body: touchLayouts };
+		if (method === 'save-touch-layout') {
+			const { orientation, layout } = body;
+			if (orientation !== 'portrait' && orientation !== 'landscape') return { status: 400, body: { error: 'Invalid touch layout orientation.' } };
+			let nextLayout = null;
+			if (layout !== null) {
+				nextLayout = {};
+				for (const id of ['stick', 'jump', 'sneak', 'sprint', 'attack', 'use']) {
+					const item = layout?.[id];
+					if (!item || ![item.x, item.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+						|| ![item.width, item.height].every(value => Number.isFinite(value) && value >= 1 && value <= 8192)
+						|| (id === 'stick' && item.width !== item.height)) {
+						return { status: 400, body: { error: 'Invalid touch control position or size.' } };
+					}
+					nextLayout[id] = { x: item.x, y: item.y, width: item.width, height: item.height };
+				}
+			}
+			const next = { ...touchLayouts, [orientation]: nextLayout };
+			try { touchLayoutPreferences?.save(next); }
+			catch { return { status: 500, body: { error: 'Could not save the touch layout on the server.' } }; }
+			touchLayouts = next;
+			return { status: 200, body: touchLayouts };
+		}
 		try {
 			const result = await execute(method, body);
-			if (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-catalog', 'market-history', 'auction-history'].includes(method) && !(method === 'action' && body?.action === 'input')) {
+			if (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-catalog', 'market-history', 'auction-history'].includes(method) && !(method === 'action' && ['input', 'menu-pointer'].includes(body?.action))) {
 				try { journal.event((method === 'action' && typeof body?.action === 'string' ? body.action : method) + (result.status >= 400 ? ' failed: ' + result.body.error : ' requested.'), { kind: result.status >= 400 ? 'error' : 'info' }); } catch (error) { journal.failure('Log recording failed: ' + error.message); }
 			}
 			return result;
@@ -90,6 +124,12 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 		}
 		return '';
 	}
+	function guestSession(request) {
+		const guest = guests.get(sessionId(request));
+		if (guest && guest.expires > Date.now()) return guest;
+		if (guest) guests.delete(sessionId(request));
+		return null;
+	}
 	function hasSession(request) {
 		const id = sessionId(request);
 		const expires = sessions.get(id);
@@ -100,11 +140,15 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 	function sessionCookie(request, id, seconds) {
 		return `${cookieName}=${id}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${seconds}${request.socket.encrypted ? '; Secure' : ''}`;
 	}
-	function authenticate(address, value) {
+	function authenticateGuest(address, value) {
+		return checkPassword(address, value, guestPassword);
+	}
+	function authenticate(address, value) { return checkPassword(address, value, password); }
+	function checkPassword(address, value, expectedPassword) {
 		const now = Date.now();
 		const entry = attempts.get(address);
 		const actual = Buffer.from(typeof value === 'string' ? value : '');
-		const expected = Buffer.from(password);
+		const expected = Buffer.from(expectedPassword);
 		if (actual.length === expected.length && timingSafeEqual(actual, expected)) { attempts.delete(address); return 200; }
 		if (entry?.until > now && entry.failures >= 10) return 429;
 		attempts.set(address, { failures: entry?.until > now ? entry.failures + 1 : 1, until: now + 60_000 });
@@ -132,18 +176,29 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 					json(403, { error: 'Cross-origin requests are not allowed' });
 					return;
 				}
-				if (url.pathname === '/api/session' && request.method === 'GET') { json(200, { authenticated: hasSession(request) }); return; }
+				if (url.pathname === '/api/session' && request.method === 'GET') { const guest = guestSession(request); json(200, guest ? { authenticated: true, role: 'guest' } : { authenticated: hasSession(request) }); return; }
+				if (url.pathname === '/api/session' && request.method === 'POST' && request.headers['x-role'] === 'guest') {
+					if (!guestEnabled) { json(403, { error: 'Guest access is disabled' }); return; }
+					const auth = authenticateGuest(request.socket.remoteAddress, request.headers['x-password']);
+					if (auth !== 200) { json(auth, { error: 'Guest authentication failed' }); return; }
+					const id = randomBytes(32).toString('hex');
+					guests.set(id, { expires: Date.now() + sessionSeconds * 1000, connectedAt: Date.now() });
+					response.setHeader('Set-Cookie', sessionCookie(request, id, sessionSeconds));
+					json(200, { ok: true, role: 'guest' }); return;
+				}
 				if (url.pathname === '/api/session' && request.method === 'DELETE') {
-					if (sell.active() || orders.active() || market.active()) { sell.cancel(); orders.cancel(); market.cancel(); try { await bridge('/stop', 'POST', {}); } catch { } }
+					if (!guestSession(request) && (sell.active() || orders.active() || market.active())) { sell.cancel(); orders.cancel(); market.cancel(); try { await bridge('/stop', 'POST', {}); } catch { } }
 					const id = sessionId(request);
 					sessions.delete(id);
 					server.closeSockets.revokeSession(id);
 					response.setHeader('Set-Cookie', sessionCookie(request, '', 0));
 					json(200, { ok: true }); return;
 				}
-				const auth = hasSession(request) ? 200 : authenticate(request.socket.remoteAddress, request.headers['x-password']);
+				const guest = guestSession(request);
+				const auth = guest || hasSession(request) ? 200 : authenticate(request.socket.remoteAddress, request.headers['x-password']);
 				if (auth !== 200) { json(auth, { error: auth === 429 ? 'Too many authentication attempts. Wait one minute.' : 'Password is invalid' }); return; }
 				if (url.pathname === '/api/session' && request.method === 'POST') {
+					if (guest) { json(403, { error: 'Sign out before switching accounts' }); return; }
 					for (const [id, expires] of sessions) if (expires <= Date.now()) sessions.delete(id);
 					if (sessions.size >= 1000) sessions.delete(sessions.keys().next().value);
 					const id = randomBytes(32).toString('hex');
@@ -151,6 +206,8 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 					response.setHeader('Set-Cookie', sessionCookie(request, id, sessionSeconds));
 					json(200, { ok: true }); return;
 				}
+				if (url.pathname === '/api/guests' && !guest && request.method === 'GET') { json(200, { guests: server.closeSockets.guests().map(id => ({ id, connectedAt: guests.get(id)?.connectedAt })) }); return; }
+				if (url.pathname === '/api/guests' && !guest && request.method === 'DELETE') { const id = url.searchParams.get('id'); guests.delete(id); server.closeSockets.revokeSession(id); json(200, { ok: true }); return; }
 				if (url.pathname.startsWith('/api/market/icons/') && request.method === 'GET') {
 					const match = /^\/api\/market\/icons\/([a-f0-9]{64})\.png$/.exec(url.pathname);
 					const bytes = match && market.icon(match[1]);
@@ -158,12 +215,14 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 					response.writeHead(200, { 'Content-Type': 'image/png' }); response.end(bytes); return;
 				}
 				const endpoints = { '/api/journal': ['GET', 'journal'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
+				if (url.pathname === '/api/touch-layouts') endpoints['/api/touch-layouts'] = request.method === 'POST' ? ['POST', 'save-touch-layout'] : ['GET', 'touch-layouts'];
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
 				if (url.pathname === '/api/sell/toggle') endpoints['/api/sell/toggle'] = ['POST', 'sell-toggle'];
 				if (url.pathname === '/api/orders' && request.method === 'POST') endpoints['/api/orders'] = ['POST', 'orders-collect'];
 				if (url.pathname === '/api/market' && request.method === 'POST') endpoints['/api/market'] = ['POST', 'market-start'];
 				const endpoint = endpoints[url.pathname];
 				if (!endpoint) { json(404, { error: 'Unknown endpoint' }); return; }
+				if (guest && !['journal', 'state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'touch-layouts'].includes(endpoint[1])) { json(403, { error: 'Guest access is read-only' }); return; }
 				if (request.method !== endpoint[0]) { json(405, { error: 'Method not allowed' }); return; }
 				let body;
 				if (request.method === 'POST') {
@@ -180,8 +239,9 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 						if (!body || Array.isArray(body) || typeof body !== 'object') throw new Error();
 					} catch { json(400, { error: 'Expected a JSON object' }); return; }
 				}
+				if (guest && endpoint[1] === 'auction-history' && body.operation !== 'list') { json(403, { error: 'Guest access is read-only' }); return; }
 				const result = await dispatch(endpoint[1], body);
-				json(result.status, result.body);
+				json(result.status, guest && endpoint[1] === 'state' ? redactState(result.body) : result.body);
 				return;
 			}
 			if (dev && serverVite) { serverVite.middlewares(request, response); return; }
@@ -206,7 +266,7 @@ export function createGateway({ password, bridge, stream, dev = false, sellPrefe
 	server.orders = orders;
 	server.market = market;
 	server.dispatch = dispatch;
-	server.closeSockets = attachSockets(server, { authenticate, hasSession, sessionId, request: dispatch, channel: streams.channel, sell, orders, market, journal });
+	server.closeSockets = attachSockets(server, { authenticate, hasSession, guestSession, redactState, sessionId, request: dispatch, channel: streams.channel, sell, orders, market, journal });
 	server.on('listening', () => { journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
 	server.on('close', () => { recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
 	return server;
@@ -224,9 +284,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 	}
 	const server = createGateway({
 		password: process.env.PASSWORD,
+		guestEnabled: process.env.GUEST_ENABLED === '1',
+		guestPassword: process.env.GUEST_PASSWORD || '',
 		sessionPath: resolve(root, '.local/sessions.json'),
 		sellPreferences: createSellPreferences(resolve(root, '.local/sell-preferences.json')),
 		orderPreferences: createSellPreferences(resolve(root, '.local/order-preferences.json')),
+		touchLayoutPreferences: createSellPreferences(resolve(root, '.local/touch-layouts.json')),
 		auctionHistoryPreferences: createSellPreferences(resolve(root, '.local/auction-history.json')),
 		marketStore: createMarketStore(resolve(root, '.local/market')),
 		recordMarket: true,

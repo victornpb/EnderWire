@@ -36,7 +36,7 @@ final class GamePreview implements AutoCloseable {
 		settings = new Settings(fps, width, quality);
 	}
 
-	void capture(Minecraft client, String session, boolean subscribed, Consumer<byte[]> publish) {
+	void capture(Minecraft client, String session, long screenGeneration, boolean subscribed, Consumer<byte[]> publish) {
 		long now = System.nanoTime();
 		var options = settings;
 		int rate = options.fps();
@@ -66,7 +66,7 @@ final class GamePreview implements AutoCloseable {
 					targetEncoder.execute(() -> {
 						try (image) {
 							if (generation != currentGeneration) return;
-							byte[] packet = encode(image, options, session, capturedAt);
+							byte[] packet = encode(image, options, session, capturedAt, screenGeneration);
 							if (packet != null && generation == currentGeneration) publish.accept(packet);
 						} catch (java.io.IOException error) {
 							throw new IllegalStateException("Could not encode game preview", error);
@@ -82,7 +82,7 @@ final class GamePreview implements AutoCloseable {
 		}
 	}
 
-	private static byte[] encode(NativeImage image, Settings settings, String session, long capturedAt) throws java.io.IOException {
+	private static byte[] encode(NativeImage image, Settings settings, String session, long capturedAt, long screenGeneration) throws java.io.IOException {
 		int width = image.getWidth();
 		int height = image.getHeight();
 		var source = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
@@ -110,6 +110,7 @@ final class GamePreview implements AutoCloseable {
 			var data = new JsonObject();
 			data.addProperty("session", session);
 			data.addProperty("capturedAt", capturedAt);
+			data.addProperty("screenGeneration", screenGeneration);
 			byte[] metadata = data.toString().getBytes(StandardCharsets.UTF_8);
 			byte[] jpeg = output.toByteArray();
 			int packetSize = 4 + metadata.length + jpeg.length;

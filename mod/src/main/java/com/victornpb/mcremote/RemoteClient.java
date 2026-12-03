@@ -84,6 +84,9 @@ public final class RemoteClient implements ClientModInitializer {
 	private Object menuIdentity;
 	private Object screenIdentity;
 	private long screenGeneration;
+	private int screenWidth;
+	private int screenHeight;
+	private final MenuPointer menuPointer = new MenuPointer();
 	private long lastSnapshot;
 	private long messageId;
 	private long stateSequence;
@@ -212,6 +215,7 @@ public final class RemoteClient implements ClientModInitializer {
 		icons.close();
 		stackIdentity().clear();
 		remoteInput.release(Minecraft.getInstance());
+		menuPointer.release(Minecraft.getInstance().gui.screen());
 		preview.close();
 	}
 
@@ -251,13 +255,48 @@ public final class RemoteClient implements ClientModInitializer {
 		var remote = renderingClient;
 		if (remote == null) return;
 		var client = Minecraft.getInstance();
-		if (remote.player != client.player || remote.level != client.level || remote.connection != client.getConnection()) return;
+		if (client.player == null || remote.player != client.player || remote.level != client.level || remote.connection != client.getConnection()) return;
 		var frames = remote.frames();
-		try { remote.preview.capture(client, remote.session, frames.active(), frames::publish); }
+		try {
+			remote.syncScreen(client);
+			remote.preview.capture(client, remote.session, remote.screenGeneration, frames.active(), frames::publish);
+		}
 		catch (RuntimeException error) { remote.logger.error("Game preview capture failed", error); }
 	}
 
+	public static boolean isRemoteAttackHeld(Minecraft client) {
+		var remote = renderingClient;
+		return remote != null && remote.enabled.get() && client.player != null && client.level != null
+			&& remote.player == client.player && remote.level == client.level && remote.connection == client.getConnection()
+			&& remote.remoteInput.isAttackHeld();
+	}
+
+	public static MenuPointer.Position remoteMenuCursor(Minecraft client) {
+		var remote = renderingClient;
+		if (remote == null || !remote.enabled.get() || remote.player != client.player
+				|| remote.connection != client.getConnection() || remote.level != client.level || client.gui.overlay() != null) return null;
+		return remote.menuPointer.position(client.gui.screen());
+	}
+
+	private void syncScreen(Minecraft client) {
+		var menu = client.player.containerMenu;
+		var screen = client.gui.screen();
+		int width = screen == null ? 0 : screen.width;
+		int height = screen == null ? 0 : screen.height;
+		if (menuIdentity == menu && screenIdentity == screen && screenWidth == width && screenHeight == height) return;
+		menuPointer.release(screen);
+		menuIdentity = menu;
+		screenIdentity = screen;
+		screenWidth = width;
+		screenHeight = height;
+		screenGeneration++;
+	}
+
 	private void tick(Minecraft client) {
+		var screen = client.gui.screen();
+		if (!enabled.get() || connection != client.getConnection() || level != client.level || player != client.player
+				|| client.gui.overlay() != null || menuPointer.expired()) menuPointer.release(screen);
+
 		remoteInput.tick(client, enabled.get() && connection == client.getConnection() && level == client.level && player == client.player);
 		if (connection != client.getConnection() || level != client.level || player != client.player) {
 			connection = client.getConnection();
@@ -448,11 +487,7 @@ public final class RemoteClient implements ClientModInitializer {
 		data.add("inventoryTop", inventoryTop);
 		AbstractContainerMenu menu = currentPlayer.containerMenu;
 		Screen screen = client.gui.screen();
-		if (menuIdentity != menu || screenIdentity != screen) {
-			menuIdentity = menu;
-			screenIdentity = screen;
-			screenGeneration++;
-		}
+		syncScreen(client);
 		boolean interactive = screen instanceof AbstractContainerScreen<?> handled && handled.getMenu() == menu;
 		var view = new JsonObject();
 		view.addProperty("generation", screenGeneration);
@@ -538,7 +573,11 @@ public final class RemoteClient implements ClientModInitializer {
 			if (path.equals("/stop") && method.equals("POST")) {
 				enabled.set(false);
 				controlEpoch.incrementAndGet();
-				Minecraft.getInstance().execute(() -> remoteInput.release(Minecraft.getInstance()));
+				Minecraft.getInstance().execute(() -> {
+					var client = Minecraft.getInstance();
+					remoteInput.release(client);
+					menuPointer.release(client.gui.screen());
+				});
 				publishState();
 				reply(exchange, 200, success());
 				return;
@@ -550,7 +589,7 @@ public final class RemoteClient implements ClientModInitializer {
 			byte[] bytes = exchange.getRequestBody().readNBytes(65_537);
 			if (bytes.length > 65_536) throw new IllegalArgumentException("Request too large");
 			var request = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
-			boolean inputRequest = path.equals("/action") && string(request, "action").equals("input");
+			boolean inputRequest = path.equals("/action") && java.util.Set.of("input", "menu-pointer").contains(string(request, "action"));
 			boolean quickRequest = path.equals("/action") && java.util.Set.of("close-screen", "select-hotbar").contains(string(request, "action"));
 			if (!inputRequest && !quickRequest && !busy.compareAndSet(false, true)) {
 				reply(exchange, 409, failure("An action is already pending"));
@@ -606,6 +645,33 @@ public final class RemoteClient implements ClientModInitializer {
 		}
 		if (!enabled.get()) throw new IllegalArgumentException("Remote actions are disabled");
 		String action = string(request, "action");
+		if (action.equals("menu-pointer")) {
+			syncScreen(client);
+			var screen = client.gui.screen();
+			if (screen == null || client.gui.overlay() != null || number(request, "generation") != screenGeneration) {
+				throw new IllegalArgumentException("Menu changed; wait for the new preview");
+			}
+			String controller = string(request, "controller");
+			try { UUID.fromString(controller); }
+			catch (IllegalArgumentException error) { throw new IllegalArgumentException("controller must be a UUID"); }
+			var events = request.get("events");
+			if (events == null || !events.isJsonArray() || events.getAsJsonArray().isEmpty() || events.getAsJsonArray().size() > 32) {
+				throw new IllegalArgumentException("Expected 1 to 32 menu pointer events");
+			}
+			var pointerEvents = new java.util.ArrayList<MenuPointer.Event>();
+			for (var entry : events.getAsJsonArray()) {
+				if (!entry.isJsonObject()) throw new IllegalArgumentException("Invalid menu pointer event");
+				var event = entry.getAsJsonObject();
+				String type = string(event, "type");
+				if (!java.util.Set.of("move", "down", "up", "click", "scroll", "leave").contains(type)) throw new IllegalArgumentException("Invalid menu pointer event type");
+				int button = java.util.Set.of("down", "up", "click").contains(type) ? integer(event, "button", 1, 3) : 0;
+				int modifiers = event.has("modifiers") ? integer(event, "modifiers", 0, 3) : 0;
+				pointerEvents.add(new MenuPointer.Event(type, decimal(event, "x", 0, 1), decimal(event, "y", 0, 1), button,
+					type.equals("scroll") ? decimal(event, "scroll", -12, 12) : 0, modifiers));
+			}
+			menuPointer.apply(client, screen, controller, pointerEvents);
+			return success();
+		}
 		if (action.equals("input")) {
 			String controller = string(request, "controller");
 			try { UUID.fromString(controller); } catch (IllegalArgumentException error) { throw new IllegalArgumentException("controller must be a UUID"); }

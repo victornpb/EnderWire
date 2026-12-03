@@ -1,6 +1,6 @@
 {
 	"required": true,
 	"package": "com.victornpb.mcremote.mixin",
-	"client": ["GameRendererMixin"],
+	"client": ["GameRendererMixin", "MiningInputMixin", "MenuCursorMixin"],
 	"injectors": { "defaultRequire": 1 }
 }

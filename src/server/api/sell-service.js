@@ -68,6 +68,37 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 		active() { return starting || job.running || job.refreshingAuction; },
 		subscribe(listener) { listeners.add(listener); listener(snapshot()); return () => listeners.delete(listener); },
 		configure(request) {
+			if (mode === 'sell' && request?.disabledDirective) {
+				const { jobId, id, replacement } = request.disabledDirective;
+				const index = activeDirectives?.findIndex(item => item.id === id) ?? -1;
+				if (starting || !job.running || job.refreshingAuction || jobId !== job.id || index < 0 || activeDirectives[index].enabled || job.activeDirectiveId === id) {
+					throw publicError('Only disabled directives that are not processing can be changed during auto sell');
+				}
+				const current = activeDirectives[index];
+				let updated = null;
+				let configured = job.directives.filter(item => item.id !== id);
+				if (replacement !== null) {
+					if (replacement?.id !== id || replacement.enabled !== false || !Number.isInteger(replacement.slots) || replacement.slots < 1 || replacement.slots > job.settings.total) throw publicError('Invalid sell directive or slot allocation', 400);
+					const { selection, slots } = replacement;
+					const relistThreshold = replacement.relistThreshold ?? null;
+					if (relistThreshold !== null && (!Number.isInteger(relistThreshold) || relistThreshold < 1 || relistThreshold > slots)) throw publicError('Set free slots to relist between 1 and the directive allocation', 400);
+					const { form, price } = sale(selection, replacement.form);
+					if (!Number.isInteger(selection.maxStackSize) || selection.maxStackSize < 1 || selection.maxStackSize > 99 || !Number.isInteger(form.stackSize) || form.stackSize < 1 || form.stackSize > selection.maxStackSize) throw publicError('Choose a valid stack size', 400);
+					if (configured.some(item => sameAuctionItem(item.selection, selection))) throw publicError('Each item can have one sell directive', 400);
+					const sameItem = sameAuctionItem(current.target, selection);
+					const target = { ...selection, count: form.stackSize };
+					updated = { ...current, selection, target, form, price, slots, relistThreshold, phase: 'ready', reason: '', listed: sameItem ? current.listed : 0, collected: sameItem ? current.collected : 0, slotsCollected: sameItem ? current.slotsCollected : 0, soldAmount: sameItem ? current.soldAmount : 0 };
+					configured = job.directives.map(item => item.id === id ? { ...item, selection: target, form, slots, relistThreshold, icon: sameItem ? item.icon : '' } : item);
+				}
+				const directiveStatus = { ...job.directiveStatus };
+				if (!updated || !sameAuctionItem(current.target, updated.target)) delete directiveStatus[id];
+				preferences?.save({ target: job.target, form: job.form, timing: job.timing, directives: configured, settings: job.settings, ledger });
+				if (updated) activeDirectives.splice(index, 1, updated);
+				else activeDirectives.splice(index, 1);
+				publish({ directives: configured, directiveStatus, directiveRevision: (job.directiveRevision ?? 0) + 1 });
+				events.dispatchEvent(new Event('change'));
+				return snapshot();
+			}
 			if (mode !== 'sell' || service.active()) throw publicError('Stop auto sell before changing its configuration');
 			let settings; let timing;
 			try {
@@ -127,7 +158,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 					const entry = sale(item.selection, item.form);
 					if (request.directives.slice(0, index).some(other => other.id === item.id || sameAuctionItem(other.selection, item.selection))) throw publicError('Each item can have one sell directive', 400);
 					const previous = resumeFrom?.directiveStatus?.[item.id];
-					return { ...entry, id: item.id, slots: item.slots, relistThreshold, enabled: item.enabled, selection: item.selection, listed: previous?.listed ?? 0, collected: previous?.collected ?? 0, phase: 'ready', reason: '' };
+					return { ...entry, id: item.id, slots: item.slots, relistThreshold, enabled: item.enabled, selection: item.selection, listed: previous?.listed ?? 0, collected: previous?.collected ?? 0, slotsCollected: previous?.slotsCollected ?? 0, soldAmount: previous?.soldAmount ?? 0, phase: 'ready', reason: '' };
 				});
 				if (!directives.some(item => item.enabled) || directives.reduce((sum, item) => sum + (item.enabled ? item.slots : 0), 0) > settings.total) throw publicError('Enable a sell directive and keep enabled allocations within your total', 400);
 			}

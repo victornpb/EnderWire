@@ -42,7 +42,7 @@
 				<template v-if="ui.tab === 'donutsmp' && onDonutSmp">
 					<div class="toolbar"><nav aria-label="DonutSMP views"><button v-for="tab in donutTabs" :key="tab.id" class="game-button" :class="{ active: ui.donutTab === tab.id }" :aria-current="ui.donutTab === tab.id" @click="openDonutTab(tab.id)"><UiIcon :name="tab.id" /><span>{{ tab.label }}</span></button></nav></div>
 					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" />
-					<SellView v-else-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" @refresh-auction="refreshSellAuction" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @open-control-panel="changeTab('control-panel')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
+					<SellView v-else-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" @refresh-auction="refreshSellAuction" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-control-panel="changeTab('control-panel')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :watchlist-run="ui.market.watchlistRun" :view="ui.market.view" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @refresh-watchlist="refreshMarketWatchlist" :form="ui.market.form" :run="ui.market.run" :enabled="canAct" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :history-truncated="ui.market.historyTruncated" :sort-by="ui.market.sortBy" :direction="ui.market.direction" @update:form="editMarket('form', $event)" @search="searchMarket" @stop="stop" @history="loadMarketHistory" @latest="ui.market.historyMode = false" @sort="editMarket('sortBy', $event)" @direction="editMarket('direction', $event)" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
@@ -318,6 +318,12 @@ function editSell(field, value) {
 	target[field] = JSON.parse(JSON.stringify(value));
 	if (ui.remote) void ui.remote.configureSell({ directives: ui.sellConfig.directives.map(({ icon, ...item }) => item), settings: ui.sellConfig.settings, timing: ui.sell.timing }).then(applySell).catch(error => { ui.error = error.message; });
 }
+async function updateDisabledDirective({ id, replacement }) {
+	try {
+		const directive = replacement ? { ...replacement, icon: undefined } : null;
+		applySell(await ui.remote.configureSell({ disabledDirective: { jobId: ui.sell.id, id, replacement: directive } }));
+	} catch (error) { ui.error = error.message; }
+}
 let desktop;
 let escapeInput;
 let containerReturnTab;
@@ -457,6 +463,7 @@ function applyState(state) {
 function applySell(sell) {
 	if (sell.id === ui.sell.id && sell.version < ui.sell.version) return;
 	const wasRunning = ui.sell.running;
+	const directivesChanged = sell.directiveRevision !== ui.sell.directiveRevision;
 	const hasServerConfig = Array.isArray(sell.directives) && sell.directives.length > 0 && sell.settings;
 	// A running gateway can outlive a frontend reload. Its managed job still owns the slot snapshot.
 	const auction = sell.auction && !Object.hasOwn(sell.auction, 'session')
@@ -464,7 +471,7 @@ function applySell(sell) {
 		: sell.auction;
 	Object.assign(ui.sell, sell, { auction });
 	if (sell.directives && ((hasServerConfig && !sell.running) || sell.running || wasRunning)
-		&& ((hasServerConfig && !sell.running) || !wasRunning || !sell.running || sell.directives.some((item, index) => item.enabled !== ui.sellConfig.directives[index]?.enabled))) syncSellConfig(sell);
+		&& ((hasServerConfig && !sell.running) || !wasRunning || !sell.running || directivesChanged || sell.directives.some((item, index) => item.enabled !== ui.sellConfig.directives[index]?.enabled))) syncSellConfig(sell);
 	ui.sell.countdownUntil = sell.countdown ? performance.now() + sell.countdown.remainingMs : 0;
 	if (sell.running && !wasRunning) openDonutTab('sell', true);
 }

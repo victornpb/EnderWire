@@ -311,7 +311,10 @@ test('Node keeps selling across refresh and restores its full-house wait', async
 	await page.request.post('/__fixture', { data: { full: false, chat: 'SlimeyBob bought your Deepslate for $ 45K' } });
 	await expect(page.locator('.sell-status')).toContainText('Completed', { timeout: 15000 });
 	const directive = page.locator('.directive-card');
-	await expect(directive.locator('.directive-totals')).toContainText('Stacks listed1');
+	await directive.getByRole('button', { name: 'Stats for Deepslate' }).click();
+	await expect(directive.locator('.directive-stats')).toContainText('Stacks listed1');
+	await expect(directive.locator('.directive-stats')).toContainText('Total sold$45K');
+	await page.keyboard.press('Escape');
 	await expect(directive.getByRole('status')).toContainText('Done');
 	await expect(directive.getByRole('status')).toContainText('No more matching stacks to list');
 	await expect(directive.getByRole('switch')).toBeChecked();
@@ -372,7 +375,8 @@ test('Sell toggles Start and Stop with its enabled state and preserves Resume', 
 	await expect(page.getByRole('button', { name: 'Resume last run', exact: true })).toBeEnabled();
 	await page.getByRole('button', { name: 'Resume last run', exact: true }).click();
 	await expect(page.locator('.sell-status')).toContainText('Completed', { timeout: 15000 });
-	await expect(page.locator('.directive-card .directive-totals')).toContainText('Stacks listed1');
+	await page.getByRole('button', { name: 'Stats for Deepslate' }).click();
+	await expect(page.locator('.directive-card .directive-stats')).toContainText('Stacks listed1');
 });
 
 test('editing a stopped sale offers a new run and starts it with the edited price', async ({ page }) => {
@@ -558,7 +562,7 @@ test('saved Deepslate selection recognises partial stacks despite different keys
 	await page.reload();
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
-	await expect(page.locator('.directive-card .directive-totals')).toContainText('Matching stacks1');
+	await expect(page.locator('.directive-card .directive-matching')).toContainText('Matching stacks 1');
 	await expect(page.getByRole('button', { name: /^Start (auto sell|new run)$/ })).toBeEnabled();
 });
 
@@ -572,15 +576,15 @@ test('multiple directive cards save, toggle, edit and delete independently', asy
 	await page.getByRole('button', { name: 'Save directive' }).click();
 	const diamond = page.locator('.directive-card').filter({ hasText: 'Diamond' });
 	const deepslate = page.locator('.directive-card').filter({ hasText: 'Deepslate' });
-	await expect(diamond.locator('.directive-totals')).toContainText('Slots allocated3');
+	await expect(diamond.locator('.directive-totals')).toContainText('Auction slots3');
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	expect((await diamond.boundingBox()).y).toBe((await deepslate.boundingBox()).y);
-	await expect(diamond.locator('.directive-totals')).toContainText('Matching stacks1');
-	await expect(deepslate.locator('.directive-totals')).toContainText('Matching stacks1');
+	await expect(diamond.locator('.directive-matching')).toContainText('Matching stacks 1');
+	await expect(deepslate.locator('.directive-matching')).toContainText('Matching stacks 1');
 	await expect(page.locator('.sell-status dl')).toHaveCount(0);
 	await diamond.getByRole('switch', { name: 'Enable Diamond' }).uncheck();
 	await expect(diamond.locator('.sell-target')).toHaveCSS('opacity', '0.6');
-	await expect(diamond.locator('.directive-totals')).toContainText('Matching stacks1');
+	await expect(diamond.locator('.directive-matching')).toContainText('Matching stacks 1');
 	await expect(deepslate.locator('.sell-target')).toHaveCSS('opacity', '1');
 	await expect(page.getByRole('switch', { name: 'Enable Deepslate' })).toBeChecked();
 	await diamond.getByRole('button', { name: 'Edit Diamond' }).click();
@@ -599,6 +603,11 @@ test('multiple directive cards save, toggle, edit and delete independently', asy
 	await expect(diamond).toContainText('$20K');
 	await expect(diamond.getByRole('switch')).not.toBeChecked();
 	await diamond.getByRole('button', { name: 'Delete Diamond' }).click();
+	await expect(diamond).toBeVisible();
+	await diamond.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(diamond.getByRole('switch')).toBeVisible();
+	await diamond.getByRole('button', { name: 'Delete Diamond' }).click();
+	await diamond.getByRole('button', { name: 'Confirm delete Diamond' }).click();
 	await expect(diamond).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Edit Deepslate' })).toBeVisible();
 });

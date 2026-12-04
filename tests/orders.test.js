@@ -89,8 +89,10 @@ test('auto sell lists after each capped collection, or fills available slots bef
 
 test('a partial delivery uses one collection slot even when it cannot fill a listing', async () => {
 	const game = setup(16);
-	const result = await runAutoSell({ remote: game.remote, target, price: 45000, autoCollect: true, collectStackLimit: 1, sleep: game.sleep });
+	let slotsCollected;
+	const result = await runAutoSell({ remote: game.remote, target, price: 45000, autoCollect: true, collectStackLimit: 1, sleep: game.sleep, onProgress: progress => { slotsCollected = progress.slotsCollected; } });
 	assert.deepEqual(result, { listed: 0, collected: 16 });
+	assert.equal(slotsCollected, 1);
 	assert.equal(game.calls.filter(call => call.text === 'order').length, 1);
 });
 

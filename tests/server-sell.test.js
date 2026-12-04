@@ -207,6 +207,26 @@ function configureDirectives(game, { deepslate = 2, anvils = 2, total = 2, borro
 	], settings: { total, borrow, inspect, hotbarMode: 'swap' }, timing: fastTiming };
 }
 
+test('disabled directives can be edited and deleted while another directive is running', async t => {
+	const game = await setup(t);
+	const remote = createRemote({ baseUrl: game.baseUrl, password: 'foobar' });
+	t.after(() => remote.close());
+	await remote.connect();
+	const config = configureDirectives(game, { total: 1 });
+	const [deepslate, anvil] = config.directives;
+	anvil.enabled = false;
+	const started = await remote.startSell(config);
+	const status = () => game.server.sell.snapshot();
+	await waitFor(() => status().phase === 'waiting-slots' || status().phase === 'full');
+	const change = (id, replacement) => remote.configureSell({ disabledDirective: { jobId: started.id, id, replacement } });
+	await assert.rejects(change(deepslate.id, null), /Only disabled directives/);
+	await change(anvil.id, { ...anvil, form: { ...anvil.form, price: '2k' } });
+	assert.equal(status().directives.find(item => item.id === anvil.id).form.price, '2k');
+	await change(anvil.id, null);
+	assert.deepEqual(status().directives.map(item => item.id), [deepslate.id]);
+	assert.equal(status().running, true);
+});
+
 test('the global empty-slots hotbar policy applies to every sell directive', async t => {
 	const game = await setup(t);
 	const config = configureDirectives(game);
@@ -269,6 +289,8 @@ test('each managed sale replenishes its own allocation after its item sells', as
 	await waitFor(() => status().auction.used === 1);
 	assert.equal(status().directiveStatus.deepslate.listed, 1);
 	assert.equal(status().directiveStatus.anvil.listed, 1);
+	assert.equal(status().directiveStatus.anvil.soldAmount, 1000);
+	assert.equal(status().directiveStatus.deepslate.soldAmount, 0);
 	await remote.toggleSell(started.id, 'anvil', true);
 	await waitFor(() => status().directiveStatus.anvil.listed === 2);
 	const anvilActivity = status().activity.filter(step => step.directiveId === 'anvil');

@@ -199,7 +199,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			listed: directives.reduce((sum, item) => sum + item.listed, 0),
 			collected: directives.reduce((sum, item) => sum + item.collected, 0),
 			remaining: directives.reduce((sum, item) => sum + (item.enabled ? item.remaining : 0), 0),
-			directiveStatus: Object.fromEntries(directives.map(item => [item.id, { phase: item.phase, reason: item.reason, listed: item.listed, remaining: item.remaining, collected: item.collected, occupied: occupied(item) }])),
+			directiveStatus: Object.fromEntries(directives.map(item => [item.id, { phase: item.phase, reason: item.reason, listed: item.listed, remaining: item.remaining, collected: item.collected, slotsCollected: item.slotsCollected ?? 0, occupied: occupied(item), soldAmount: item.soldAmount ?? 0 }])),
 			auction: auctionSlots(ledger, settings.total, { full, scanned, empty: auctionEmpty })
 		});
 	}
@@ -238,7 +238,10 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				refreshAfterPurchase = settings.inspect;
 				retryAt = Math.max(retryAt, Date.now() + sellDelayMs(timing, 'purchase'));
 			}
-			if (owner) activity = appendSellActivity(activity, 'purchase', { directiveId: owner.id, status: 'completed' });
+			if (owner) {
+				if (amount !== undefined) owner.soldAmount = (owner.soldAmount ?? 0) + amount;
+				activity = appendSellActivity(activity, 'purchase', { directiveId: owner.id, status: 'completed' });
+			}
 		}
 	}
 	function wait(version) {
@@ -331,7 +334,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			const result = await run({
 				remote, target: next.target, price: next.price, signal, timing, listingLimit: batchLimit,
 				autoCollect: next.form.autoCollect, collectStackLimit: next.form.collectStackLimit, hotbarMode: settings.hotbarMode,
-				recoverCarried, initialListed, initialCollected: next.collected,
+				recoverCarried, initialListed, initialCollected: next.collected, initialSlotsCollected: next.slotsCollected,
 				canList: () => next.enabled && canRefill && freeSlots() > 0 && !refreshRequested() && !(recoverCarried && settings.inspect) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),
 				onListed() {
 					const { itemId, name, count, tooltip, iconKey } = next.target;
@@ -339,7 +342,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 					ledger.listings.push({ itemId, name, count, tooltip, iconKey, price: next.price, buyerPrice, compactBuyerPrice: parsePrice(formatAuctionPrice(buyerPrice)) });
 					if (auctionEmpty !== null) auctionEmpty--;
 				},
-				onProgress({ phase, listed, collected, remaining, completionReason, collectionReason, stepProgress, slot, ...fields }) {
+				onProgress({ phase, listed, collected, slotsCollected, remaining, completionReason, collectionReason, stepProgress, slot, ...fields }) {
 					advanceStep(next, phase.startsWith('orders-') ? 'collect' : listingSteps[phase]);
 					if (step?.kind === 'listing-batch') {
 						step = { ...step, progress: { current: listed - initialListed, total: batchLimit, phase, slot } };
@@ -351,7 +354,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 						step = { ...step, progress: stepProgress };
 						activity = activity.map(entry => entry.id === step.id ? step : entry);
 					}
-					Object.assign(next, { phase, listed, collected, remaining, reason: completionReason || collectionReason });
+					Object.assign(next, { phase, listed, collected, slotsCollected, remaining, reason: completionReason || collectionReason });
 					progress(phase === 'complete' ? 'preparing' : phase, { ...fields, slot });
 				}
 			});

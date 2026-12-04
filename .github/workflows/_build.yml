@@ -1,0 +1,97 @@
+name: Build release artifacts
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build release artifacts
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Prepare test environment
+        run: |
+          AGENT=1 npm run setup
+          mkdir -p .build
+          cp .scripts/java-home.js .build/java-home.js
+
+      - name: Validate and build the project
+        run: AGENT=1 npm run test
+
+      - name: Create checksums
+        shell: bash
+        run: sha256sum release/enderwire-mod-*.jar release/enderwire-server-*.zip > release/SHA256SUMS
+
+      - name: Store release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: enderwire-release
+          path: release/*
+          if-no-files-found: error
+
+      - name: Attach artifacts to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+        shell: bash
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber \
+            release/enderwire-mod-*.jar \
+            release/enderwire-server-*.zip \
+            release/SHA256SUMS
+
+      - name: Append download heading to release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+        shell: bash
+        run: |
+          heading='### Download files'
+          body="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+
+          if ! grep -Fq "$heading" <<< "$body"; then
+            {
+              printf '%s\n\n' "$body"
+              printf '%s\n' "$heading"
+            } > release-notes.md
+
+            gh release edit "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --notes-file release-notes.md
+          fi

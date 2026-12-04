@@ -1,4 +1,4 @@
-name: publish-release
+name: Publish GitHub release
 
 on:
   workflow_dispatch:

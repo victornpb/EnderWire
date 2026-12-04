@@ -163,8 +163,9 @@ function scanModsFolders() {
 async function main() {
 	const releaseFiles = readdirSync(release).filter(name => name.endsWith('.jar') || name.endsWith('.zip'));
 	const slug = metadata.name.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
-	const modPattern = new RegExp(`^${slug}-mod-(\\d+(?:\\.\\d+){1,3}(?:[-+][\\w.-]+)?)\\.jar$`, 'i');
-	const serverPattern = new RegExp(`^${slug}-server-(\\d+(?:\\.\\d+){1,3}(?:[-+][\\w.-]+)?)\\.zip$`, 'i');
+	const platform = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
+	const modPattern = new RegExp(`^${slug}-(?:v|bridge-)(\\d+(?:\\.\\d+){1,3}(?:[-+][\\w.-]+)?)-${platform}\\.jar$`, 'i');
+	const serverPattern = new RegExp(`^${slug}-server-(\\d+(?:\\.\\d+){1,3}(?:[-+][\\w.-]+)?)-${platform}\\.zip$`, 'i');
 	function versionParts(name, pattern) { return pattern.exec(name)?.[1].split(/[.+-]/).map(part => /^\d+$/.test(part) ? Number(part) : part.toLowerCase()) || null; }
 	function compareVersions(left, right) {
 		for (let index = 0; index < Math.max(left.length, right.length); index++) {
@@ -194,7 +195,7 @@ async function main() {
 	const choices = scanModsFolders();
 	const destination = await chooseDestination(choices);
 	if (!destination) return;
-	const ownedFile = new RegExp(`^(?:${slug}(?:-mod|-server)?-[^/]+\\.(?:jar|zip)|mcremote-[^/]+\\.jar)$`, 'i');
+	const ownedFile = new RegExp(`^(?:${slug}-(?:v|bridge-|mod-|server-)[^/]+\\.(?:jar|zip)|mcremote-[^/]+\\.jar)$`, 'i');
 	const existing = new Set(readdirSync(destination).filter(name => ownedFile.test(name)));
 	for (const artifact of artifacts) if (existsSync(join(destination, artifact.name))) existing.add(artifact.name);
 	if (existing.size) {

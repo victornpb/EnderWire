@@ -7,11 +7,15 @@ plugins {
 def metadata = new JsonSlurper().parse(file('../../package.json'))
 version = metadata.version
 group = 'com.victornpb'
-base { archivesName = "${metadata.name}-mod" }
+def platform = System.getenv('ENDERWIRE_PLATFORM') ?: 'linux'
+def serverBundle = file('../../.temp/artifacts/' + metadata.name + '-server-' + metadata.version + '-' + platform + '.zip')
+base { archivesName = metadata.name }
 layout.buildDirectory = layout.projectDirectory.dir('../../.temp/mod-build')
 
 tasks.named('jar') {
 	destinationDirectory = layout.projectDirectory.dir('../../.temp/artifacts')
+	archiveFileName = serverBundle.isFile() ? "${metadata.name}-v${metadata.version}-${platform}.jar" : "${metadata.name}-bridge-${metadata.version}-${platform}.jar"
+	if (serverBundle.isFile()) from(serverBundle) { rename { "server-bundle-${platform}.zip" } }
 }
 
 dependencies {

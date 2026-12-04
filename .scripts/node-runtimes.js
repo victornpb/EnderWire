@@ -38,10 +38,11 @@ async function download(file, expectedHash) {
 	return destination;
 }
 
-export async function prepareNodeRuntimes(destination) {
+export async function prepareNodeRuntimes(destination, platformIds = downloads.map(({ id }) => id)) {
 	const licenses = join(destination, 'runtime/licenses/node');
 	mkdirSync(licenses, { recursive: true });
-	for (const item of downloads) {
+	const selected = downloads.filter(item => platformIds.includes(item.id));
+	for (const item of selected) {
 		const archive = await download(item.file, item.hash);
 		const temporary = resolve(cache, `extract-${item.id}`);
 		if (!temporary.startsWith(cache + sep)) throw new Error('Runtime extraction escaped its cache directory.');
@@ -62,5 +63,5 @@ export async function prepareNodeRuntimes(destination) {
 		rmSync(temporary, { recursive: true, force: true });
 		console.log(`Bundled Node.js ${version} for ${item.id}.`);
 	}
-	writeFileSync(join(destination, 'runtime/node-version.json'), JSON.stringify({ version, platforms: downloads.map(({ id }) => id) }, null, '\t') + '\n');
+	writeFileSync(join(destination, 'runtime/node-version.json'), JSON.stringify({ version, platforms: selected.map(({ id }) => id) }, null, '\t') + '\n');
 }

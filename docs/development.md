@@ -34,7 +34,7 @@ npm run build
 - `tests/`: API and browser checks using simulated game state.
 - `.scripts/`: setup, build, bundling, and installation tools.
 - `.temp/`: ignored build staging, runtime cache, and source-run user data.
-- `release/`: versioned mod JAR, server ZIP, and install README.
+- `release/`: versioned bundled mod JAR, optional server ZIP, and install README.
 
 The pre-commit hook increments the root package patch version and stages `package.json` and `package-lock.json`. No commit is created by setup.
 

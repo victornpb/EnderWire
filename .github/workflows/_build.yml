@@ -54,7 +54,7 @@ jobs:
 
       - name: Create checksums
         shell: bash
-        run: sha256sum release/enderwire-mod-*.jar release/enderwire-server-*.zip > release/SHA256SUMS
+        run: sha256sum release/enderwire-v*.jar release/enderwire-server-*.zip > release/SHA256SUMS
 
       - name: Store release artifacts
         uses: actions/upload-artifact@v4
@@ -72,7 +72,7 @@ jobs:
           gh release upload "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --clobber \
-            release/enderwire-mod-*.jar \
+            release/enderwire-v*.jar \
             release/enderwire-server-*.zip \
             release/SHA256SUMS
 

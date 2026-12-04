@@ -20,6 +20,32 @@ test.beforeEach(async ({ page }, testInfo) => {
 
 async function editDeepslate(page) { await page.getByRole('button', { name: 'Edit Deepslate' }).click(); }
 
+test('auction panels collapse independently and keep their footers at the bottom', async ({ page }) => {
+	const slots = page.locator('.auction-slots');
+	const activity = page.locator('.auction-activity');
+	for (const width of [390, 1440]) {
+		await page.setViewportSize({ width, height: 900 });
+		if (width === 1440) {
+			const left = await activity.boundingBox();
+			const right = await slots.boundingBox();
+			expect(right.x).toBeGreaterThan(left.x);
+			expect(right.height).toBeCloseTo(left.height, 0);
+		}
+		for (const panel of [slots, activity]) {
+			const footer = panel.locator('footer');
+			const header = panel.locator('summary');
+			const expanded = await panel.boundingBox();
+			expect(Math.abs((await footer.boundingBox()).y + (await footer.boundingBox()).height + 9 - expanded.y - expanded.height)).toBeLessThanOrEqual(1);
+			await header.click();
+			await expect(footer).toBeHidden();
+			await expect((panel === slots ? activity : slots).locator('footer')).toBeVisible();
+			expect((await panel.boundingBox()).height).toBeLessThan(expanded.height);
+			await header.click();
+			await expect(footer).toBeVisible();
+		}
+	}
+});
+
 test('selectable Sell slots use the pointer cursor', async ({ page }) => {
 	await editDeepslate(page);
 	const item = page.getByRole('group', { name: 'Sell backpack', exact: true }).getByRole('button', { name: 'Slot 27: Deepslate, 64', exact: true });
@@ -142,7 +168,7 @@ test('Sell keeps the inventory compact and help in a dismissible info popover', 
 	const toggle = page.getByRole('button', { name: 'Inventory preview' });
 	const auction = page.getByRole('region', { name: 'Tracked auction slots' });
 	const help = page.getByRole('note', { name: 'How auto sell works', exact: true });
-	const helpButton = page.locator('.directive-heading').getByRole('button', { name: 'How auto sell works', exact: true });
+	const helpButton = page.locator('.directive-list').getByRole('button', { name: 'How auto sell works', exact: true });
 	await expect(preview.getByRole('button', { name: 'How auto sell works' })).toHaveCount(0);
 	for (const width of [390, 1440]) {
 		await page.setViewportSize({ width, height: 1000 });
@@ -151,6 +177,8 @@ test('Sell keeps the inventory compact and help in a dismissible info popover', 
 		if (width === 390) {
 			await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 			await expect(slots).toBeHidden();
+			await toggle.click();
+		} else if (await toggle.getAttribute('aria-expanded') === 'false') {
 			await toggle.click();
 		}
 		const inventory = await preview.boundingBox();
@@ -163,7 +191,7 @@ test('Sell keeps the inventory compact and help in a dismissible info popover', 
 		expect(Math.abs(fontSize - slotWidth * 0.4)).toBeLessThan(0.5);
 		const panels = await auction.boundingBox();
 		if (width === 390) {
-			expect(inventory.y + inventory.height).toBeLessThan(panels.y);
+			expect(panels.y + panels.height).toBeLessThan(inventory.y);
 			await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 			await expect(toggle).toHaveText('');
 			await toggle.click();
@@ -184,7 +212,11 @@ test('Sell keeps the inventory compact and help in a dismissible info popover', 
 		} else {
 			expect(panels.x + panels.width).toBeLessThan(inventory.x);
 			expect(panels.y).toBe(inventory.y);
-			await expect(toggle).toBeHidden();
+			await expect(toggle).toBeVisible();
+			await toggle.click();
+			await expect(slots).toBeHidden();
+			await toggle.click();
+			await expect(slots).toBeVisible();
 		}
 		await expect(page.getByRole('timer')).toHaveCount(0);
 		await helpButton.click();

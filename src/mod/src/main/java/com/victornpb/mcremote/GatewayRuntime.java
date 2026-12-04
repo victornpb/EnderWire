@@ -90,30 +90,35 @@ public final class GatewayRuntime implements AutoCloseable {
 			.orElseThrow(() -> new IOException("Could not locate the loaded mod file."))
 			.toAbsolutePath().normalize();
 		Path modDirectory = Files.isDirectory(origin) ? origin : origin.getParent();
-		String archiveName = "enderwire-server-" + version + ".zip";
-		Path archive = newestArchive(modDirectory, modDirectory.resolve(archiveName));
+		String platform = bundlePlatform();
+		String platformArchiveName = "enderwire-server-" + version + "-" + platform + ".zip";
+		String genericArchiveName = "enderwire-server-" + version + ".zip";
+		Path archive = newestArchive(modDirectory, modDirectory.resolve(platformArchiveName), "-" + platform);
+		if (!Files.isRegularFile(archive)) archive = newestArchive(modDirectory, modDirectory.resolve(genericArchiveName), "");
 		modsDirectory = modDirectory;
 		if (!Files.isRegularFile(archive)) {
-			Path rootArchive = gameModsDirectory.resolve(archiveName);
-			if (Files.isRegularFile(rootArchive)) {
-				archive = rootArchive;
-				modsDirectory = gameModsDirectory;
-			} else {
+			for (String name : List.of(platformArchiveName, genericArchiveName)) {
+				Path rootArchive = gameModsDirectory.resolve(name);
+				if (Files.isRegularFile(rootArchive)) { archive = rootArchive; modsDirectory = gameModsDirectory; break; }
 				try (var folders = Files.list(gameModsDirectory)) {
-					List<Path> matches = folders.filter(Files::isDirectory).map(folder -> folder.resolve(archiveName)).filter(Files::isRegularFile).toList();
-					if (matches.size() == 1) {
-						archive = matches.getFirst();
-						modsDirectory = archive.getParent();
-					} else if (matches.size() > 1) throw new IOException("Found multiple server ZIPs named " + archiveName + " under the Minecraft mods folder.");
+					List<Path> matches = folders.filter(Files::isDirectory).map(folder -> folder.resolve(name)).filter(Files::isRegularFile).toList();
+					if (matches.size() == 1) { archive = matches.getFirst(); modsDirectory = archive.getParent(); break; }
+					if (matches.size() > 1) throw new IOException("Found multiple server ZIPs named " + name + " under the Minecraft mods folder.");
 				}
 			}
 		}
-		if (!Files.isRegularFile(archive)) throw new IOException("Put " + archiveName + " beside the loaded EnderWire mod JAR in " + modDirectory + ".");
 		runtimeDirectory = modsDirectory.resolve("enderwire").normalize();
 		if (!runtimeDirectory.startsWith(modsDirectory)) throw new IOException("Invalid gateway directory.");
 		Files.createDirectories(runtimeDirectory);
+		if (!Files.isRegularFile(archive)) {
+			try (var bundled = GatewayRuntime.class.getResourceAsStream("/server-bundle-" + platform + ".zip")) {
+				if (bundled == null) throw new IOException("The loaded EnderWire JAR has no embedded gateway bundle.");
+				archive = runtimeDirectory.resolve(".server-bundle.zip");
+				Files.copy(bundled, archive, StandardCopyOption.REPLACE_EXISTING);
+			}
+		}
 		Path marker = runtimeDirectory.resolve(".enderwire-version");
-		String archiveVersion = archive.getFileName().toString().substring("enderwire-server-".length()).replaceFirst("\\.zip$", "");
+		String archiveVersion = archive.getFileName().toString().equals(".server-bundle.zip") ? version : archive.getFileName().toString().substring("enderwire-server-".length()).replaceFirst("(?:-(?:windows|macos|linux))?\\.zip$", "");
 		String bundleId = readBundleId(archive, archiveVersion);
 		boolean complete = Files.exists(marker) && Files.readString(marker).trim().equals(archiveVersion + ":" + bundleId)
 			&& Files.isRegularFile(runtimeDirectory.resolve("api/server.js"))
@@ -150,12 +155,20 @@ public final class GatewayRuntime implements AutoCloseable {
 		Files.createDirectories(userDataDirectory);
 	}
 
-	private Path newestArchive(Path directory, Path fallback) throws IOException {
+	private Path newestArchive(Path directory, Path fallback, String platformSuffix) throws IOException {
 		try (var files = Files.list(directory)) {
 			return files.filter(Files::isRegularFile)
-				.filter(file -> file.getFileName().toString().matches("enderwire-server-[0-9]+\\.[0-9]+\\.[0-9]+\\.zip"))
+				.filter(file -> file.getFileName().toString().matches("enderwire-server-[0-9]+\\.[0-9]+\\.[0-9]+" + platformSuffix + "\\.zip"))
 				.max(this::compareArchiveVersions).orElse(fallback);
 		}
+	}
+
+	private String bundlePlatform() throws IOException {
+		String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+		if (os.contains("win")) return "windows";
+		if (os.contains("mac") || os.contains("darwin")) return "macos";
+		if (os.contains("linux")) return "linux";
+		throw new IOException("Embedded gateway bundle does not support this operating system.");
 	}
 
 	private int compareArchiveVersions(Path left, Path right) {
@@ -219,7 +232,7 @@ public final class GatewayRuntime implements AutoCloseable {
 
 	private void removeBundledFiles() throws IOException {
 		for (String name : List.of("api", "shared", "app", "node_modules", "runtime")) deleteTree(runtimeDirectory.resolve(name));
-		for (String name : List.of("package.json", "config.example.json", "README.txt", "bundle.json")) Files.deleteIfExists(runtimeDirectory.resolve(name));
+		for (String name : List.of("package.json", "config.example.json", "README.txt", "bundle.json", ".server-bundle.zip")) Files.deleteIfExists(runtimeDirectory.resolve(name));
 	}
 
 	private void deleteTree(Path path) throws IOException {
@@ -263,7 +276,7 @@ public final class GatewayRuntime implements AutoCloseable {
 	}
 
 	private void startInternal(boolean showSetup) throws IOException {
-		if (!prepared) throw new IOException("Gateway bundle is not ready. Check that both EnderWire files are in mods/.");
+		if (!prepared) throw new IOException("Gateway bundle is not ready. Check that the EnderWire JAR is in mods/.");
 		if (config.get("password").getAsString().isBlank()) {
 			notice("Set a browser password with /enderwire password <new-password> to start the gateway.");
 			return;
@@ -346,7 +359,7 @@ public final class GatewayRuntime implements AutoCloseable {
 	}
 
 	private String statusText() {
-		if (!prepared) return "Gateway bundle is not installed. Put the matching mod JAR and server ZIP in mods/ and restart Minecraft.";
+		if (!prepared) return "Gateway bundle is not installed. Put the matching EnderWire JAR in mods/ and restart Minecraft.";
 		boolean processAlive = process != null && process.isAlive();
 		boolean listening = processAlive && gatewayResponds();
 		return listening ? "Gateway is running on " + config.get("host").getAsString() + ":" + config.get("port").getAsInt() + "." : processAlive ? "Gateway process is starting on port " + config.get("port").getAsInt() + "." : "Gateway is stopped. Run /enderwire start.";

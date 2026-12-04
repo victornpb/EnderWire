@@ -73,11 +73,9 @@ Guest access is disabled by default. An owner can enable it in `config.json` or 
 
 #### Method 1 - Precompiled
 
-1. Download the mod JAR and server ZIP from the project's Releases page.
+1. Download the JAR for your operating system (`windows`, `macos`, or `linux`) from the project's Releases page and put it inside the Minecraft instance's `mods` folder. The matching gateway bundle is included in the JAR.
 
-   Do not extract the server ZIP. Keep it next to the mod JAR until the installer runs.
-
-2. Put both files inside Minecraft instance's `mods` folder
+   The matching server ZIP remains available for development and testing gateway updates. If it is placed beside the JAR, the mod uses that ZIP instead of the embedded bundle.
 
 #### Method 2 - Build from source
 

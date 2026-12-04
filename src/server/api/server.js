@@ -106,6 +106,7 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 		}
 		if (orders.active() && ['sell-start', 'sell-resume', 'sell-refresh'].includes(method)) return { status: 409, body: { error: 'Stop order collection before starting auto sell.' } };
 		if (method === 'sell-status') return { status: 200, body: sell.snapshot() };
+		if (method === 'sell-configure') return { status: 200, body: sell.configure(body) };
 		if (method === 'sell-resume') return { status: 200, body: await sell.resume(body) };
 		if (method === 'sell-start') return { status: 200, body: await sell.start(body) };
 		if (method === 'sell-refresh') return { status: 200, body: sell.refreshAuction(body) };
@@ -217,7 +218,7 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 					if (!bytes) { json(404, { error: 'Market icon not found' }); return; }
 					response.writeHead(200, { 'Content-Type': 'image/png' }); response.end(bytes); return;
 				}
-				const endpoints = { '/api/journal': ['GET', 'journal'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
+				const endpoints = { '/api/journal': ['GET', 'journal'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/configure': ['POST', 'sell-configure'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
 				if (url.pathname === '/api/touch-layouts') endpoints['/api/touch-layouts'] = request.method === 'POST' ? ['POST', 'save-touch-layout'] : ['GET', 'touch-layouts'];
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
 				if (url.pathname === '/api/sell/refresh') endpoints['/api/sell/refresh'] = ['POST', 'sell-refresh'];
@@ -280,9 +281,9 @@ let serverVite;
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	const dev = process.argv.includes('--dev');
 	const configPath = process.env.ENDERWIRE_CONFIG_PATH ? resolve(process.env.ENDERWIRE_CONFIG_PATH) : resolve(process.cwd(), 'config.json');
-	const userDataDir = resolve(process.env.ENDERWIRE_USERDATA_DIR || (dev ? resolve(process.cwd(), '.temp/userdata') : resolve(dirname(configPath), 'userdata')));
-	const cacheDir = resolve(userDataDir, 'cache');
 	const config = JSON.parse(await readFile(configPath, 'utf8'));
+	const userDataDir = resolve(process.env.ENDERWIRE_USERDATA_DIR || config.userDataDir || (dev ? resolve(process.cwd(), '.temp/userdata') : resolve(dirname(configPath), 'userdata')));
+	const cacheDir = resolve(userDataDir, 'cache');
 	if (typeof config.host !== 'string' || config.host.length === 0 || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535
 		|| typeof config.password !== 'string' || config.password.length === 0 || typeof config.guestEnabled !== 'boolean'
 		|| typeof config.guestPassword !== 'string') throw new Error('Invalid config.json. Check host, port, password, and guest settings.');

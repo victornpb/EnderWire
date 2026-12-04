@@ -302,29 +302,21 @@ async function loadMarketHistory() {
 		ui.market.distributions = result.distributions; ui.market.history = result.observations; ui.market.historyTruncated = result.truncated; ui.market.historyMode = true;
 	} catch (error) { ui.error = error.message; } finally { if (request === historyRequest) ui.market.historyLoading = false; }
 }
-const sellDraftKey = __APP_SLUG_NAME__ + ':sell-draft';
-let hasSavedDraft = false;
+const legacySellDraftKey = __APP_SLUG_NAME__ + ':sell-draft';
+let legacySellDraft;
 try {
-	const saved = JSON.parse(localStorage.getItem(sellDraftKey));
+	const saved = JSON.parse(localStorage.getItem(legacySellDraftKey));
 	if (saved?.timing) {
-		ui.sell.timing = { ...defaultSellTiming, ...saved.timing };
 		const directives = saved.directives || (saved.target ? [{ id: createRequestId(), selection: saved.target, form: { ...defaultSellForm, ...saved.form }, slots: 1, enabled: true }] : []);
-		Object.assign(ui.sellConfig, restoreSellConfig(directives, saved.settings));
-		ui.sellConfig.settingsOpen = saved.settingsOpen === true;
-		hasSavedDraft = true;
+		if (directives.length) legacySellDraft = { directives, settings: restoreSellConfig(directives, saved.settings).settings, timing: { ...defaultSellTiming, ...saved.timing } };
 	}
 } catch { }
-function saveSellDraft() {
-	try {
-		localStorage.setItem(sellDraftKey, JSON.stringify({ ...ui.sellConfig, timing: ui.sell.timing }));
-		hasSavedDraft = true;
-	} catch { ui.error = 'Browser storage is unavailable. Sell fields cannot be saved on this device.'; }
-}
 function editSell(field, value) {
 	if ((ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction) && field !== 'settingsOpen') return;
+	if (field === 'settingsOpen') { ui.sellConfig.settingsOpen = value; return; }
 	const target = field === 'timing' ? ui.sell : ui.sellConfig;
 	target[field] = JSON.parse(JSON.stringify(value));
-	saveSellDraft();
+	if (ui.remote) void ui.remote.configureSell({ directives: ui.sellConfig.directives.map(({ icon, ...item }) => item), settings: ui.sellConfig.settings, timing: ui.sell.timing }).then(applySell).catch(error => { ui.error = error.message; });
 }
 let desktop;
 let escapeInput;
@@ -447,7 +439,6 @@ function applyState(state) {
 	const wasOnDonutSmp = onDonutSmp.value;
 	const menuClosed = ui.state.screen?.interactive && !state.screen?.interactive;
 	ui.state = state;
-	if (!hasSavedDraft && ui.sell.session === state.session && ui.sell.directives) syncSellConfig(ui.sell);
 	if (wasOnDonutSmp && !onDonutSmp.value) leaveDonutSmp();
 	if (!wasOnDonutSmp && onDonutSmp.value) showRunningDonutJob();
 	const container = `${state.session}:${state.screen?.generation}`;
@@ -466,14 +457,14 @@ function applyState(state) {
 function applySell(sell) {
 	if (sell.id === ui.sell.id && sell.version < ui.sell.version) return;
 	const wasRunning = ui.sell.running;
-	const draft = hasSavedDraft && !sell.running ? { timing: ui.sell.timing } : {};
+	const hasServerConfig = Array.isArray(sell.directives) && sell.directives.length > 0 && sell.settings;
 	// A running gateway can outlive a frontend reload. Its managed job still owns the slot snapshot.
 	const auction = sell.auction && !Object.hasOwn(sell.auction, 'session')
 		? { ...sell.auction, session: sell.session, total: sell.settings.total }
 		: sell.auction;
-	Object.assign(ui.sell, sell, draft, { auction });
-	if (sell.directives && (sell.running || wasRunning || (!hasSavedDraft && sell.session === ui.state.session))
-		&& (!wasRunning || !sell.running || sell.directives.some((item, index) => item.enabled !== ui.sellConfig.directives[index]?.enabled))) syncSellConfig(sell);
+	Object.assign(ui.sell, sell, { auction });
+	if (sell.directives && ((hasServerConfig && !sell.running) || sell.running || wasRunning)
+		&& ((hasServerConfig && !sell.running) || !wasRunning || !sell.running || sell.directives.some((item, index) => item.enabled !== ui.sellConfig.directives[index]?.enabled))) syncSellConfig(sell);
 	ui.sell.countdownUntil = sell.countdown ? performance.now() + sell.countdown.remainingMs : 0;
 	if (sell.running && !wasRunning) openDonutTab('sell', true);
 }
@@ -485,7 +476,6 @@ function syncSellConfig(sell) {
 		return draft?.icon ? { ...item, icon: draft.icon } : item;
 	});
 	Object.assign(ui.sellConfig, restoreSellConfig(directives, sell.settings));
-	saveSellDraft();
 }
 
 function applyOrders(job) {
@@ -585,6 +575,13 @@ async function connect(restore = false) {
 		const remote = createRemote({});
 		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onJournal(value) { ui.journal = value; }, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
 		ui.remote = markRaw(remote);
+		if (legacySellDraft && !ui.sell.directives?.length && ui.sell.version === 0) {
+			try {
+				applySell(await remote.configureSell(legacySellDraft));
+				localStorage.removeItem(legacySellDraftKey);
+				legacySellDraft = undefined;
+			} catch (error) { ui.error = 'Auto Sell configuration recovery failed: ' + error.message; }
+		}
 		escapeInput?.close();
 		escapeInput = createInputController({ remote, getState: () => ui.state, onError: error => { ui.error = error.message; } });
 		desktop = createContainerController({ remote, getState: () => ui.state, setState: applyState, onBusy: busy => { ui.desktopBusy = busy; }, onError: message => { ui.error = message; ui.gesture = null; } });

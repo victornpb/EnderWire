@@ -9,7 +9,7 @@ import { delay } from '../shared/async.js';
 import { supportsBridge } from '../shared/bridge.js';
 
 export function createSellService({ bridge, channel, preferences, run = runAutoSell, mode = 'sell' }) {
-	let job = { mode, collected: 0, collectionReason: '', id: null, version: 0, running: false, activity: [], refreshingAuction: false, auctionError: '', phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '', target: null, form: { ...defaultSellForm }, price: null, timing: { ...defaultSellTiming }, countdown: null };
+	let job = { mode, collected: 0, collectionReason: '', id: null, version: 0, running: false, activity: [], refreshingAuction: false, auctionError: '', phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '', target: null, form: { ...defaultSellForm }, price: null, timing: { ...defaultSellTiming }, directives: [], settings: { ...defaultAuctionSlots }, countdown: null };
 	const saved = preferences?.read();
 	if (saved) {
 		Object.assign(job, { target: saved.target, form: { ...defaultSellForm, ...saved.form }, timing: saved.timing });
@@ -67,9 +67,37 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 		snapshot,
 		active() { return starting || job.running || job.refreshingAuction; },
 		subscribe(listener) { listeners.add(listener); listener(snapshot()); return () => listeners.delete(listener); },
+		configure(request) {
+			if (mode !== 'sell' || service.active()) throw publicError('Stop auto sell before changing its configuration');
+			let settings; let timing;
+			try {
+				settings = validateAuctionSlots(request?.settings);
+				timing = validateSellTiming(request?.timing ?? defaultSellTiming);
+			} catch (error) { throw publicError(error.message, 400); }
+			if (!Array.isArray(request?.directives)) throw publicError('Invalid auto-sell directives', 400);
+			const directives = request.directives.map((item, index) => {
+				if (typeof item?.id !== 'string' || !/^[a-z\d-]{1,80}$/i.test(item.id) || typeof item.enabled !== 'boolean' || !Number.isInteger(item.slots) || item.slots < 1 || item.slots > settings.total) throw publicError('Invalid sell directive or slot allocation', 400);
+				const relistThreshold = item.relistThreshold ?? null;
+				if (relistThreshold !== null && (!Number.isInteger(relistThreshold) || relistThreshold < 1 || relistThreshold > item.slots)) throw publicError('Set free slots to relist between 1 and the directive allocation', 400);
+				sale(item.selection, item.form);
+				if (request.directives.slice(0, index).some(other => other.id === item.id || sameAuctionItem(other.selection, item.selection))) throw publicError('Each item can have one sell directive', 400);
+				return { id: item.id, enabled: item.enabled, selection: item.selection, form: item.form, slots: item.slots, relistThreshold, icon: item.icon || '' };
+			});
+			if (directives.reduce((sum, item) => sum + (item.enabled ? item.slots : 0), 0) > settings.total) throw publicError('Enable sell directives within the total auction slots', 400);
+			const previous = job.directives;
+			const configured = directives.map(item => ({ ...item, listed: previous.find(other => other.id === item.id)?.listed ?? 0, collected: previous.find(other => other.id === item.id)?.collected ?? 0, phase: 'ready', reason: '' }));
+			job = { ...job, directives: configured, settings, timing, version: job.version + 1 };
+			preferences?.save({ target: job.target, form: job.form, timing, directives: configured, settings, ledger, lastJob: null });
+			for (const listener of [...listeners]) listener(snapshot());
+			return snapshot();
+		},
 		toggle(request) {
 			const directive = activeDirectives?.find(item => item.id === request?.directiveId);
 			if (!job.running || job.id !== request?.jobId || !directive || typeof request.enabled !== 'boolean') throw publicError('The active sell directives changed');
+			if (request.enabled) {
+				const enabledSlots = activeDirectives.reduce((sum, item) => sum + (item.enabled && item.id !== directive.id ? item.slots : 0), 0);
+				if (enabledSlots + directive.slots > job.settings.total) throw publicError('Free auction slots before enabling this directive', 400);
+			}
 			directive.enabled = request.enabled;
 			publish({ directives: job.directives.map(item => item.id === directive.id ? { ...item, enabled: directive.enabled } : item) });
 			events.dispatchEvent(new Event('change'));
@@ -91,7 +119,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 			catch (error) { throw publicError(error.message, 400); }
 			let directives;
 			if (managed) {
-				if (!Array.isArray(request.directives) || !request.directives.length || request.directives.length > settings.total) throw publicError('Add at least one sell directive within your auction slot limit', 400);
+				if (!Array.isArray(request.directives) || !request.directives.length) throw publicError('Add at least one sell directive', 400);
 				directives = request.directives.map((item, index) => {
 					if (typeof item?.id !== 'string' || !/^[a-z\d-]{1,80}$/i.test(item.id) || typeof item.enabled !== 'boolean' || !Number.isInteger(item.slots) || item.slots < 1 || item.slots > settings.total) throw publicError('Invalid sell directive or slot allocation', 400);
 					const relistThreshold = item.relistThreshold ?? null;
@@ -101,7 +129,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 					const previous = resumeFrom?.directiveStatus?.[item.id];
 					return { ...entry, id: item.id, slots: item.slots, relistThreshold, enabled: item.enabled, selection: item.selection, listed: previous?.listed ?? 0, collected: previous?.collected ?? 0, phase: 'ready', reason: '' };
 				});
-				if (!directives.some(item => item.enabled) || directives.reduce((sum, item) => sum + item.slots, 0) > settings.total) throw publicError('Enable a sell directive and keep allocated slots within your total', 400);
+				if (!directives.some(item => item.enabled) || directives.reduce((sum, item) => sum + (item.enabled ? item.slots : 0), 0) > settings.total) throw publicError('Enable a sell directive and keep enabled allocations within your total', 400);
 			}
 			const single = managed ? null : sale(request.selection, request.form);
 			if (single) {

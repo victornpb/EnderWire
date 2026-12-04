@@ -118,6 +118,7 @@
 							<button v-for="button in container.buttons" :key="button.id" type="button" class="game-button" disabled>{{ button.label }}</button>
 						</div>
 					</section>
+					<div class="player-inventory" :class="{ 'game-closed': !inventoryOpen }">
 					<div class="inventory-heading">
 						<h2>Inventory</h2>
 						<div v-if="carried?.count" class="carried-stack" role="status" aria-label="Stack on cursor" :title="carried.name">
@@ -136,6 +137,7 @@
 						<SlotGrid :items="backpack" :icons="icons" label="Live backpack" disabled :tooltips="false" />
 						<div class="sell-hotbar"><SlotGrid :items="hotbar" :icons="icons" label="Live hotbar" :equipped-index="state.player.selectedSlot" hotbar disabled :tooltips="false" /></div>
 					</template>
+					</div>
 				</div>
 			</div>
 			<div class="sell-panels">
@@ -253,6 +255,22 @@
 									<option value="swap">Allow swaps in all slots</option>
 								</select>
 							</div>
+							<div class="setting-row run-limit-setting">
+								<label for="sell-run-limit-mode">Run auto sell until</label>
+								<select id="sell-run-limit-mode" :value="config.settings.runLimit.mode" :disabled="locked || editor.open" @change="updateRunLimitMode($event.target.value)">
+									<option value="until-empty">It runs out of items</option>
+									<option value="time">A time limit</option>
+									<option value="listings">A number of listings</option>
+								</select>
+							</div>
+							<div v-if="config.settings.runLimit.mode === 'time'" class="setting-row run-limit-value">
+								<label for="sell-run-limit-time">Time limit (minutes)</label>
+								<input id="sell-run-limit-time" type="number" min="1" max="1440" step="1" :value="config.settings.runLimit.value" :disabled="locked || editor.open" @input="updateRunLimitValue($event.target.valueAsNumber)">
+							</div>
+							<div v-else-if="config.settings.runLimit.mode === 'listings'" class="setting-row run-limit-value">
+								<label for="sell-run-limit-listings">Listing limit</label>
+								<input id="sell-run-limit-listings" type="number" min="1" max="100000" step="1" :value="config.settings.runLimit.value" :disabled="locked || editor.open" @input="updateRunLimitValue($event.target.valueAsNumber)">
+							</div>
 						</div>
 						<footer class="auction-footer">
 							<button type="button" class="text-button sell-delay-link" @click="$emit('open-control-panel')">Change sell delays in Control Panel</button>
@@ -364,8 +382,10 @@ const props = defineProps({ state: { type: Object, required: true }, icons: { ty
 const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'settings-toggle', 'update:settings', 'update:directives', 'update:disabled-directive', 'open-control-panel', 'refresh-auction']);
 const editorDialog = useTemplateRef('editor-dialog');
 const inventoryPreferenceKey = `${__APP_SLUG_NAME__}:sell-inventory-open`;
-const panel = reactive({ inventoryOpen: false, directivesOpen: true, deleteDirectiveId: null });
-try { panel.inventoryOpen = localStorage.getItem(inventoryPreferenceKey) === 'true'; } catch { }
+let savedInventoryPreference = null;
+try { savedInventoryPreference = localStorage.getItem(inventoryPreferenceKey); } catch { }
+const defaultInventoryOpen = window.matchMedia('(min-width: 900px)').matches;
+const panel = reactive({ inventoryOpen: savedInventoryPreference === null ? defaultInventoryOpen : savedInventoryPreference === 'true', directivesOpen: true, deleteDirectiveId: null });
 
 function toggleInventory() {
 	panel.inventoryOpen = !panel.inventoryOpen;
@@ -386,6 +406,7 @@ const maxEditorSlots = computed(() => editor.enabled ? slotLimit.value : props.c
 const editorSlots = computed(() => Number.isInteger(editor.slots) && editor.slots >= 1 && editor.slots <= maxEditorSlots.value ? editor.slots : 1);
 const backpack = computed(() => props.state.inventory.filter(item => item.index >= 9 && item.index < 36));
 const hotbar = computed(() => props.state.inventory.filter(item => item.index < 9));
+const inventoryOpen = computed(() => Boolean(props.state.screen?.interactive && props.state.screen.inventory));
 const container = computed(() => {
 	const screen = props.state.screen;
 	return screen?.interactive && !screen.inventory ? screen : null;
@@ -480,6 +501,11 @@ function updateAllocation(slots) {
 	if (Number.isInteger(slots) && slots >= 1 && editor.relistThreshold > slots) editor.relistThreshold = slots;
 }
 function updateSettings(field, value) { emit('update:settings', { ...props.config.settings, [field]: value }); }
+function updateRunLimitMode(mode) {
+	const value = mode === 'time' ? 60 : mode === 'listings' ? 100 : 60;
+	updateSettings('runLimit', { mode, value });
+}
+function updateRunLimitValue(value) { updateSettings('runLimit', { ...props.config.settings.runLimit, value }); }
 function select(item) {
 	if (!editor.open || editorLocked.value || (item && !item.count)) return;
 	editor.selection = item;
@@ -677,6 +703,7 @@ dd { text-align: right; margin: 0; }
 .inventory-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
 .collapsed .inventory-preview { display: none; }
 .inventory-preview > .inventory-heading:first-child, .sell-container > h2 { padding-inline-end: var(--inventory-toggle-space); }
+.player-inventory.game-closed { opacity: .45; filter: saturate(.45); }
 .sell-container > h2 { min-width: 0; overflow-wrap: anywhere; display: flex; align-items: center; min-height: var(--cursor-size); }
 .directive-grid .directive-add { display: grid; place-items: center; min-height: var(--touch); padding: var(--gap); border: 1px dashed var(--line); border-radius: var(--radius-sm); }
 .directive-header { cursor: default; }

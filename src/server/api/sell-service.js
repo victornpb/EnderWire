@@ -3,13 +3,14 @@ import { orderMenus, deliveredOrder } from '../shared/orders.js';
 import { defaultSellTiming, sellDelayMs, validateSellTiming } from '../shared/sell-timing.js';
 import { randomUUID } from 'node:crypto';
 import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultAuctionSlots, defaultSellForm, matchesAuctionItem, restoreSellConfig, sameAuctionItem, validateAuctionSlots } from '../shared/auction.js';
+import { defaultSellRunLimit } from '../shared/sell-run-limit.js';
 import { runAutoSell } from './auto-sell.js';
 import { appendSellActivity, auctionSlots, finishSellActivity, inspectAuction, runSellDirectives } from './sell-directives.js';
 import { delay } from '../shared/async.js';
 import { supportsBridge } from '../shared/bridge.js';
 
 export function createSellService({ bridge, channel, preferences, run = runAutoSell, mode = 'sell' }) {
-	let job = { mode, collected: 0, collectionReason: '', id: null, version: 0, running: false, activity: [], refreshingAuction: false, auctionError: '', phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '', target: null, form: { ...defaultSellForm }, price: null, timing: { ...defaultSellTiming }, directives: [], settings: { ...defaultAuctionSlots }, countdown: null };
+	let job = { mode, collected: 0, collectionReason: '', id: null, version: 0, running: false, activity: [], refreshingAuction: false, auctionError: '', phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '', target: null, form: { ...defaultSellForm }, price: null, timing: { ...defaultSellTiming }, directives: [], settings: { ...defaultAuctionSlots, runLimit: { ...defaultSellRunLimit } }, countdown: null };
 	const saved = preferences?.read();
 	if (saved) {
 		Object.assign(job, { target: saved.target, form: { ...defaultSellForm, ...saved.form }, timing: saved.timing });
@@ -240,8 +241,8 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 					try {
 						const signal = activeController.signal;
 						function onProgress(progress) { if (!signal.aborted) publish(progress); }
-						if (managed) await runSellDirectives({ remote, directives, settings, timing, signal, ledger, events, recoverCarried, run, onProgress, activity: job.activity, refreshRequested: () => job.refreshingAuction });
-						else await run({ ...form, initialCollected: resumeFrom?.collected || 0, mode, timing, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target, price: single.price, signal, onProgress });
+						if (managed) await runSellDirectives({ remote, directives, settings, runLimit: settings.runLimit, timing, signal, ledger, events, recoverCarried, run, onProgress, activity: job.activity, refreshRequested: () => job.refreshingAuction });
+						else await run({ ...form, initialCollected: resumeFrom?.collected || 0, mode, timing, runLimit: defaultSellRunLimit, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target, price: single.price, signal, onProgress });
 					} catch (error) {
 						const working = job.activity.find(step => step.status === 'working');
 						const finished = working ? finishSellActivity(job.activity, working.id, 'skipped') : job.activity;
@@ -314,7 +315,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 		async resume(request) {
 			if (!request || request.jobId !== job.id || !(job.target || job.directives?.length) || !['stopped', 'error'].includes(job.phase) || service.active()) throw publicError('There is no stopped auto-sell job to resume');
 			const previous = snapshot();
-			if (previous.directives) return service.start({ id: request.id, directives: previous.directives, settings: previous.settings, timing: request.timing ?? previous.timing }, previous);
+			if (previous.directives?.length) return service.start({ id: request.id, directives: previous.directives, settings: previous.settings, timing: request.timing ?? previous.timing }, previous);
 			return service.start({ id: request.id, selection: { itemId: previous.target.itemId, name: previous.target.name, tooltip: previous.target.tooltip }, form: previous.form, timing: request.timing ?? previous.timing }, previous);
 		},
 		cancel() { generation++; controller?.abort(); },

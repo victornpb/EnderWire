@@ -50,16 +50,20 @@ const corners = [
 const emit = defineEmits(['open-streaming', 'close', 'quality', 'toggle-dock']);
 const qualityMenu = useTemplateRef('quality-menu');
 const panel = useTemplateRef('panel');
+const placementKey = `${__APP_SLUG_NAME__}:pip-placement`;
 const box = reactive({ left: 0, top: 0, width: 0, ratio: 16 / 9 });
 let drag;
 let minWidth;
 
 function fit(left, top, width) {
 	const { clientWidth, clientHeight } = document.documentElement;
-	const viewportWidth = Math.min(clientWidth, clientHeight * box.ratio);
-	box.width = Math.min(viewportWidth, Math.max(minWidth, width));
+	const maxWidth = Math.max(1, Math.min(clientWidth, clientHeight * box.ratio));
+	box.width = Math.min(maxWidth, Math.max(Math.min(minWidth, maxWidth), width));
 	box.left = Math.min(clientWidth - box.width, Math.max(0, left));
 	box.top = Math.min(clientHeight - box.width / box.ratio, Math.max(0, top));
+}
+function savePlacement() {
+	try { localStorage.setItem(placementKey, JSON.stringify(box)); } catch { }
 }
 function resize(origin, corner, width) {
 	const { clientWidth, clientHeight } = document.documentElement;
@@ -86,7 +90,7 @@ function move(event) {
 	} else fit(drag.left + dx, drag.top + dy, drag.width);
 }
 function end(event) {
-	if (event.pointerId === drag?.pointer) drag = null;
+	if (event.pointerId === drag?.pointer) { drag = null; savePlacement(); }
 }
 async function toggleDock(event) {
 	const button = event.currentTarget;
@@ -99,6 +103,7 @@ function resizeWithKeyboard(event, corner) {
 	if (!step) return;
 	event.preventDefault();
 	resize(box, corner, box.width + step);
+	savePlacement();
 }
 function positionQuality() {
 	const menu = qualityMenu.value;
@@ -135,6 +140,7 @@ function applyQuality() {
 }
 function fitViewport() {
 	fit(box.left, box.top, box.width);
+	savePlacement();
 	positionQuality();
 }
 function fitImage(event) {
@@ -150,7 +156,13 @@ onMounted(() => {
 	const width = parseFloat(theme.getPropertyValue('--pip-width'));
 	const gap = parseFloat(theme.getPropertyValue('--gap'));
 	minWidth = parseFloat(theme.getPropertyValue('--pip-min-width'));
-	fit(document.documentElement.clientWidth - width - gap, document.documentElement.clientHeight - width / box.ratio - gap, width);
+	let saved;
+	try { saved = JSON.parse(localStorage.getItem(placementKey)); } catch { }
+	if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top) && Number.isFinite(saved.width) && saved.width > 0 && Number.isFinite(saved.ratio) && saved.ratio >= .25 && saved.ratio <= 4) {
+		box.ratio = saved.ratio;
+		fit(saved.left, saved.top, saved.width);
+	} else fit(document.documentElement.clientWidth - width - gap, document.documentElement.clientHeight - width / box.ratio - gap, width);
+	savePlacement();
 	window.addEventListener('resize', fitViewport);
 });
 onUnmounted(() => window.removeEventListener('resize', fitViewport));

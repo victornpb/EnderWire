@@ -131,7 +131,11 @@ export function finishSellActivity(activity, id, status) {
 	});
 }
 
-export async function runSellDirectives({ remote, directives, settings, timing, signal, ledger, events, onProgress, run, recoverCarried, activity = [], refreshRequested = () => false }) {
+export async function runSellDirectives({ remote, directives, settings, timing, runLimit = { mode: 'until-empty', value: 60 }, signal, ledger, events, onProgress, run, recoverCarried, activity = [], refreshRequested = () => false }) {
+	const deadline = runLimit.mode === 'time' ? Date.now() + runLimit.value * 60 * 1000 : Infinity;
+	function totalListed() { return directives.reduce((sum, item) => sum + item.listed, 0); }
+	function limitReached() { return Date.now() >= deadline || runLimit.mode === 'listings' && totalListed() >= runLimit.value; }
+	function finishAtLimit() { progress('complete', { completionReason: runLimit.mode }); }
 	let changed = 0;
 	const wake = new Set();
 	function notify() { changed++; for (const listener of wake) listener(); }
@@ -257,6 +261,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	}
 	try {
 		while (true) {
+			if (limitReached()) { finishAtLimit(); return; }
 			const state = await remote.state(signal);
 			purchases(state);
 			for (const item of directives) {
@@ -278,7 +283,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				const waiting = pending.includes(purchasedDirective) ? purchasedDirective : pending[0];
 				advanceStep(waiting, 'relist-delay');
 				progress('waiting-slots', { countdown: { kind: 'purchase', endsAt: retryAt, durationMs: waitMs } });
-				await delay(waitMs, signal);
+				await delay(Math.min(waitMs, Math.max(0, deadline - Date.now())), signal);
 				continue;
 			}
 			purchasedDirective = null;
@@ -329,10 +334,12 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			const ready = hotbar.filter(slot => slot.count === next.target.count && sameAuctionItem(slot, next.target)).length;
 			const hotbarSlots = settings.hotbarMode === 'swap' ? hotbar.length : ready + hotbar.filter(slot => !slot.count).length;
 			// Use already prepared stacks first. Stage at most one hotbar per round.
-			const batchLimit = recoverCarried ? 1 : Math.max(1, Math.min(ready || hotbarSlots, freeSlots(), ownSlots + spareSlots, next.remaining || Infinity));
+			const remainingLimit = runLimit.mode === 'listings' ? runLimit.value - totalListed() : Infinity;
+			if (remainingLimit <= 0) { finishAtLimit(); return; }
+			const batchLimit = recoverCarried ? 1 : Math.max(1, Math.min(ready || hotbarSlots, freeSlots(), ownSlots + spareSlots, next.remaining || Infinity, remainingLimit));
 			const initialListed = next.listed;
 			const result = await run({
-				remote, target: next.target, price: next.price, signal, timing, listingLimit: batchLimit,
+				remote, target: next.target, price: next.price, signal, timing, listingLimit: batchLimit, runLimit,
 				autoCollect: next.form.autoCollect, collectStackLimit: next.form.collectStackLimit, hotbarMode: settings.hotbarMode,
 				recoverCarried, initialListed, initialCollected: next.collected, initialSlotsCollected: next.slotsCollected,
 				canList: () => next.enabled && canRefill && freeSlots() > 0 && !refreshRequested() && !(recoverCarried && settings.inspect) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),
@@ -358,6 +365,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 					progress(phase === 'complete' ? 'preparing' : phase, { ...fields, slot });
 				}
 			});
+			if (result.limited || limitReached()) { finishAtLimit(); return; }
 			finishStep();
 			if (!unfilledAllocation(next) || result.full) refilling.delete(next.id);
 			recoverCarried = false;

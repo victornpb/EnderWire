@@ -41,7 +41,7 @@ Open **Inventory** and choose **Open inventory** to interact. **Interact** suppo
 
 ### Auto Sell
 
-In **Auto Sell**, select **Add item to sell**, choose an item, then set stack size, price, tax basis, and auction-slot allocation. Sell settings control total capacity, spare-slot borrowing, item checks, and timing. Enabled directives run until their allocations are complete or their listings sell and free capacity.
+In **Auto Sell**, select **Add item to sell**, choose an item, then set stack size, price, tax basis, and auction-slot allocation. Sell settings control total capacity, spare-slot borrowing, item checks, timing, and the run limit. Auto Sell runs until inventory is exhausted by default; it can instead stop after a time limit (default 60 minutes) or a configured number of listings.
 
 Auto Sell continues while the browser is closed, but Minecraft must remain running. **Stop auto sell**, global **Stop**, and **Lock** cancel the job. Gateway shutdown ends it; jobs do not resume automatically after a process restart.
 

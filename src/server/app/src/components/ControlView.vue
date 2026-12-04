@@ -186,7 +186,7 @@
 			</section>
 		</div>
 	</section>
-	<Teleport v-if="pip" :to="pipDocked ? '#pip-dock' : 'body'">
+	<Teleport v-if="pip" :to="pipDocked ? '#pip-dock' : 'body'" defer>
 		<GamePip :docked="pipDocked" :can-dock="canDockPip" :quality="pipSettings" :default-quality="defaultPipSettings" :image="ui.frame?.session === state.session ? ui.frame?.image : undefined" @toggle-dock="emit('toggle-pip-dock')" @open-streaming="emit('open-streaming')" @close="emit('close-pip')" @quality="configurePip" />
 	</Teleport>
 </template>

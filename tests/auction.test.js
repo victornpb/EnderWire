@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultSellTiming, validateSellTiming } from '../shared/sell-timing.js';
+import { defaultSellTiming, validateSellTiming } from '../src/server/shared/sell-timing.js';
 import { fixture } from './fixture.js';
-import { parsePrice, calculateAuctionPrice, matchesAuctionStack, matchesAuctionItem, countAuctionStacks, auctionChat, formatAuctionPrice } from '../shared/auction.js';
-import { runAutoSell } from '../api/auto-sell.js';
+import { parsePrice, calculateAuctionPrice, matchesAuctionStack, matchesAuctionItem, countAuctionStacks, auctionChat, formatAuctionPrice } from '../src/server/shared/auction.js';
+import { runAutoSell } from '../src/server/api/auto-sell.js';
 
 const stack = { stackKey: 'deepslate', maxStackSize: 64, itemId: 'minecraft:deepslate', name: 'Deepslate', count: 64, fingerprint: 'deepslate-64', iconKey: 'deepslate', tooltip: ['Deepslate'] };
 const pause = () => new Promise(resolve => setTimeout(resolve, 10));

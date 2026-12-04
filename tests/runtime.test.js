@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const hasBun = spawnSync('bun', ['--version'], { encoding: 'utf8' }).status === 0;
 
@@ -11,11 +14,14 @@ for (const mode of ['node-production', 'node-development', 'bun-production']) {
 		await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
 		const port = reservation.address().port;
 		await new Promise(resolve => reservation.close(resolve));
-		const child = spawn(mode.startsWith('bun') ? 'bun' : process.execPath, ['api/server.js', ...(mode.includes('development') ? ['--dev'] : [])], {
-			env: { ...process.env, PASSWORD: 'foobar', HOST: '127.0.0.1', PORT: String(port), MC_GAME_DIR: '' },
+		const temporary = await mkdtemp(join(tmpdir(), 'enderwire-runtime-'));
+		const configPath = join(temporary, 'config.json');
+		await writeFile(configPath, JSON.stringify({ host: '127.0.0.1', port, password: 'foobar', guestEnabled: false, guestPassword: '', minecraftDir: '' }));
+		const child = spawn(mode.startsWith('bun') ? 'bun' : process.execPath, ['src/server/api/server.js', ...(mode.includes('development') ? ['--dev'] : [])], {
+			env: { ...process.env, ENDERWIRE_CONFIG_PATH: configPath },
 			stdio: ['ignore', 'pipe', 'pipe']
 		});
-		t.after(() => child.kill());
+		t.after(async () => { child.kill(); await rm(temporary, { recursive: true, force: true }); });
 		let errors = '';
 		child.stderr.on('data', chunk => { errors += chunk; });
 		await new Promise((resolve, reject) => {

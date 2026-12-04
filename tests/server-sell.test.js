@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createGateway } from '../api/server.js';
-import { appendSellActivity } from '../api/sell-directives.js';
-import { createRemote } from '../app/src/remote.js';
-import { defaultSellTiming } from '../shared/sell-timing.js';
+import { createGateway } from '../src/server/api/server.js';
+import { appendSellActivity } from '../src/server/api/sell-directives.js';
+import { createRemote } from '../src/server/app/src/remote.js';
+import { defaultSellTiming } from '../src/server/shared/sell-timing.js';
 import { fixture } from './fixture.js';
 
 const selection = { itemId: 'minecraft:deepslate', name: 'Deepslate', tooltip: ['Deepslate'] };

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planStackAssembly } from '../api/stack-plan.js';
+import { planStackAssembly } from '../src/server/api/stack-plan.js';
 
 function inventory(counts, emptySlots = 36 - counts.length) {
 	return [...counts, ...Array(emptySlots).fill(0)].map((count, index) => ({ index, count, itemId: 'minecraft:deepslate', name: 'Deepslate', tooltip: ['Deepslate'], maxStackSize: 64 }));

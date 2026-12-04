@@ -144,7 +144,7 @@ test('preview settings persist when returning to Control', async ({ page }) => {
 	await expect(page.getByRole('combobox', { name: 'Preview FPS', exact: true })).toHaveCount(0);
 	const apply = page.getByRole('button', { name: 'Apply preview settings', exact: true });
 	await expect(apply).toHaveCount(0);
-	await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('mcremote:preview-settings')))).toEqual({
+	await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('enderwire:preview-settings')))).toEqual({
 		fps: 5, width: 1920, quality: 75, preset: 'detail'
 	});
 	await preset.click();
@@ -191,7 +191,7 @@ test('preview settings persist when returning to Control', async ({ page }) => {
 });
 
 test('saved zero JPEG quality loads at the supported minimum', async ({ page }) => {
-	await page.evaluate(() => localStorage.setItem('mcremote:preview-settings', JSON.stringify({
+	await page.evaluate(() => localStorage.setItem('enderwire:preview-settings', JSON.stringify({
 		fps: 20, width: 640, quality: 0, preset: 'custom'
 	})));
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
@@ -328,7 +328,7 @@ test('picture-in-picture moves, resizes, and temporarily overrides stream qualit
 	const inventory = page.getByRole('button', { name: 'Inventory', exact: true });
 	await inventory.click();
 	const saved = { width: 1280, fps: 20, quality: 30 };
-	await page.evaluate(settings => localStorage.setItem('mcremote:preview-settings', JSON.stringify(settings)), saved);
+	await page.evaluate(settings => localStorage.setItem('enderwire:preview-settings', JSON.stringify(settings)), saved);
 	await control.click();
 	await expect.poll(() => settings.at(-1)).toEqual(saved);
 
@@ -414,5 +414,5 @@ test('picture-in-picture moves, resizes, and temporarily overrides stream qualit
 	await expect(inventory).toHaveAttribute('aria-current', 'true');
 	await control.click();
 	await expect.poll(() => settings.at(-1)).toEqual(saved);
-	expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mcremote:preview-settings')))).toEqual(saved);
+	expect(await page.evaluate(() => JSON.parse(localStorage.getItem('enderwire:preview-settings')))).toEqual(saved);
 });

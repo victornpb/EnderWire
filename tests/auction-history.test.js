@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createAuctionHistory } from '../api/auction-history.js';
-import { createSellPreferences } from '../api/sell-preferences.js';
+import { createAuctionHistory } from '../src/server/api/auction-history.js';
+import { createSellPreferences } from '../src/server/api/sell-preferences.js';
 
 test('a fresh auction history seeds portable bookmarks once', t => {
 	const directory = mkdtempSync(join(tmpdir(), 'auction-history-'));

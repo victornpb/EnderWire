@@ -1,0 +1,39 @@
+import groovy.json.JsonSlurper
+
+plugins {
+	id 'net.fabricmc.fabric-loom' version '1.19.4'
+}
+
+def metadata = new JsonSlurper().parse(file('../../package.json'))
+version = metadata.version
+group = 'com.victornpb'
+base { archivesName = "${metadata.name}-mod" }
+layout.buildDirectory = layout.projectDirectory.dir('../../.temp/mod-build')
+
+tasks.named('jar') {
+	destinationDirectory = layout.projectDirectory.dir('../../.temp/artifacts')
+}
+
+dependencies {
+	minecraft 'com.mojang:minecraft:26.3'
+	implementation 'net.fabricmc:fabric-loader:0.20.1'
+	implementation 'net.fabricmc.fabric-api:fabric-api:0.166.2+26.3'
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+tasks.withType(JavaCompile).configureEach { options.release = 25 }
+
+processResources {
+	inputs.file('../../package.json')
+	filesMatching('fabric.mod.json') {
+		expand(version: metadata.version, slug: metadata.name,
+			appName: metadata.prodName ?: metadata.name,
+			tagline: metadata.prodTagline ?: metadata.description)
+	}
+	doLast {
+		file("${destinationDir}/app.properties").text = "__APP_NAME__=${metadata.prodName ?: metadata.name}\n__APP_SLUG_NAME__=${metadata.name}\n__APP_TAGLINE__=${metadata.prodTagline ?: metadata.description}\n__APP_VERSION__=${metadata.version}\n"
+	}
+}

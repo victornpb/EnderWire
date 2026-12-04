@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGateway } from '../api/server.js';
+import { createGateway } from '../src/server/api/server.js';
 
 const password = 'foobar';
 

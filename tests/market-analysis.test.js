@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { priceStats, summarizeMarket, marketDeal, groupMarketRows } from '../shared/market-analysis.js';
-import { marketPeriodBounds, marketPeriods } from '../shared/market-period.js';
-import { createMarketStore } from '../api/market-store.js';
+import { priceStats, summarizeMarket, marketDeal, groupMarketRows } from '../src/server/shared/market-analysis.js';
+import { marketPeriodBounds, marketPeriods } from '../src/server/shared/market-period.js';
+import { createMarketStore } from '../src/server/api/market-store.js';
 
 const row = (id, scanId, price, observedAt, variant = 'stone') => ({ id, scanId, variant, name: 'Stone', itemId: 'minecraft:stone', details: [], iconUrl: '', price, priceCents: price * 100, quantity: 10, unitPrice: price / 10, observedAt });
 

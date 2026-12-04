@@ -1,0 +1,458 @@
+package com.victornpb.mcremote;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+import org.slf4j.Logger;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
+
+public final class GatewayRuntime implements AutoCloseable {
+	private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
+	private static final String PREFIX = "[EnderWire] ";
+	private final String version;
+	private final String modId;
+	private final int bridgePort;
+	private final String bridgeToken;
+	private final Logger logger;
+	private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> { Thread thread = new Thread(r, "enderwire-gateway"); thread.setDaemon(true); return thread; });
+	private final ConcurrentLinkedQueue<String> notices = new ConcurrentLinkedQueue<>();
+	private Path modsDirectory;
+	private Path runtimeDirectory;
+	private Path configPath;
+	private JsonObject config;
+	private Process process;
+	private volatile boolean prepared;
+	private volatile boolean closing;
+
+	public GatewayRuntime(String version, String modId, int bridgePort, String bridgeToken, Logger logger) {
+		this.version = version;
+		this.modId = modId;
+		this.bridgePort = bridgePort;
+		this.bridgeToken = bridgeToken;
+		this.logger = logger;
+		ClientTickEvents.END_CLIENT_TICK.register(this::flushNotices);
+		registerCommands();
+	}
+
+	public void initialize() {
+		worker.execute(() -> {
+			try {
+				prepare(false);
+				prepared = true;
+				notice("Gateway files are ready in " + modsDirectory.getFileName() + "/enderwire/.");
+				startInternal(true);
+			} catch (Exception error) {
+				logger.error("Could not prepare the EnderWire gateway", error);
+				notice("Gateway setup failed: " + error.getMessage());
+			}
+		});
+	}
+
+	private synchronized void prepare(boolean update) throws IOException {
+		Path gameModsDirectory = FabricLoader.getInstance().getGameDir().resolve("mods").toAbsolutePath().normalize();
+		Path origin = FabricLoader.getInstance().getModContainer(modId)
+			.orElseThrow(() -> new IOException("Could not locate the loaded mod file."))
+			.getOrigin().getPaths().stream().findFirst()
+			.orElseThrow(() -> new IOException("Could not locate the loaded mod file."))
+			.toAbsolutePath().normalize();
+		Path modDirectory = Files.isDirectory(origin) ? origin : origin.getParent();
+		String archiveName = "enderwire-server-" + version + ".zip";
+		Path archive = newestArchive(modDirectory, modDirectory.resolve(archiveName));
+		modsDirectory = modDirectory;
+		if (!Files.isRegularFile(archive)) {
+			Path rootArchive = gameModsDirectory.resolve(archiveName);
+			if (Files.isRegularFile(rootArchive)) {
+				archive = rootArchive;
+				modsDirectory = gameModsDirectory;
+			} else {
+				try (var folders = Files.list(gameModsDirectory)) {
+					List<Path> matches = folders.filter(Files::isDirectory).map(folder -> folder.resolve(archiveName)).filter(Files::isRegularFile).toList();
+					if (matches.size() == 1) {
+						archive = matches.getFirst();
+						modsDirectory = archive.getParent();
+					} else if (matches.size() > 1) throw new IOException("Found multiple server ZIPs named " + archiveName + " under the Minecraft mods folder.");
+				}
+			}
+		}
+		if (!Files.isRegularFile(archive)) throw new IOException("Put " + archiveName + " beside the loaded EnderWire mod JAR in " + modDirectory + ".");
+		runtimeDirectory = modsDirectory.resolve("enderwire").normalize();
+		if (!runtimeDirectory.startsWith(modsDirectory)) throw new IOException("Invalid gateway directory.");
+		Files.createDirectories(runtimeDirectory);
+		Path marker = runtimeDirectory.resolve(".enderwire-version");
+		String archiveVersion = archive.getFileName().toString().substring("enderwire-server-".length()).replaceFirst("\\.zip$", "");
+		String bundleId = readBundleId(archive, archiveVersion);
+		boolean complete = Files.exists(marker) && Files.readString(marker).trim().equals(archiveVersion + ":" + bundleId)
+			&& Files.isRegularFile(runtimeDirectory.resolve("api/server.js"))
+			&& Files.isRegularFile(runtimeDirectory.resolve("runtime").resolve(runtimePlatform()).resolve(runtimePlatform().startsWith("win-") ? "node.exe" : "node"));
+		if (!complete || update) {
+			Path stage = Files.createTempDirectory(runtimeDirectory, ".bundle-");
+			try {
+				extractBundle(archive, stage);
+				if (update) stopInternal();
+				Files.deleteIfExists(marker);
+				removeBundledFiles();
+				try (var entries = Files.list(stage)) {
+					for (Path entry : entries.toList()) Files.move(entry, runtimeDirectory.resolve(entry.getFileName()));
+				}
+			} finally { deleteTree(stage); }
+			Files.writeString(marker, archiveVersion + ":" + bundleId, StandardCharsets.UTF_8);
+			if (update) notice("Extracted " + archive.getFileName() + ".");
+		}
+		Path userDataDirectory = runtimeDirectory.resolve("userdata");
+		migrateDirectory(runtimeDirectory.resolve("data"), userDataDirectory, userDataDirectory.resolve("migration-backup/data"));
+		migrateDirectory(userDataDirectory.resolve("market/icons"), userDataDirectory.resolve("cache/market-icons"), userDataDirectory.resolve("cache/migration-backup/market-icons"));
+		Files.createDirectories(userDataDirectory.resolve("cache"));
+		configPath = runtimeDirectory.resolve("config.json");
+		if (Files.isRegularFile(configPath)) config = JsonParser.parseString(Files.readString(configPath)).getAsJsonObject();
+		else config = readDefaultConfig();
+		config.addProperty("bridgePort", bridgePort);
+		config.addProperty("bridgeToken", bridgeToken);
+		if (!config.has("host")) config.addProperty("host", "0.0.0.0");
+		if (!config.has("port")) config.addProperty("port", 3000);
+		if (!config.has("password")) config.addProperty("password", "");
+		if (!config.has("guestEnabled")) config.addProperty("guestEnabled", false);
+		if (!config.has("guestPassword")) config.addProperty("guestPassword", "");
+		writeConfig();
+		Files.createDirectories(userDataDirectory);
+	}
+
+	private Path newestArchive(Path directory, Path fallback) throws IOException {
+		try (var files = Files.list(directory)) {
+			return files.filter(Files::isRegularFile)
+				.filter(file -> file.getFileName().toString().matches("enderwire-server-[0-9]+\\.[0-9]+\\.[0-9]+\\.zip"))
+				.max(this::compareArchiveVersions).orElse(fallback);
+		}
+	}
+
+	private int compareArchiveVersions(Path left, Path right) {
+		String[] a = left.getFileName().toString().split("[-.]");
+		String[] b = right.getFileName().toString().split("[-.]");
+		for (int index = 2; index <= 4; index++) {
+			int result = new java.math.BigInteger(a[index]).compareTo(new java.math.BigInteger(b[index]));
+			if (result != 0) return result;
+		}
+		return 0;
+	}
+
+	private String readBundleId(Path archive, String archiveVersion) throws IOException {
+		try (ZipFile zip = new ZipFile(archive.toFile())) {
+			ZipEntry manifest = zip.getEntry("bundle.json");
+			if (manifest == null) throw new IOException("Server ZIP is missing its bundle manifest.");
+			String contents;
+			try (var input = zip.getInputStream(manifest)) { contents = new String(input.readAllBytes(), StandardCharsets.UTF_8); }
+			JsonObject metadata = JsonParser.parseString(contents).getAsJsonObject();
+			if (!metadata.has("version") || !metadata.get("version").getAsString().equals(archiveVersion) || !metadata.has("buildId")) throw new IOException("Server ZIP does not match mod version " + version + ". Rebuild both EnderWire files.");
+			return metadata.get("buildId").getAsString();
+		}
+	}
+
+	private void migrateDirectory(Path source, Path destination, Path conflicts) throws IOException {
+		if (!Files.isDirectory(source)) return;
+		Files.createDirectories(destination);
+		try (var entries = Files.walk(source)) {
+			for (Path entry : entries.toList()) {
+				if (entry.equals(source)) continue;
+				Path relative = source.relativize(entry);
+				Path target = destination.resolve(relative);
+				if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+					Files.createDirectories(target);
+					continue;
+				}
+				Path output = target;
+				if (Files.exists(target)) {
+					output = conflicts.resolve(relative);
+					if (Files.exists(output)) throw new IOException("Data migration found an existing backup at " + output + ". Existing files were preserved.");
+				}
+				Files.createDirectories(output.getParent());
+				Files.move(entry, output);
+			}
+		}
+		try (var entries = Files.walk(source)) {
+			for (Path entry : entries.sorted(Collections.reverseOrder()).toList()) Files.deleteIfExists(entry);
+		}
+	}
+
+	private JsonObject readDefaultConfig() throws IOException {
+		Path example = runtimeDirectory.resolve("config.example.json");
+		JsonObject next = Files.isRegularFile(example) ? JsonParser.parseString(Files.readString(example)).getAsJsonObject() : new JsonObject();
+		if (!next.has("host")) next.addProperty("host", "0.0.0.0");
+		if (!next.has("port")) next.addProperty("port", 3000);
+		next.addProperty("password", "");
+		if (!next.has("guestEnabled")) next.addProperty("guestEnabled", false);
+		if (!next.has("guestPassword")) next.addProperty("guestPassword", "");
+		return next;
+	}
+
+	private void removeBundledFiles() throws IOException {
+		for (String name : List.of("api", "shared", "app", "node_modules", "runtime")) deleteTree(runtimeDirectory.resolve(name));
+		for (String name : List.of("package.json", "config.example.json", "README.txt", "bundle.json")) Files.deleteIfExists(runtimeDirectory.resolve(name));
+	}
+
+	private void deleteTree(Path path) throws IOException {
+		if (!Files.exists(path)) return;
+		Path target = path.toAbsolutePath().normalize();
+		if (!target.startsWith(runtimeDirectory) || target.equals(runtimeDirectory)) throw new IOException("Refusing to clear a path outside the gateway folder.");
+		try (var entries = Files.walk(target)) {
+			for (Path entry : entries.sorted(Collections.reverseOrder()).toList()) Files.deleteIfExists(entry);
+		}
+	}
+
+	private void extractBundle(Path archive, Path stage) throws IOException {
+		try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(archive))) {
+			ZipEntry entry;
+			while ((entry = zip.getNextEntry()) != null) {
+				Path output = stage.resolve(entry.getName()).normalize();
+				if (!output.startsWith(stage)) throw new IOException("Server bundle contains an unsafe path.");
+				if (entry.isDirectory()) Files.createDirectories(output);
+				else {
+					if (!List.of("api", "shared", "app", "node_modules", "runtime", "package.json", "config.example.json", "README.txt", "bundle.json").contains(stage.relativize(output).getName(0).toString())) continue;
+					Files.createDirectories(output.getParent());
+					Files.copy(zip, output, StandardCopyOption.REPLACE_EXISTING);
+				}
+				zip.closeEntry();
+			}
+		}
+	}
+
+	private String runtimePlatform() throws IOException {
+		String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+		String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
+		boolean arm = arch.contains("aarch64") || arch.contains("arm64");
+		if (os.contains("win")) return arm ? "win-arm64" : "win-x64";
+		if (os.contains("mac") || os.contains("darwin")) return arm ? "darwin-arm64" : "darwin-x64";
+		if (os.contains("linux")) return arm ? "linux-arm64" : isMusl() ? "linux-x64-musl" : "linux-x64";
+		throw new IOException("Bundled Node runtime does not support this operating system.");
+	}
+
+	private boolean isMusl() {
+		return Files.exists(Path.of("/etc/alpine-release")) || Files.exists(Path.of("/lib/ld-musl-x86_64.so.1"));
+	}
+
+	private void startInternal(boolean showSetup) throws IOException {
+		if (!prepared) throw new IOException("Gateway bundle is not ready. Check that both EnderWire files are in mods/.");
+		if (config.get("password").getAsString().isBlank()) {
+			notice("Set a browser password with /enderwire password <new-password> to start the gateway.");
+			return;
+		}
+		if (process != null && process.isAlive()) { if (showSetup) printSetup(); return; }
+		String platform = runtimePlatform();
+		Path node = runtimeDirectory.resolve("runtime").resolve(platform).resolve(platform.startsWith("win-") ? "node.exe" : "node");
+		if (!Files.isRegularFile(node)) throw new IOException("Bundled Node runtime is missing for " + platform + ". Rebuild both EnderWire files.");
+		if (!platform.startsWith("win-")) node.toFile().setExecutable(true, true);
+		ProcessBuilder builder = new ProcessBuilder(node.toString(), "api/server.js");
+		builder.directory(runtimeDirectory.toFile());
+		builder.redirectErrorStream(true);
+		builder.environment().put("ENDERWIRE_CONFIG_PATH", configPath.toString());
+		builder.environment().put("ENDERWIRE_USERDATA_DIR", runtimeDirectory.resolve("userdata").toString());
+		builder.environment().put("ENDERWIRE_MINECRAFT_NOTICES", "1");
+		process = builder.start();
+		Process started = process;
+		Thread.ofVirtual().start(() -> pumpOutput(started));
+		Thread.ofVirtual().start(() -> {
+			try {
+				for (int attempt = 0; attempt < 100 && started.isAlive(); attempt++) {
+					if (gatewayResponds()) { if (showSetup) printSetup(); return; }
+					Thread.sleep(100);
+				}
+				if (started.isAlive()) notice("Gateway process is running but port " + config.get("port").getAsInt() + " is not responding yet. Use /enderwire status.");
+			} catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+		});
+		started.onExit().thenAccept(finished -> {
+		if (!closing && finished.exitValue() != 0) notice("Gateway stopped with exit code " + finished.exitValue() + ". Check " + modsDirectory.getFileName() + "/enderwire/userdata/logs/ for server logs.");
+		});
+		logger.info("Started EnderWire gateway process for {}", version);
+	}
+
+	private void pumpOutput(Process started) {
+		try (BufferedReader reader = new BufferedReader(new InputStreamReader(started.getInputStream(), StandardCharsets.UTF_8))) {
+			String line;
+			while ((line = reader.readLine()) != null) {
+				switch (line) {
+					case "ENDERWIRE_BROWSER_CONNECTED" -> notice("Browser client connected.");
+					case "ENDERWIRE_BROWSER_DISCONNECTED" -> notice("Browser client disconnected.");
+					default -> logger.info("Gateway: {}", line);
+				}
+			}
+		} catch (IOException error) { if (!closing) logger.warn("Gateway output stream closed", error); }
+	}
+
+	private boolean gatewayResponds() {
+		try (Socket socket = new Socket()) {
+			socket.connect(new InetSocketAddress("127.0.0.1", config.get("port").getAsInt()), 200);
+			return true;
+		} catch (IOException error) { return false; }
+	}
+
+	private void printSetup() {
+		String host = config.get("host").getAsString();
+		int port = config.get("port").getAsInt();
+		notice("Gateway is running on " + host + ":" + port + ". Open http://localhost:" + port + " in a browser.");
+		if (host.equals("0.0.0.0")) {
+			String address = lanAddress();
+			notice(address.isEmpty() ? "LAN access is enabled; allow port " + port + " through the computer firewall." : "On this network, open http://" + address + ":" + port + " on another device.");
+		}
+
+		notice("Use /enderwire help for gateway, port, host, and password commands.");
+	}
+
+	private String lanAddress() {
+		try {
+			var interfaces = NetworkInterface.getNetworkInterfaces();
+			while (interfaces.hasMoreElements()) {
+				NetworkInterface network = interfaces.nextElement();
+				if (!network.isUp() || network.isLoopback()) continue;
+				var addresses = network.getInetAddresses();
+				while (addresses.hasMoreElements()) {
+					InetAddress address = addresses.nextElement();
+					if (address instanceof Inet4Address && address.isSiteLocalAddress()) return address.getHostAddress();
+				}
+			}
+		} catch (Exception error) { logger.debug("Could not determine a LAN address", error); }
+		return "";
+	}
+
+	private String statusText() {
+		if (!prepared) return "Gateway bundle is not installed. Put the matching mod JAR and server ZIP in mods/ and restart Minecraft.";
+		boolean processAlive = process != null && process.isAlive();
+		boolean listening = processAlive && gatewayResponds();
+		return listening ? "Gateway is running on " + config.get("host").getAsString() + ":" + config.get("port").getAsInt() + "." : processAlive ? "Gateway process is starting on port " + config.get("port").getAsInt() + "." : "Gateway is stopped. Run /enderwire start.";
+	}
+
+	private void stopInternal() {
+		Process current = process;
+		process = null;
+		if (current == null || !current.isAlive()) return;
+		current.destroy();
+		try { if (!current.waitFor(5, TimeUnit.SECONDS)) current.destroyForcibly().waitFor(3, TimeUnit.SECONDS); }
+		catch (InterruptedException error) { Thread.currentThread().interrupt(); current.destroyForcibly(); }
+	}
+
+	private void setConfig(String field, String value, boolean restart) throws IOException {
+		if (!prepared) throw new IOException("Gateway bundle is not installed yet.");
+		synchronized (this) {
+			JsonObject latest = JsonParser.parseString(Files.readString(configPath)).getAsJsonObject();
+			if (field.equals("port")) latest.addProperty(field, Integer.parseInt(value));
+			else latest.addProperty(field, value);
+			config = latest;
+			writeConfig();
+		}
+		if (restart) worker.execute(() -> {
+			try { stopInternal(); startInternal(false); notice("Gateway restarted with the updated " + field + "."); }
+			catch (Exception error) { notice("Configuration saved, but the gateway could not restart: " + error.getMessage()); }
+		});
+	}
+
+	private void writeConfig() throws IOException {
+		Path temporary = configPath.resolveSibling("config.json.tmp");
+		Files.writeString(temporary, JSON.toJson(config) + "\n", StandardCharsets.UTF_8);
+		try { Files.move(temporary, configPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE); }
+		catch (IOException error) { Files.move(temporary, configPath, StandardCopyOption.REPLACE_EXISTING); }
+	}
+
+	private void notice(String message) { notices.add(PREFIX + message); }
+
+	private void flushNotices(Minecraft client) {
+		if (client.player == null || client.gui == null) return;
+		String message;
+		while ((message = notices.poll()) != null) client.gui.hud.getChat().addClientSystemMessage(Component.literal(message));
+	}
+
+	private void registerCommands() {
+		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(ClientCommands.literal("enderwire")
+			.executes(context -> { context.getSource().sendFeedback(Component.literal(PREFIX + statusText())); return 1; })
+			.then(ClientCommands.literal("help").executes(context -> { context.getSource().sendFeedback(Component.literal(PREFIX + "Commands: /enderwire start|stop|status|setup|update|clear-cache|clear-logs|reset-userdata; /enderwire port <1024-65535>; /enderwire host local|lan; /enderwire password <new-password>.")); return 1; }))
+			.then(ClientCommands.literal("update").executes(context -> maintenance("update")))
+			.then(ClientCommands.literal("clear-cache").executes(context -> maintenance("cache")))
+			.then(ClientCommands.literal("clear-logs").executes(context -> maintenance("logs")))
+			.then(ClientCommands.literal("reset-userdata").executes(context -> { notice("Run /enderwire reset-userdata confirm to erase saved gateway data."); return 1; })
+				.then(ClientCommands.literal("confirm").executes(context -> maintenance("userdata"))))
+			.then(ClientCommands.literal("status").executes(context -> { context.getSource().sendFeedback(Component.literal(PREFIX + statusText())); return 1; }))
+			.then(ClientCommands.literal("setup").executes(context -> { if (!prepared) notice(statusText()); else if (config.get("password").getAsString().isBlank()) notice("Set a browser password with /enderwire password <new-password>."); else if (gatewayResponds()) printSetup(); else notice(statusText()); return 1; }))
+			.then(ClientCommands.literal("start").executes(context -> { worker.execute(() -> { try { startInternal(true); } catch (Exception error) { notice("Could not start gateway: " + error.getMessage()); } }); context.getSource().sendFeedback(Component.literal(PREFIX + "Starting gateway.")); return 1; }))
+			.then(ClientCommands.literal("stop").executes(context -> { worker.execute(() -> { stopInternal(); notice("Gateway stopped."); }); context.getSource().sendFeedback(Component.literal(PREFIX + "Stopping gateway.")); return 1; }))
+			.then(ClientCommands.literal("port").then(ClientCommands.argument("port", IntegerArgumentType.integer(1024, 65535)).executes(context -> { int port = IntegerArgumentType.getInteger(context, "port"); try { setConfig("port", Integer.toString(port), true); context.getSource().sendFeedback(Component.literal(PREFIX + "Saved gateway port " + port + "; restarting.")); } catch (Exception error) { context.getSource().sendFeedback(Component.literal(PREFIX + error.getMessage())); } return 1; })))
+			.then(ClientCommands.literal("host").then(ClientCommands.literal("local").executes(context -> changeHost(context.getSource(), "127.0.0.1"))).then(ClientCommands.literal("lan").executes(context -> changeHost(context.getSource(), "0.0.0.0"))))
+			.then(ClientCommands.literal("password").then(ClientCommands.argument("new-password", StringArgumentType.greedyString()).executes(context -> {
+				String password = StringArgumentType.getString(context, "new-password").trim();
+				if (password.length() < 4 || password.length() > 128) { context.getSource().sendFeedback(Component.literal(PREFIX + "Password must be 4-128 characters.")); return 0; }
+				try { setConfig("password", password, true); context.getSource().sendFeedback(Component.literal(PREFIX + "Password saved; gateway restarting.")); }
+				catch (Exception error) { context.getSource().sendFeedback(Component.literal(PREFIX + error.getMessage())); }
+				return 1;
+			})))));
+	}
+
+	private int maintenance(String operation) {
+		worker.execute(() -> {
+			boolean running = process != null && process.isAlive();
+			try {
+				if (!prepared) throw new IOException("Gateway bundle is not ready.");
+				if (operation.equals("update")) {
+					prepare(true);
+				} else {
+					stopInternal();
+					Path data = runtimeDirectory.resolve("userdata");
+					deleteTree(operation.equals("userdata") ? data : data.resolve(operation));
+					Files.createDirectories(data.resolve("cache"));
+					notice("Cleared gateway " + operation + ".");
+				}
+			} catch (Exception error) {
+				notice("Gateway " + operation + " failed: " + error.getMessage());
+			} finally {
+				if (running) {
+					try { startInternal(false); }
+					catch (Exception error) { notice("Could not restart gateway: " + error.getMessage()); }
+				}
+			}
+		});
+		return 1;
+	}
+
+	private int changeHost(FabricClientCommandSource source, String host) {
+		try { setConfig("host", host, true); source.sendFeedback(Component.literal(PREFIX + "Saved host " + host + "; restarting.")); }
+		catch (Exception error) { source.sendFeedback(Component.literal(PREFIX + error.getMessage())); }
+		return 1;
+	}
+
+	@Override
+	public void close() {
+		closing = true;
+		worker.execute(this::stopInternal);
+		worker.shutdown();
+		try { if (!worker.awaitTermination(6, TimeUnit.SECONDS)) worker.shutdownNow(); }
+		catch (InterruptedException error) { Thread.currentThread().interrupt(); worker.shutdownNow(); }
+	}
+}

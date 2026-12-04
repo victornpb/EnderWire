@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import WebSocket from 'ws';
-import { createGateway } from '../api/server.js';
+import { createGateway } from '../src/server/api/server.js';
 
 test('guests cannot write, obtain coordinates, or survive owner disconnection', async t => {
 	const state = { session: 'game', sequence: 1, player: { x: 10, y: 20, z: 30, name: 'Player' }, target: { x: 11, y: 20, z: 30 } };

@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import WebSocket from 'ws';
-import { createGateway } from '../api/server.js';
-import { readEvents, readFrames } from '../api/socket.js';
-import { createRemote } from '../app/src/remote.js';
+import { createGateway } from '../src/server/api/server.js';
+import { readEvents, readFrames } from '../src/server/api/socket.js';
+import { createRemote } from '../src/server/app/src/remote.js';
 import { fixture, framePacket } from './fixture.js';
-import { decodeFrame } from '../app/src/frame.js';
+import { decodeFrame } from '../src/server/app/src/frame.js';
 
 async function waitFor(predicate) {
 	const deadline = performance.now() + 2000;

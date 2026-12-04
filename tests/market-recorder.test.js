@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createMarketRecorder } from '../api/market-recorder.js';
-import { createMarketStore } from '../api/market-store.js';
-import { createGateway } from '../api/server.js';
+import { createMarketRecorder } from '../src/server/api/market-recorder.js';
+import { createMarketStore } from '../src/server/api/market-store.js';
+import { createGateway } from '../src/server/api/server.js';
 import { createMarketGame } from './market-fixture.js';
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const filters = { query: 'deepslate', details: '', stackSize: null, from: 0, to: Number.MAX_SAFE_INTEGER, variant: null, scanId: null, limit: 1000 };

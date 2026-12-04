@@ -1,8 +1,8 @@
 import { test, expect } from './setup.js';
 import { fixture } from '../fixture.js';
 import { marketItem } from '../market-fixture.js';
-import { parseMarketListing } from '../../api/market-listing.js';
-import { createMarketStore } from '../../api/market-store.js';
+import { parseMarketListing } from '../../src/server/api/market-listing.js';
+import { createMarketStore } from '../../src/server/api/market-store.js';
 
 test('Buy Auction filters live results and clicks the guarded native slot on the displayed page', async ({ page }) => {
 	const state = fixture();
@@ -48,7 +48,7 @@ test('Buy Auction filters live results and clicks the guarded native slot on the
 		const ranges = Object.fromEntries(['price', 'unitPrice', 'stackPrice', 'durability', 'selfDestruct'].map(id => [id, { min: '', max: '' }]));
 		ranges.durability.min = 50;
 		ranges.selfDestruct.min = 12;
-		localStorage.setItem('mcremote:auction-recent-searches', JSON.stringify([
+		localStorage.setItem('enderwire:auction-recent-searches', JSON.stringify([
 			{ query: 'Blue Shulker Box', filters: { itemType: null, shulkers: false, quantity: 1, enchantments: [], ranges } }
 		]));
 	});
@@ -96,7 +96,7 @@ test('Buy Auction filters live results and clicks the guarded native slot on the
 	await expect(olderSearch).toBeVisible();
 	await expect(olderSearch.locator('.range-value')).toHaveText(['\u226550%', '+12h']);
 	await expect.poll(() => olderSearch.locator('img').evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
-	expect(await page.evaluate(() => localStorage.getItem('mcremote:auction-recent-searches'))).toBeNull();
+	expect(await page.evaluate(() => localStorage.getItem('enderwire:auction-recent-searches'))).toBeNull();
 	const suggestion = await olderSearch.locator('..').boundingBox();
 	const searchArea = await page.locator('.buy-search').boundingBox();
 	expect(suggestion.width).toBeLessThan(searchArea.width);

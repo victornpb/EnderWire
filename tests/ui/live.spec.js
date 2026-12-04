@@ -5,7 +5,7 @@ test('browser uses same-port control and screenshot sockets without HTTP polling
 	const state = fixture();
 	Object.assign(state.screen, { interactive: false, gameplay: true });
 	await request.post('/__fixture', { data: { state } });
-	await page.addInitScript(() => localStorage.setItem('mcremote:show-preview-bitrate', 'true'));
+	await page.addInitScript(() => localStorage.setItem('enderwire:show-preview-bitrate', 'true'));
 	const requests = [];
 	const sockets = [];
 	page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/')) requests.push(request.url()); });
@@ -33,7 +33,7 @@ test('refresh restores the browser session and Lock clears it', async ({ page, c
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	await expect(page.getByRole('button', { name: 'Lock', exact: true })).toBeVisible();
-	const cookie = (await context.cookies()).find(cookie => cookie.name === 'mcremote_session');
+	const cookie = (await context.cookies()).find(cookie => cookie.name === 'enderwire_session');
 	expect(cookie.httpOnly).toBe(true); expect(cookie.sameSite).toBe('Strict');
 	expect(await page.evaluate(() => localStorage.getItem('password'))).toBeNull();
 	await page.reload();
@@ -43,7 +43,7 @@ test('refresh restores the browser session and Lock clears it', async ({ page, c
 	await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
 	await page.reload();
 	await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
-	expect((await context.cookies()).some(cookie => cookie.name === 'mcremote_session')).toBe(false);
+	expect((await context.cookies()).some(cookie => cookie.name === 'enderwire_session')).toBe(false);
 });
 
 test('new chat appears as a translucent click-through toast at the top', async ({ page, request }) => {

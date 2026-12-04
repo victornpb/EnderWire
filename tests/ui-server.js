@@ -1,8 +1,8 @@
-import { createMarketStore } from '../api/market-store.js';
+import { createMarketStore } from '../src/server/api/market-store.js';
 import { createMarketGame } from './market-fixture.js';
 import { createOrderGame } from './order-fixture.js';
 import assert from 'node:assert/strict';
-import { createGateway } from '../api/server.js';
+import { createGateway } from '../src/server/api/server.js';
 import { fixture, framePacket } from './fixture.js';
 
 let state = fixture();

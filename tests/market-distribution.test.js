@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { marketDistributions, distributionBins, stackResaleEstimate } from '../shared/market-distribution.js';
-import { createMarketStore } from '../api/market-store.js';
+import { marketDistributions, distributionBins, stackResaleEstimate } from '../src/server/shared/market-distribution.js';
+import { createMarketStore } from '../src/server/api/market-store.js';
 const item = (id, scanId, at, slot, quantity, price, variant = 'stone') => ({ id, scanId, observedAt: at, page: 1, slot, quantity, price, priceCents: price * 100, unitPrice: price / quantity, variant, name: 'Stone', itemId: 'minecraft:stone', details: [] });
 
 test('distribution weights prices by units, separates variants and samples the latest scan', () => {

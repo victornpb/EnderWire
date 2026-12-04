@@ -1,5 +1,5 @@
 import { fixture } from './fixture.js';
-import { auctionSorts } from '../shared/market.js';
+import { auctionSorts } from '../src/server/shared/market.js';
 
 export function marketItem(name, itemId, count, price, details = []) { return { name, itemId, count, tooltip: [name, ...details, '$ ' + price], fingerprint: JSON.stringify([name, count, price, details]), iconKey: 'diamond', stackKey: 'native-components' }; }
 export function createMarketGame({ state = fixture(), pages = [[marketItem('Deepslate', 'minecraft:deepslate', 64, '1.8K'), marketItem('Cobbled Deepslate', 'minecraft:cobbled_deepslate', 64, '800'), marketItem('Deepslate', 'minecraft:deepslate', 1, '100')], [marketItem('Deepslate', 'minecraft:deepslate', 16, '320'), marketItem('Deepslate', 'minecraft:deepslate', 64, '1.6K')]], sort = 'recently-listed', stuck = false } = {}) {

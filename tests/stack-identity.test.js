@@ -1,16 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { findJavaHome } from '../.build/java-home.js';
 
 test('Java identity cache delegates to native component equality and ignores display strings and count', () => {
-	let javaHome = process.env.JAVA_HOME;
-	if (!javaHome && process.platform === 'win32') {
-		const candidate = join(process.env.APPDATA, 'Polyfrost/OneClient/metadata/java/microsoft-jdk-25.0.5.1-windows-x64/jdk-25.0.5.1+2');
-		if (existsSync(candidate)) javaHome = candidate;
-	}
+	const javaHome = findJavaHome();
 	const executable = name => javaHome ? join(javaHome, 'bin', name + (process.platform === 'win32' ? '.exe' : '')) : name;
 	const directory = mkdtempSync(join(tmpdir(), 'stack-identity-'));
 	try {
@@ -39,7 +36,7 @@ public class IdentityCheck {
 		System.out.print("passed");
 	}
 }`);
-		execFileSync(executable('javac'), ['-d', directory, stack, check, resolve('mod/src/main/java/com/victornpb/mcremote/StackIdentity.java')], { encoding: 'utf8' });
+		execFileSync(executable('javac'), ['-d', directory, stack, check, resolve('src/mod/src/main/java/com/victornpb/mcremote/StackIdentity.java')], { encoding: 'utf8' });
 		assert.equal(execFileSync(executable('java'), ['-cp', directory, 'com.victornpb.mcremote.IdentityCheck'], { encoding: 'utf8' }), 'passed');
 	} finally { rmSync(directory, { recursive: true, force: true }); }
 });

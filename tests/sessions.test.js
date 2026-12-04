@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createGateway } from '../api/server.js';
+import { createGateway } from '../src/server/api/server.js';
 
 test('remembered sessions survive gateway restarts, logout persists, and password changes invalidate them', async t => {
 	const directory = mkdtempSync(join(tmpdir(), 'session-test-'));

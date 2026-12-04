@@ -1,16 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
+import { findJavaHome } from '../.build/java-home.js';
 
 test('actual Java guards reject stale items, missing paths, wrong types and malformed assertions', () => {
-	let javaHome = process.env.JAVA_HOME;
-	if (!javaHome && process.platform === 'win32') {
-		const candidate = join(process.env.APPDATA, 'Polyfrost/OneClient/metadata/java/microsoft-jdk-25.0.5.1-windows-x64/jdk-25.0.5.1+2');
-		if (existsSync(candidate)) javaHome = candidate;
-	}
+	const javaHome = findJavaHome();
 	const executable = name => javaHome ? join(javaHome, 'bin', name + (process.platform === 'win32' ? '.exe' : '')) : name;
 	const cache = join(process.env.GRADLE_USER_HOME || join(homedir(), '.gradle'), 'caches/modules-2/files-2.1/com.google.code.gson/gson');
 	const jars = readdirSync(cache, { recursive: true }).filter(path => path.endsWith('.jar')).sort();
@@ -46,7 +43,7 @@ public class GuardCheck {
 		System.out.print("passed");
 	}
 }`);
-		execFileSync(executable('javac'), ['-cp', gson, '-d', directory, harness, resolve('mod/src/main/java/com/victornpb/mcremote/ActionGuards.java')], { encoding: 'utf8' });
+		execFileSync(executable('javac'), ['-cp', gson, '-d', directory, harness, resolve('src/mod/src/main/java/com/victornpb/mcremote/ActionGuards.java')], { encoding: 'utf8' });
 		assert.equal(execFileSync(executable('java'), ['-cp', directory + delimiter + gson, 'com.victornpb.mcremote.GuardCheck'], { encoding: 'utf8' }), 'passed');
 	} finally { rmSync(directory, { recursive: true, force: true }); }
 });

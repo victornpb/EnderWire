@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reactive } from 'vue';
-import { createContainerController } from '../app/src/container.js';
+import { createContainerController } from '../src/server/app/src/container.js';
 
 const initial = { connected: true, enabled: true, session: 'session', controlEpoch: 1, screen: { generation: 1, carried: { fingerprint: 'cursor-empty', count: 0 } } };
 const gesture = { generation: 1, button: 'left', shift: false, control: false, doubleClick: false, path: [{ slot: 0, fingerprint: 'before' }] };

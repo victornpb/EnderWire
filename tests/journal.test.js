@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, appendFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createJournal, recordJournal } from '../api/journal.js';
-import { createGateway } from '../api/server.js';
-import { createRemote } from '../app/src/remote.js';
+import { createJournal, recordJournal } from '../src/server/api/journal.js';
+import { createGateway } from '../src/server/api/server.js';
+import { createRemote } from '../src/server/app/src/remote.js';
 import { fixture } from './fixture.js';
 
 function temporary(t) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareAction } from '../api/actions.js';
+import { prepareAction } from '../src/server/api/actions.js';
 
 const gesture = { action: 'container-interact', generation: 4, carriedFingerprint: 'empty', carriedCount: 0, button: 'left', shift: false, doubleClick: false, path: [{ slot: 3, fingerprint: 'diamond' }] };
 

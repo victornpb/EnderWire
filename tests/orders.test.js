@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deliveredQuantity, deliveredOrder } from '../shared/orders.js';
-import { runAutoSell } from '../api/auto-sell.js';
+import { deliveredQuantity, deliveredOrder } from '../src/server/shared/orders.js';
+import { runAutoSell } from '../src/server/api/auto-sell.js';
 import { createOrderGame } from './order-fixture.js';
 import { randomUUID } from 'node:crypto';
-import { createGateway } from '../api/server.js';
-import { createRemote } from '../app/src/remote.js';
-import { defaultSellTiming } from '../shared/sell-timing.js';
+import { createGateway } from '../src/server/api/server.js';
+import { createRemote } from '../src/server/app/src/remote.js';
+import { defaultSellTiming } from '../src/server/shared/sell-timing.js';
 import { fixture } from './fixture.js';
 
 const target = { itemId: 'minecraft:deepslate', name: 'Deepslate', count: 64, maxStackSize: 64, tooltip: ['Deepslate'] };

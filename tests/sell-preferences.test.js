@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { fixture } from './fixture.js';
-import { createSellService } from '../api/sell-service.js';
+import { createSellService } from '../src/server/api/sell-service.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createSellPreferences } from '../api/sell-preferences.js';
-import { defaultSellTiming } from '../shared/sell-timing.js';
+import { createSellPreferences } from '../src/server/api/sell-preferences.js';
+import { defaultSellTiming } from '../src/server/shared/sell-timing.js';
 
 test('sell preferences survive recreating the server store and return independent snapshots', () => {
 	const folder = mkdtempSync(join(tmpdir(), 'sell-preferences-'));

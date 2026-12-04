@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createInputController } from '../app/src/remote.js';
+import { createInputController } from '../src/server/app/src/remote.js';
 
 const state = { connected: true, enabled: true, session: 'session', controlEpoch: 1 };
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));

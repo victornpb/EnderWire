@@ -22,12 +22,15 @@
 				@pointerdown.stop="start($event, corner)" @keydown="resizeWithKeyboard($event, corner)"></button>
 		</template>
 	</section>
-	<form id="pip-quality" ref="quality-menu" class="info-popover pip-quality" popover aria-label="Picture-in-picture quality"
+	<form id="pip-quality" ref="quality-menu" class="pip-quality" popover aria-label="Picture-in-picture quality"
 		data-local-keys @toggle="positionQuality" @submit.prevent="applyQuality">
-		<PreviewQualityFields :draft="draft" label="PiP" :rates="pipRates" />
-		<div class="pip-quality-actions">
-			<button class="game-button" type="button" @click="resetQuality">Reset to default</button>
-			<button class="game-button" type="submit" aria-label="Apply PiP settings">Apply</button>
+		<div class="pip-quality-body">
+			<div class="pip-quality-heading" aria-hidden="true">PiP quality</div>
+			<PreviewQualityFields :draft="draft" label="PiP" :rates="pipRates" />
+			<div class="pip-quality-actions">
+				<button class="pip-btn" type="button" @click="resetQuality">Reset to default</button>
+				<button class="pip-btn pip-btn-accent" type="submit" aria-label="Apply PiP settings">Apply</button>
+			</div>
 		</div>
 	</form>
 </template>
@@ -173,12 +176,13 @@ onUnmounted(() => window.removeEventListener('resize', fitViewport));
 .game-pip.docked { position: absolute; inset: 0; z-index: auto; box-shadow: none; cursor: auto; touch-action: auto; }
 .game-pip img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 .waiting { padding: var(--gap-xs); font-size: var(--control-label-size); text-align: center; }
-.pip-actions button { padding: var(--gap-sm); background: var(--dark-panel); }
+.pip-actions button { padding: 6px; border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); border-radius: 3px; background: #141414cc; backdrop-filter: blur(4px); }
+.pip-actions button:hover { background: #1f1f1fee; border-color: var(--muted); color: var(--white); }
 .pip-actions { position: absolute; z-index: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--gap-xs); top: var(--gap-xs); inset-inline: var(--gap-xs); opacity: 0; pointer-events: none; }
 .pip-bottom { top: auto; bottom: var(--gap-sm); flex-wrap: nowrap; justify-content: space-between; align-items: end; gap: var(--gap-xs); }
-.pip-bottom .pip-quality-button { padding-inline: var(--gap-xs); }
-.pip-bottom .pip-expand { width: max(var(--touch), 25cqw); min-height: 0; aspect-ratio: var(--pip-ratio); padding: var(--gap-xs); background: color-mix(in srgb, var(--dark-panel) 68%, transparent); }
-.pip-bottom .pip-expand:hover, .pip-bottom .pip-expand:focus-visible { background: var(--dark-panel); }
+.pip-bottom .pip-quality-button { padding-inline: 6px; }
+.pip-bottom .pip-expand { width: max(var(--touch), 25cqw); min-height: 0; aspect-ratio: var(--pip-ratio); padding: var(--gap-xs); background: #141414b8; }
+.pip-bottom .pip-expand:hover, .pip-bottom .pip-expand:focus-visible { background: #1c1c1ce8; }
 .pip-expand :deep(svg) { width: max(var(--icon-size), 10cqw); height: auto; }
 .game-pip:hover .pip-actions, .game-pip:focus-within .pip-actions { opacity: 1; }
 .game-pip:hover .pip-actions button, .game-pip:focus-within .pip-actions button { pointer-events: auto; }
@@ -188,9 +192,47 @@ onUnmounted(() => window.removeEventListener('resize', fitViewport));
 .resize-handle.top-right { top: 0; right: 0; translate: 50% -50%; scale: -1 1; cursor: nesw-resize; }
 .resize-handle.bottom-left { bottom: 0; left: 0; translate: -50% 50%; scale: 1 -1; cursor: nesw-resize; }
 .resize-handle.bottom-right { bottom: 0; right: 0; translate: 50% 50%; scale: -1; }
-.pip-quality { position: fixed; inset: auto; margin: 0; width: min(var(--pip-width), calc(100vw - 2 * var(--gap))); }
-.pip-quality-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--gap-xs); }
-.pip-quality:popover-open { display: grid; gap: var(--gap-sm); }
+.pip-quality {
+	display: block;
+	position: fixed;
+	inset: auto;
+	margin: 0;
+	padding: 0;
+	width: min(var(--pip-width), calc(100vw - 2 * var(--gap)));
+	height: auto;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: #151515;
+	color: var(--text);
+	box-shadow: var(--pip-shadow);
+	overflow: hidden;
+}
+.pip-quality:not(:popover-open) { display: none; }
+.pip-quality-body { display: grid; gap: 10px; padding: 12px; }
+.pip-quality-heading {
+	color: var(--muted);
+	font-size: 10px;
+	letter-spacing: .06em;
+	text-transform: uppercase;
+	padding-bottom: 6px;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.pip-quality-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding-top: 2px; }
+.pip-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 28px;
+	padding: 4px 10px;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 3px;
+	background: #222222;
+	color: var(--text);
+	font-size: 11.5px;
+}
+.pip-btn:hover:not(:disabled) { background: #2f2f2f; border-color: var(--muted); color: var(--white); }
+.pip-btn-accent { background: #2d2b18; border-color: var(--accent-dim); color: var(--accent); }
+.pip-btn-accent:hover:not(:disabled) { background: #3d3a1e; border-color: var(--accent); color: var(--white); }
 @media (hover: none) {
 	.pip-actions { opacity: 1; }
 	.pip-actions button { pointer-events: auto; }

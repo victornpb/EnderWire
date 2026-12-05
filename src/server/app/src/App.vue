@@ -1258,7 +1258,7 @@ img { image-rendering: pixelated; }
 	max-height: calc(100dvh - var(--touch) - 3 * var(--gap-sm));
 	border: 1px solid var(--line);
 	border-radius: var(--radius-sm);
-	background: var(--dark-panel);
+	background: #151515;
 	display: flex;
 	flex-direction: column;
 	align-items: stretch;

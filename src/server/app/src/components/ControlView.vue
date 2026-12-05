@@ -17,21 +17,21 @@
 					</div>
 				</div>
 				<div v-if="state.protocolVersion >= 6" class="world-tools">
-					<button class="game-button" type="button" ref="streaming-trigger" popovertarget="streaming-settings" style="anchor-name: --streaming-settings">Streaming</button>
-					<button class="game-button" type="button" :aria-pressed="ui.preview" @click="togglePreview">
+					<button class="ctrl-btn" type="button" ref="streaming-trigger" popovertarget="streaming-settings" style="anchor-name: --streaming-settings">Streaming</button>
+					<button class="ctrl-btn" :class="{ 'is-off': !ui.preview }" type="button" :aria-pressed="ui.preview" @click="togglePreview">
 						<span v-if="ui.preview">Hide screen</span>
 						<span v-else>Show screen</span>
 					</button>
-					<button class="game-button" :aria-expanded="ui.controls !== 'off'" :disabled="isEditingLayout" @click="cycleControls">
+					<button class="ctrl-btn" :aria-expanded="ui.controls !== 'off'" :disabled="isEditingLayout" @click="cycleControls">
 						Controls
-						<span v-if="ui.controls === 'off'">Off</span>
-						<span v-else-if="ui.controls === 'touch'">Touch</span>
-						<span v-else>Keys</span>
+						<span v-if="ui.controls === 'off'" class="ctrl-mode-tag is-off">Off</span>
+						<span v-else-if="ui.controls === 'touch'" class="ctrl-mode-tag">Touch</span>
+						<span v-else class="ctrl-mode-tag">Keys</span>
 					</button>
 					<template v-if="touchMode && !isEditingLayout">
-						<button ref="edit-layout-trigger" class="game-button" type="button" @click="editTouchLayout">Edit layout</button>
+						<button ref="edit-layout-trigger" class="ctrl-btn" type="button" @click="editTouchLayout">Edit layout</button>
 					</template>
-					<div id="streaming-settings" ref="streaming-menu" class="info-popover streaming-menu" popover role="group" aria-label="Streaming settings" data-local-keys>
+					<div id="streaming-settings" ref="streaming-menu" class="streaming-menu" popover role="group" aria-label="Streaming settings" data-local-keys>
 						<form class="preview-settings" @submit.prevent="configurePreview">
 							<div class="preset-picker">
 								<label id="streaming-quality-label" for="streaming-quality">Streaming quality</label>
@@ -42,29 +42,33 @@
 									<span v-else class="preset-details">{{ previewDraft.width }} px &middot; {{ previewDraft.fps }} FPS &middot; {{ previewDraft.quality }}% JPEG</span>
 									<span class="preset-chevron" aria-hidden="true">&#9662;</span>
 								</button>
-								<div id="streaming-quality-options" ref="quality-options" class="info-popover preset-options" popover role="group" aria-label="Streaming quality options">
-									<button v-for="preset in streamPresets" :key="preset.id" type="button" :disabled="!ui.preview" :aria-pressed="previewDraft.preset === preset.id" @click="selectPreviewPreset(preset)">
-										<strong>{{ preset.label }}</strong>
-										<span class="preset-details">{{ preset.width }} px &middot; {{ preset.fps }} FPS &middot; {{ preset.quality }}% JPEG &middot; ~{{ preset.mbps }} Mbps</span>
-									</button>
-									<button type="button" :disabled="!ui.preview" :aria-pressed="previewDraft.preset === 'custom'" @click="selectPreviewPreset(null)">
-										<strong>Custom</strong>
-										<span class="preset-details">Set frame rate, resolution, and quality</span>
-									</button>
+								<div id="streaming-quality-options" ref="quality-options" class="preset-options" popover role="group" aria-label="Streaming quality options">
+									<div class="preset-options-list">
+										<button v-for="preset in streamPresets" :key="preset.id" type="button" :disabled="!ui.preview" :aria-pressed="previewDraft.preset === preset.id" @click="selectPreviewPreset(preset)">
+											<strong>{{ preset.label }}</strong>
+											<span class="preset-details">{{ preset.width }} px &middot; {{ preset.fps }} FPS &middot; {{ preset.quality }}% JPEG &middot; ~{{ preset.mbps }} Mbps</span>
+										</button>
+										<button type="button" :disabled="!ui.preview" :aria-pressed="previewDraft.preset === 'custom'" @click="selectPreviewPreset(null)">
+											<strong>Custom</strong>
+											<span class="preset-details">Set frame rate, resolution, and quality</span>
+										</button>
+									</div>
 								</div>
 							</div>
 							<template v-if="!selectedPreset">
-								<PreviewQualityFields :draft="previewDraft" label="Preview" :disabled="!ui.preview" />
-								<button class="game-button" type="submit" :disabled="!ui.preview" aria-label="Apply preview settings">Apply</button>
+								<div class="custom-quality-fields">
+									<PreviewQualityFields :draft="previewDraft" label="Preview" :disabled="!ui.preview" />
+								</div>
+								<button class="ctrl-btn ctrl-btn-accent" type="submit" :disabled="!ui.preview" aria-label="Apply preview settings">Apply</button>
 							</template>
 							<div class="streaming-readout-options">
-								<label><input type="checkbox" v-model="ui.showFps" @change="saveReadoutVisibility('showFps', showFpsKey)"> Show FPS counter</label>
-								<label><input type="checkbox" v-model="ui.showBitrate" @change="saveReadoutVisibility('showBitrate', showBitrateKey)"> Show average bitrate</label>
+								<label class="ctrl-switch-row"><span>Show FPS counter</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showFps" @change="saveReadoutVisibility('showFps', showFpsKey)"></label>
+								<label class="ctrl-switch-row"><span>Show average bitrate</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showBitrate" @change="saveReadoutVisibility('showBitrate', showBitrateKey)"></label>
 							</div>
 						</form>
 					</div>
-					<button v-if="mobileMenu && !menuOpen && menuKeyboardReady" type="button" class="game-button" :aria-pressed="ui.menuKeyboard" @pointerdown.prevent @click="openGameplayKeyboard">Keyboard</button>
-					<button class="game-button stop-button" @click="release">Release inputs</button>
+					<button v-if="mobileMenu && !menuOpen && menuKeyboardReady" type="button" class="ctrl-btn" :aria-pressed="ui.menuKeyboard" @pointerdown.prevent @click="openGameplayKeyboard">Keyboard</button>
+					<button class="ctrl-btn ctrl-btn-danger stop-button" @click="release">Release inputs</button>
 				</div>
 			</header>
 		</Teleport>
@@ -76,8 +80,8 @@
 		<div ref="touch-stage" class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-touch': touchMode, 'with-panel': !menuOpen && ui.controls === 'panel', 'with-menu': menuOpen, 'custom-touch': touchMode && touchLayout, 'editing-touch': isEditingLayout, 'portrait-touch': portraitTouch, 'landscape-touch': mobileMenu && orientation === 'landscape' }" :style="stageStyle" @pointerdown="startStageLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
 			<div v-if="isEditingLayout" class="layout-edit-bar" role="group" aria-label="Edit touch layout">
 				<p id="touch-edit-help" class="sr-only"><span v-if="orientation === 'portrait'">Portrait layout.</span><span v-else>Landscape layout.</span> Drag to move or resize from the corner. Controls snap to the grid.</p>
-				<button class="game-button" type="button" :disabled="layout.saving" @click="finishTouchLayout(false)">Reset layout</button>
-				<button class="game-button" type="button" :disabled="layout.saving" @click="finishTouchLayout(true)"><span v-if="layout.saving">Saving...</span><span v-else>Done</span></button>
+				<button class="ctrl-btn" type="button" :disabled="layout.saving" @click="finishTouchLayout(false)">Reset layout</button>
+				<button class="ctrl-btn ctrl-btn-accent" type="button" :disabled="layout.saving" @click="finishTouchLayout(true)"><span v-if="layout.saving">Saving...</span><span v-else>Done</span></button>
 			</div>
 			<section v-if="state.protocolVersion >= 6" class="preview-pane" aria-label="Game view">
 				<div ref="game-view" class="game-view" :class="{ controllable: canControl, captured: ui.captured, 'screen-off': !ui.preview }">
@@ -99,30 +103,29 @@
 				</div>
 				<p v-if="ui.preview && ui.captureError" class="preview-message error" role="alert">{{ ui.captureError }}</p>
 				<p v-else-if="ui.captured" class="preview-message world-hint">Left click to mine, right click to use, Esc to release.</p>
-				<button v-if="ui.captured" class="game-button cursor-toggle" @click="release">Release cursor (Esc)</button>
-				<button v-else-if="!menuOpen && ui.preview && !pip" class="game-button cursor-toggle capture-toggle" :disabled="!canControl" @click="captureCursor">Capture cursor</button>
+				<button v-if="ui.captured" class="cursor-toggle is-captured" type="button" @click="release">Release cursor (Esc)</button>
+				<button v-else-if="!menuOpen && ui.preview && !pip" class="cursor-toggle capture-toggle" type="button" :disabled="!canControl" @click="captureCursor">Capture cursor</button>
 			</section>
-			<section v-if="menuOpen" class="menu-controls dark-panel" aria-label="Menu controls">
-				<p v-if="!menuSupported" class="world-hint">Update the Minecraft mod to use the menu cursor.</p>
-				<p v-else-if="!enabled" class="world-hint">Enable controls to interact with this menu.</p>
-				<p v-else-if="pip" class="world-hint">Close picture-in-picture to control this menu.</p>
-				<button v-else-if="!ui.preview" class="game-button" type="button" @click="togglePreview">Show screen</button>
-				<p v-else-if="!menuReady" class="world-hint" role="status">Waiting for the current menu...</p>
-				<p v-if="menu.cursor.error" class="error" role="alert">{{ menu.cursor.error }}</p>
+			<section v-if="menuOpen" class="menu-controls" aria-label="Menu controls">
+				<p v-if="!menuSupported" class="world-hint menu-notice">Update the Minecraft mod to use the menu cursor.</p>
+				<p v-else-if="!enabled" class="world-hint menu-notice">Enable controls to interact with this menu.</p>
+				<p v-else-if="pip" class="world-hint menu-notice">Close picture-in-picture to control this menu.</p>
+				<button v-else-if="!ui.preview" class="ctrl-btn ctrl-btn-accent" type="button" @click="togglePreview">Show screen</button>
+				<p v-else-if="!menuReady" class="world-hint menu-notice" role="status">Waiting for the current menu...</p>
+				<p v-if="menu.cursor.error" class="error menu-notice" role="alert">{{ menu.cursor.error }}</p>
 				<div v-if="menuReady" class="menu-surfaces" :class="{ 'with-keys': mobileMenu && nativeKeyboard }">
 					<div v-if="mobileMenu && nativeKeyboard" class="menu-shortcuts" role="group" aria-label="Menu shortcuts">
-						<button type="button" class="game-button" @click="tapMenuKey(scanCodes.Escape)">ESC</button>
-						<button type="button" class="game-button" @click="tapMenuKey(scanCodes.KeyQ)">Q</button>
-						<button type="button" class="game-button" @click="tapMenuKey(scanCodes.KeyE)">E</button>
-						<button type="button" class="game-button" @click="tapMenuKey(scanCodes.KeyF)">F</button>
-						<button type="button" class="game-button shift-key" :aria-pressed="ui.menuShift"
+						<button type="button" class="keycap-btn" @click="tapMenuKey(scanCodes.Escape)">ESC</button>
+						<button type="button" class="keycap-btn" @click="tapMenuKey(scanCodes.KeyQ)">Q</button>
+						<button type="button" class="keycap-btn" @click="tapMenuKey(scanCodes.KeyE)">E</button>
+						<button type="button" class="keycap-btn" @click="tapMenuKey(scanCodes.KeyF)">F</button>
+						<button type="button" class="keycap-btn shift-key" :aria-pressed="ui.menuShift"
 							@pointerdown="startMenuShift" @pointerup="endMenuShift($event.pointerId)"
 							@pointercancel="endMenuShift($event.pointerId)" @lostpointercapture="endMenuShift($event.pointerId)"
 							@keydown.enter.prevent="beginMenuShift('keyboard')" @keyup.enter.prevent="endMenuShift('keyboard')"
 							@keydown.space.prevent="beginMenuShift('keyboard')" @keyup.space.prevent="endMenuShift('keyboard')"
 							@blur="endMenuShift('keyboard')">SHIFT</button>
-						<button type="button" class="game-button" :aria-pressed="ui.menuKeyboard" aria-label="Keyboard" @pointerdown.prevent @click="toggleMenuKeyboard">KEYBOARD</button>
-
+						<button type="button" class="keycap-btn" :aria-pressed="ui.menuKeyboard" aria-label="Keyboard" @pointerdown.prevent @click="toggleMenuKeyboard">KEYBOARD</button>
 					</div>
 					<div class="menu-pad" role="group" aria-label="Menu trackpad" tabindex="0" data-local-keys @pointerdown="menu.down($event, false)" @pointermove="menu.move($event, false)" @pointerup="menu.end" @pointercancel="menu.end" @lostpointercapture="menu.end" @wheel.prevent="menu.scroll($event, false)" @keydown="menu.key">
 						<UiIcon name="interact" />
@@ -130,7 +133,7 @@
 						<small>Tap to click. Two fingers to scroll.</small>
 					</div>
 					<div class="menu-buttons">
-						<button v-for="button in mouseButtons" :key="button.id" type="button" class="game-button menu-mouse-button"
+						<button v-for="button in mouseButtons" :key="button.id" type="button" class="keycap-btn menu-mouse-button"
 							:aria-label="button.label" :aria-pressed="menu.cursor.buttons.includes(button.id)" :aria-disabled="!supportsMouseButton(button.id)"
 							@pointerdown="startMenuMouseButton($event, button.id)" @pointerup="menu.release(button.id, $event.pointerId)"
 							@pointercancel="menu.release(button.id, $event.pointerId)" @lostpointercapture="menu.release(button.id, $event.pointerId)"
@@ -140,8 +143,8 @@
 					</div>
 				</div>
 			</section>
-			<section v-else-if="state.protocolVersion >= 6 && ui.controls !== 'off'" class="input-pane" :class="{ 'dark-panel': !touchMode }" aria-label="Game input">
-				<p v-if="!canControl && !isEditingLayout" class="world-hint">
+			<section v-else-if="state.protocolVersion >= 6 && ui.controls !== 'off'" class="input-pane" :class="{ 'keys-panel': !touchMode }" aria-label="Game input">
+				<p v-if="!canControl && !isEditingLayout" class="world-hint control-status-hint">
 					<span v-if="!state.enabled">Enable controls to move and interact.</span>
 					<span v-else>Resume the game and close its menus to move and interact.</span>
 				</p>
@@ -156,28 +159,32 @@
 					<div role="group" aria-labelledby="world-movement">
 						<h2 id="world-movement">Move</h2>
 						<div class="direction-pad">
-							<button v-for="control in movement" :key="control.id" class="game-button hold-button" :class="[control.position, { held: ui.held.includes(control.id) }]" :disabled="!canControl" :aria-label="control.label" :aria-pressed="ui.held.includes(control.id)" @pointerdown="hold($event, control.id)" @pointerup="unhold($event, control.id)" @pointercancel="unhold($event, control.id)" @lostpointercapture="unhold($event, control.id)" @blur="press(control.id, false)" @keydown.enter.prevent="press(control.id, true)" @keyup.enter.prevent="press(control.id, false)" @keydown.space.prevent="press(control.id, true)" @keyup.space.prevent="press(control.id, false)">{{ control.key }}</button>
+							<button v-for="control in movement" :key="control.id" type="button" class="keycap-btn hold-button" :class="[control.position, { held: ui.held.includes(control.id) }]" :disabled="!canControl" :aria-label="control.label" :aria-pressed="ui.held.includes(control.id)" @pointerdown="hold($event, control.id)" @pointerup="unhold($event, control.id)" @pointercancel="unhold($event, control.id)" @lostpointercapture="unhold($event, control.id)" @blur="press(control.id, false)" @keydown.enter.prevent="press(control.id, true)" @keyup.enter.prevent="press(control.id, false)" @keydown.space.prevent="press(control.id, true)" @keyup.space.prevent="press(control.id, false)">{{ control.key }}</button>
 						</div>
 					</div>
 					<div role="group" aria-labelledby="world-look">
 						<h2 id="world-look">Look</h2>
 						<div class="direction-pad">
-							<button class="game-button forward" aria-label="Look up" :disabled="!canControl" @click="input.look(0, -15)">&#8593;</button>
-							<button class="game-button left" aria-label="Look left" :disabled="!canControl" @click="input.look(-15, 0)">&#8592;</button>
-							<button class="game-button back" aria-label="Look down" :disabled="!canControl" @click="input.look(0, 15)">&#8595;</button>
-							<button class="game-button right" aria-label="Look right" :disabled="!canControl" @click="input.look(15, 0)">&#8594;</button>
+							<button type="button" class="keycap-btn forward" aria-label="Look up" :disabled="!canControl" @click="input.look(0, -15)">&#8593;</button>
+							<button type="button" class="keycap-btn left" aria-label="Look left" :disabled="!canControl" @click="input.look(-15, 0)">&#8592;</button>
+							<button type="button" class="keycap-btn back" aria-label="Look down" :disabled="!canControl" @click="input.look(0, 15)">&#8595;</button>
+							<button type="button" class="keycap-btn right" aria-label="Look right" :disabled="!canControl" @click="input.look(15, 0)">&#8594;</button>
 						</div>
 					</div>
 				</div>
 				<div class="action-pad" :class="{ 'touch-actions': touchMode }" role="group" aria-label="Player actions" @contextmenu.prevent>
-					<button v-for="control in actions" :key="control.id" type="button" class="hold-button" :data-touch-slot="touchMode ? control.id : null" :style="touchMode ? touchStyle(control.id) : null" :class="[control.id, { 'game-button': !touchMode, held: ui.held.includes(control.id) }]" :aria-label="control.label" :disabled="!canControl" :aria-pressed="ui.held.includes(control.id)" @pointerdown="hold($event, control.id)" @pointerup="unhold($event, control.id)" @pointercancel="unhold($event, control.id)" @lostpointercapture="unhold($event, control.id)" @blur="press(control.id, false)" @keydown.enter.prevent="press(control.id, true)" @keyup.enter.prevent="press(control.id, false)" @keydown.space.prevent="press(control.id, true)" @keyup.space.prevent="press(control.id, false)">
+					<button v-for="control in actions" :key="control.id" type="button" class="hold-button" :data-touch-slot="touchMode ? control.id : null" :style="touchMode ? touchStyle(control.id) : null" :class="[control.id, { 'keycap-btn': !touchMode, held: ui.held.includes(control.id) }]" :aria-label="control.label" :disabled="!canControl" :aria-pressed="ui.held.includes(control.id)" @pointerdown="hold($event, control.id)" @pointerup="unhold($event, control.id)" @pointercancel="unhold($event, control.id)" @lostpointercapture="unhold($event, control.id)" @blur="press(control.id, false)" @keydown.enter.prevent="press(control.id, true)" @keyup.enter.prevent="press(control.id, false)" @keydown.space.prevent="press(control.id, true)" @keyup.space.prevent="press(control.id, false)">
 						<template v-if="touchMode">
 							<template v-if="control.id === 'jump'"><UiIcon name="collapse" /><span>Jump</span></template>
 							<template v-else-if="control.id === 'attack'"><UiIcon name="mine" /><span>Mine</span></template>
 							<template v-else-if="control.id === 'use'"><UiIcon name="hand" /><span>Use</span></template>
 							<span v-else>{{ control.label }}</span>
 						</template>
-						<span v-else>{{ control.label }}</span>
+						<template v-else>
+							<UiIcon v-if="control.id === 'attack'" name="mine" />
+							<UiIcon v-else-if="control.id === 'use'" name="hand" />
+							<span>{{ control.label }}</span>
+						</template>
 					</button>
 				</div>
 				<template v-if="isEditingLayout">
@@ -915,93 +922,451 @@ onUnmounted(() => {
 });
 </script>
 <style scoped>
-.world-controls { display: flex; flex: 1; flex-direction: column; gap: var(--gap-xs); min-height: 0; container-type: inline-size; }
+.world-controls { display: flex; flex: 1; flex-direction: column; gap: 6px; min-height: 0; container-type: inline-size; }
 .world-heading, .world-readouts, .world-tools, .preview-readouts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.world-heading { justify-content: space-between; padding: 2px 0 6px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.world-heading {
+	justify-content: space-between;
+	padding: 2px 0 6px;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
 .world-heading.compact-heading { flex-direction: column; align-items: stretch; gap: 8px; padding: 0; border-bottom: 0; }
 .world-heading.compact-heading .world-readouts { justify-content: space-between; }
 .world-heading.compact-heading .world-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .world-heading.compact-heading .world-tools > button { width: 100%; min-width: 0; }
 .world-heading.compact-heading .world-tools > .stop-button { grid-column: 1 / -1; }
+
+/* Flat Obsidian Control Buttons */
+.ctrl-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 28px;
+	padding: 3px 10px;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 3px;
+	background: #222222;
+	color: var(--text);
+	font-size: 11.5px;
+	white-space: nowrap;
+}
+.ctrl-btn:hover:not(:disabled) {
+	background: #2f2f2f;
+	border-color: var(--muted);
+	color: var(--white);
+}
+.ctrl-btn.is-off {
+	background: #1a1a1a;
+	color: var(--muted);
+}
+.ctrl-btn-accent {
+	background: #2d2b18;
+	border-color: var(--accent-dim);
+	color: var(--accent);
+}
+.ctrl-btn-accent:hover:not(:disabled) {
+	background: #3d3a1e;
+	border-color: var(--accent);
+	color: var(--white);
+}
+.ctrl-btn-danger {
+	background: #431c1c;
+	border-color: #853838;
+	color: #ffd2d2;
+}
+.ctrl-btn-danger:hover:not(:disabled) {
+	background: var(--danger);
+	border-color: var(--error);
+	color: var(--white);
+}
+.ctrl-mode-tag {
+	padding: 0 5px;
+	border-radius: 2px;
+	background: color-mix(in srgb, var(--accent) 14%, #141414);
+	color: var(--accent);
+	font-size: 10.5px;
+	line-height: 1.4;
+}
+.ctrl-mode-tag.is-off {
+	background: #141414;
+	color: var(--muted);
+}
+
+/* Telemetry Readouts */
+.world-readout {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-height: 26px;
+	padding: 2px 7px;
+	border: 0;
+	border-radius: 3px;
+	background: transparent;
+	color: var(--text);
+	font-size: var(--status-size);
+	white-space: nowrap;
+}
+.world-readout :deep(svg) { width: 13px; height: 13px; color: var(--muted); }
+.readout-label, .world-hint { color: var(--muted); }
+.coordinates {
+	flex: none;
+	font-variant-numeric: tabular-nums;
+	background: #181818;
+	border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.coordinates strong { color: var(--white); font-weight: normal; }
+.coordinates:hover { border-color: var(--accent-dim); color: var(--accent); background: #20201a; }
+.coordinates:hover :deep(svg) { color: var(--accent); }
+.target-line, .target-line strong { min-width: 0; overflow: hidden; }
+.target-line {
+	flex: 0 1 auto;
+	background: #181818;
+	border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.target-line strong { text-overflow: ellipsis; max-width: 180px; color: var(--white); font-weight: normal; }
+.preview-readouts .world-readout {
+	min-height: 22px;
+	padding: 2px 7px;
+	background: #121212cc;
+	backdrop-filter: blur(4px);
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	font-size: 10.5px;
+	font-variant-numeric: tabular-nums;
+	color: var(--white);
+}
+.world-hint { font-size: 12px; overflow-wrap: anywhere; }
+
+/* Streaming Settings Popover */
+.streaming-menu {
+	display: block;
+	margin: 0;
+	padding: 0;
+	inline-size: min(360px, calc(100vw - 16px));
+	height: auto;
+	max-height: 75dvh;
+	overflow-y: auto;
+	box-sizing: border-box;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: #151515;
+	color: var(--text);
+	box-shadow: var(--pip-shadow);
+	touch-action: pan-y pinch-zoom;
+	overscroll-behavior: contain;
+}
+.streaming-menu:not(:popover-open) { display: none; }
+@supports (top: anchor(bottom)) {
+	.streaming-menu {
+		position-anchor: --streaming-settings;
+		inset: auto;
+		top: anchor(bottom);
+		left: anchor(left);
+		margin-top: 6px;
+		position-try-fallbacks: flip-inline, flip-block;
+	}
+}
+.preview-settings { display: grid; gap: 10px; padding: 12px; }
+.preset-picker { display: grid; gap: 6px; }
+.preset-picker label {
+	color: var(--muted);
+	font-size: 10px;
+	letter-spacing: .06em;
+	text-transform: uppercase;
+}
+.preset-trigger {
+	position: relative;
+	width: 100%;
+	text-align: start;
+	padding: 8px 32px 8px 10px;
+	background: #0e0e0e;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	color: var(--white);
+	font-size: 12px;
+	anchor-name: --streaming-quality;
+}
+.preset-trigger:hover:not(:disabled) { border-color: var(--muted); background: #141414; }
+.preset-trigger strong { display: block; font-weight: normal; color: var(--white); }
+.preset-chevron {
+	position: absolute;
+	inset-block-start: 50%;
+	inset-inline-end: 10px;
+	transform: translateY(-50%);
+	color: var(--muted);
+	font-size: 11px;
+}
+.preset-details { display: block; color: var(--muted); font-size: 10.5px; line-height: 1.45; margin-top: 1px; }
+.preset-options {
+	display: block;
+	margin: 0;
+	padding: 0;
+	inline-size: min(360px, calc(100vw - 16px));
+	height: auto;
+	max-block-size: 44dvh;
+	overflow-y: auto;
+	box-sizing: border-box;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: #151515;
+	color: var(--text);
+	box-shadow: var(--pip-shadow);
+}
+.preset-options:not(:popover-open) { display: none; }
+@supports (top: anchor(bottom)) {
+	.preset-options {
+		position-anchor: --streaming-quality;
+		inset: auto;
+		top: anchor(bottom);
+		left: anchor(left);
+		inline-size: anchor-size(width);
+		margin-block-start: 4px;
+		position-try-fallbacks: flip-block, flip-inline;
+	}
+}
+.preset-options-list { display: flex; flex-direction: column; }
+.preset-options-list button {
+	text-align: start;
+	background: transparent;
+	border: 0;
+	border-left: 2px solid transparent;
+	padding: 8px 10px;
+	font-size: 12px;
+}
+.preset-options-list button strong { display: block; font-weight: normal; color: var(--white); }
+.preset-options-list button + button { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.preset-options-list button:hover,
+.preset-options-list button:focus-visible { background: var(--market-hover); }
+.preset-options-list button[aria-pressed="true"] {
+	background: color-mix(in srgb, var(--accent) 10%, #191919);
+	border-left-color: var(--accent);
+}
+.preset-options-list button[aria-pressed="true"] strong { color: var(--accent); }
+.custom-quality-fields {
+	display: grid;
+	gap: 8px;
+	padding: 10px;
+	border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	border-radius: 3px;
+	background: #101010;
+}
+.streaming-readout-options {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-block-start: 10px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.ctrl-switch-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 24px;
+	color: var(--text);
+	font-size: 12px;
+	cursor: pointer;
+	user-select: none;
+}
+.ctrl-switch-row:hover { color: var(--white); }
+.ctrl-toggle {
+	appearance: none;
+	-webkit-appearance: none;
+	position: relative;
+	flex: none;
+	width: 30px;
+	height: 17px;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+	border-radius: 999px;
+	background: #242424;
+	cursor: pointer;
+	vertical-align: middle;
+}
+.ctrl-toggle::after {
+	content: '';
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 11px;
+	height: 11px;
+	border-radius: 50%;
+	background: var(--muted);
+}
+.ctrl-toggle:checked {
+	background: color-mix(in srgb, var(--accent) 22%, #1d1d12);
+	border-color: var(--accent-dim);
+}
+.ctrl-toggle:checked::after {
+	left: 15px;
+	background: var(--accent);
+}
+
+/* Touch Layout Edit Toolbar */
 .layout-edit-bar {
 	position: absolute;
-	inset-block-start: var(--gap-xs);
-	inset-inline-end: var(--gap-xs);
+	inset-block-start: 8px;
+	inset-inline-end: 8px;
 	z-index: 4;
 	display: flex;
-	gap: var(--gap-xs);
+	gap: 6px;
+	padding: 4px;
+	border: 1px solid var(--accent-dim);
+	border-radius: 4px;
+	background: #151515eb;
+	box-shadow: var(--pip-shadow);
 }
-.layout-edit-bar .game-button { padding-inline: var(--gap-sm); font-size: var(--control-label-size); }
-@media (any-pointer: coarse) and (not (any-pointer: fine)) {
-	.capture-toggle { display: none; }
-}
-.world-tools > button, .streaming-menu button { min-height: 28px; padding: 3px 9px; font-size: var(--status-size); }
-.world-tools > .game-button { border: 1px solid color-mix(in srgb, var(--line) 95%, transparent); border-radius: var(--radius-sm); background: #2c2c2c; color: var(--text); box-shadow: none; text-shadow: none; }
-.world-tools > .game-button:hover:not(:disabled) { background: #3a3a3a; color: var(--white); border-color: var(--muted); }
-.world-tools > .game-button.stop-button { background: #5a2020; border-color: #9e4242; color: #ffd9d9; }
-.world-tools > .game-button.stop-button:hover:not(:disabled) { background: var(--danger); border-color: var(--error); color: var(--white); }
-@supports (top: anchor(bottom)) {
-	.streaming-menu { position-anchor: --streaming-settings; inset: auto; top: anchor(bottom); left: anchor(left); margin-top: var(--gap-xs); position-try-fallbacks: flip-inline, flip-block; }
-}
-.streaming-menu { inline-size: min(var(--tooltip-max-width), calc(100vw - 2 * var(--gap))); box-sizing: border-box; background: var(--input); padding: var(--gap); }
-.preview-settings { display: grid; gap: var(--gap-sm); }
-.preset-picker { display: grid; gap: var(--gap-xs); }
-.preset-picker label { color: var(--muted); }
-.preset-trigger { position: relative; width: 100%; text-align: start; background: var(--input); border: 1px solid var(--line); anchor-name: --streaming-quality; }
-.streaming-menu .preset-trigger { padding: var(--gap-sm); padding-inline-end: var(--touch); }
-.preset-chevron { position: absolute; inset-block-start: var(--gap-sm); inset-inline-end: var(--gap-sm); }
-.preset-details { display: block; color: var(--muted); font-size: var(--status-size); line-height: 1.5; }
-.preset-options { inline-size: min(var(--tooltip-max-width), calc(100vw - 2 * var(--gap))); box-sizing: border-box; max-block-size: 42dvh; padding: 0; background: var(--input); }
-.preset-options:popover-open { display: grid; }
-@supports (top: anchor(bottom)) {
-	.preset-options { position-anchor: --streaming-quality; inset: auto; top: anchor(bottom); left: anchor(left); inline-size: anchor-size(width); margin-block-start: var(--gap-xs); position-try-fallbacks: flip-block, flip-inline; }
-}
-.preset-options button { text-align: start; background: var(--input); border: 0; padding-block: var(--gap-sm); }
-.preset-options button + button { border-top: 1px solid var(--line); }
-.preset-options button[aria-pressed="true"], .preset-options button:hover, .preset-options button:focus-visible { background: var(--dark-panel); }
-.streaming-readout-options { display: grid; gap: var(--gap-xs); padding-block-start: var(--gap-sm); border-top: 1px solid var(--line); }
-.streaming-readout-options label { display: flex; align-items: center; justify-content: flex-start; gap: var(--gap-sm); min-height: var(--touch); }
-.streaming-readout-options input { flex: none; width: 1em; height: 1em; min-height: 0; margin: 0; padding: 0; }
-.world-readout { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 2px 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font-size: var(--status-size); white-space: nowrap; }
-.world-readout :deep(svg) { width: 13px; height: 13px; }
-.preview-readouts .world-readout { background: color-mix(in srgb, var(--dark-panel) 85%, transparent); border: 1px solid var(--line); }
-.readout-label, .world-hint { color: var(--muted); }
-.coordinates { flex: none; font-variant-numeric: tabular-nums; }
-.coordinates:hover { color: var(--accent); background: var(--market-hover); }
-.target-line, .target-line strong { min-width: 0; overflow: hidden; }
-.target-line strong { text-overflow: ellipsis; max-width: 180px; }
-.target-line { flex: 0 1 auto; }
-.world-hint { font-size: var(--control-label-size); overflow-wrap: anywhere; }
-.world-layout { position: relative; display: grid; gap: var(--gap-xs); min-height: 0; }
+
+/* Main Stage & Game View */
+.world-layout { position: relative; display: grid; gap: 8px; min-height: 0; }
 .world-layout.with-touch, .menu-pad, .menu-hit-area { touch-action: none; }
+.with-preview { flex: 1; grid-template-rows: minmax(var(--empty-height), 1fr); }
+.with-preview.with-touch { grid-template-rows: minmax(var(--empty-height), 1fr) auto; min-height: min-content; }
 .with-preview.with-menu { grid-template-rows: minmax(var(--empty-height), 1fr) auto; min-height: min-content; }
-.menu-controls { display: grid; gap: var(--gap-sm); padding: var(--gap-sm); min-width: 0; }
+.preview-pane { position: relative; display: grid; min-height: 0; min-width: 0; }
+.game-view {
+	position: relative;
+	min-height: 0;
+	overflow: hidden;
+	background: #0a0a0a;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+	touch-action: none;
+	user-select: none;
+}
+.game-view.screen-off { background: var(--world-screen-off); border-color: var(--world-screen-off); }
+.game-view.controllable { cursor: crosshair; }
+.game-view.captured { cursor: none; border-color: var(--accent-dim); }
+.game-view img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.preview-placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); font-size: 13px; }
+.preview-readouts { position: absolute; inset-block-start: 8px; inset-inline-start: 8px; pointer-events: none; }
+.preview-message {
+	position: absolute;
+	inset: 44px 10px auto;
+	justify-self: center;
+	padding: 3px 10px;
+	border-radius: 3px;
+	background: #141414d9;
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	font-size: 11.5px;
+	text-align: center;
+	pointer-events: none;
+}
+.preview-message.error { border-color: color-mix(in srgb, var(--error) 55%, transparent); color: var(--error); }
+.cursor-toggle {
+	position: absolute;
+	inset-block-start: 8px;
+	justify-self: center;
+	align-self: start;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 28px;
+	padding: 3px 14px;
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+	border-radius: 999px;
+	background: #161616dc;
+	backdrop-filter: blur(6px);
+	color: var(--white);
+	font-size: 11.5px;
+	box-shadow: 0 4px 14px rgb(0 0 0 / 50%);
+}
+.cursor-toggle:hover:not(:disabled) {
+	background: #242424f0;
+	border-color: var(--accent-dim);
+	color: var(--accent);
+}
+.cursor-toggle.is-captured {
+	background: #282616e6;
+	border-color: var(--accent-dim);
+	color: var(--accent);
+}
+.cursor-toggle.is-captured:hover {
+	background: #38351cf2;
+	border-color: var(--accent);
+	color: var(--white);
+}
+@media (any-pointer: coarse) and (not (any-pointer: fine)) {
+	.cursor-toggle.capture-toggle { display: none; }
+}
+
+/* Tactile Obsidian Keycaps (Keys Panel & Menu Controls) */
+.keycap-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-height: 36px;
+	min-width: 0;
+	padding: 4px 8px;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-bottom: 2px solid #101010;
+	border-radius: 4px;
+	background: #212121;
+	color: var(--text);
+	font-size: 12px;
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%);
+}
+.keycap-btn :deep(svg) { width: 13px; height: 13px; color: var(--muted); flex: none; }
+.keycap-btn:hover:not(:disabled) {
+	background: #2c2c2c;
+	border-color: var(--muted);
+	border-bottom-color: #101010;
+	color: var(--white);
+}
+.keycap-btn:hover:not(:disabled) :deep(svg) { color: var(--white); }
+.keycap-btn:active:not(:disabled),
+.keycap-btn.held,
+.keycap-btn[aria-pressed='true'] {
+	background: color-mix(in srgb, var(--accent) 16%, #1e1d12);
+	border-color: var(--accent);
+	color: var(--accent);
+	box-shadow: inset 0 1px 3px rgb(0 0 0 / 45%);
+}
+.keycap-btn.held :deep(svg),
+.keycap-btn[aria-pressed='true'] :deep(svg) { color: var(--accent); }
+
+/* Menu Controls Surface */
+.menu-controls {
+	display: grid;
+	gap: 8px;
+	padding: 10px;
+	min-width: 0;
+	background: #151515;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+}
+.menu-notice { text-align: center; padding: 6px 4px; font-size: 12px; }
 .menu-pad {
 	display: grid;
 	align-content: center;
 	justify-items: center;
-	gap: var(--gap-xs);
+	gap: 4px;
 	min-height: var(--touch-stick-size);
-	border: 1px solid var(--touch-edge);
-	border-radius: var(--touch-key-radius);
-	background: var(--touch-deck);
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 8px;
+	background: #101010;
+	box-shadow: inset 0 2px 10px rgb(0 0 0 / 50%);
 	color: var(--text);
+	font-size: 13px;
 	cursor: grab;
 	user-select: none;
 }
-.menu-pad:active { cursor: grabbing; }
-.menu-pad small { color: var(--muted); }
-.menu-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap-xs); margin: 0; }
-.menu-buttons > button { min-width: 0; padding-inline: var(--gap-xs); font-size: var(--control-label-size); }
+.menu-pad :deep(svg) { width: 18px; height: 18px; color: var(--muted); }
+.menu-pad:hover { border-color: var(--muted); }
+.menu-pad:active { cursor: grabbing; border-color: var(--accent-dim); }
+.menu-pad small { color: var(--muted); font-size: 11px; }
+.menu-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin: 0; }
+.menu-buttons > button { min-width: 0; min-height: 34px; padding-inline: 4px; font-size: 11.5px; }
 .menu-mouse-button { touch-action: none; }
-.menu-surfaces { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-xs); }
+.menu-surfaces { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .menu-surfaces.with-keys { grid-template-columns: var(--menu-shortcut-width) minmax(0, 1fr); }
-.menu-shortcuts { position: relative; display: grid; grid-template-rows: repeat(6, minmax(var(--menu-shortcut-height), 1fr)); gap: var(--gap-xs); }
+.menu-shortcuts { position: relative; display: grid; grid-template-rows: repeat(6, minmax(var(--menu-shortcut-height), 1fr)); gap: 4px; }
 .menu-shortcuts > button { min-width: 0; min-height: var(--menu-shortcut-height); padding: 0; font: var(--font-small); }
 .menu-shortcuts > .shift-key { touch-action: none; }
 .with-keys > .menu-buttons { grid-column: 2; }
 .menu-keyboard-input { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.menu-buttons > button[aria-pressed='true'], .menu-shortcuts > button[aria-pressed='true'] { background: var(--button-active); color: var(--accent); }
 .menu-hit-area { position: absolute; inset: 0; cursor: none; }
 .menu-hit-area:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .menu-cursor-area { position: absolute; pointer-events: none; }
@@ -1010,13 +1375,50 @@ onUnmounted(() => {
 	.with-preview.with-menu { grid-template-columns: minmax(0, 1fr) var(--touch-actions-width); grid-template-rows: minmax(var(--empty-height), 1fr); }
 	.menu-controls { align-self: end; }
 }
-.streaming-menu { touch-action: pan-y pinch-zoom; overscroll-behavior: contain; }
-.with-preview { flex: 1; grid-template-rows: minmax(var(--empty-height), 1fr); }
-.with-preview.with-touch { grid-template-rows: minmax(var(--empty-height), 1fr) auto; min-height: min-content; }
-.preview-pane { position: relative; display: grid; min-height: 0; min-width: 0; }
-.preview-message { position: absolute; inset: calc(var(--world-touch) + var(--gap-sm)) var(--gap-sm) auto; text-align: center; pointer-events: none; }
-.cursor-toggle { position: absolute; inset-block-start: var(--gap-sm); justify-self: center; align-self: start; }
-.input-pane { display: grid; align-content: start; gap: var(--gap-xs); padding: var(--gap-sm); min-width: 0; }
+
+/* Desktop Keys Panel */
+.input-pane { display: grid; align-content: start; gap: 10px; padding: 10px; min-width: 0; }
+.input-pane.keys-panel {
+	background: #151515;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+	padding: 12px;
+	gap: 12px;
+}
+.keys-panel .control-status-hint {
+	padding: 6px 8px;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 55%, var(--line));
+	border-radius: 3px;
+	background: #1c1b14;
+	color: var(--accent);
+	font-size: 11px;
+}
+.control-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.control-groups h2 {
+	margin-bottom: 6px;
+	color: var(--muted);
+	font-size: 10.5px;
+	letter-spacing: .06em;
+	text-transform: uppercase;
+}
+.direction-pad, .action-pad { display: grid; gap: 5px; }
+.keys-panel .action-pad {
+	padding-top: 10px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+.action-pad { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.direction-pad { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.forward { grid-column: 2; }
+.left { grid-column: 1; grid-row: 2; }
+.back { grid-column: 2; grid-row: 2; }
+.right { grid-column: 3; grid-row: 2; }
+.action-pad > button { grid-column: span 2; }
+.action-pad > .attack, .action-pad > .use { grid-column: span 3; }
+.direction-pad > button, .action-pad > button { padding-inline: 4px; }
+.keys-panel .action-pad > button { font-size: 11.5px; }
+.hold-button { touch-action: none; user-select: none; }
+
+/* Touch Controls (Obsidian Gamepad) */
 .with-touch .input-pane {
 	grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
 	grid-template-rows: auto;
@@ -1025,14 +1427,18 @@ onUnmounted(() => {
 	padding: var(--gap-sm);
 	min-block-size: calc(var(--touch-actions-height) + 2 * var(--gap-sm));
 }
-.with-touch .input-pane > p {
+.with-touch .input-pane > .control-status-hint {
 	position: absolute;
-	inset-block-start: var(--gap-sm);
-	inset-inline: var(--gap-sm);
+	inset-block-start: 8px;
+	inset-inline: 8px;
 	justify-self: center;
-	padding: var(--gap-xs) var(--gap-sm);
+	padding: 4px 10px;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 65%, var(--line));
+	border-radius: 3px;
+	background: #151515eb;
+	color: var(--accent);
+	font-size: 11.5px;
 	text-align: center;
-	background: var(--dark-panel);
 	pointer-events: none;
 	z-index: 1;
 }
@@ -1043,37 +1449,42 @@ onUnmounted(() => {
 	justify-self: center;
 	width: min(100%, var(--touch-stick-size));
 	aspect-ratio: 1;
-	border: 1px solid var(--touch-edge);
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
 	border-radius: 50%;
-	background: var(--input);
-	box-shadow: inset 0 0 0 var(--gap-xs) var(--touch-deck);
+	background: #111111;
+	box-shadow: inset 0 0 0 4px #181818, 0 4px 16px rgb(0 0 0 / 45%);
 	touch-action: none;
 	user-select: none;
 }
 .stick-mark {
 	position: absolute;
-	width: var(--gap-sm);
+	width: 7px;
 	aspect-ratio: 1;
-	border-top: 2px solid var(--touch-edge);
-	border-left: 2px solid var(--touch-edge);
+	border-top: 2px solid color-mix(in srgb, var(--muted) 45%, transparent);
+	border-left: 2px solid color-mix(in srgb, var(--muted) 45%, transparent);
 	pointer-events: none;
 }
-.stick-mark.north { top: var(--gap-sm); transform: rotate(45deg); }
-.stick-mark.east { right: var(--gap-sm); transform: rotate(135deg); }
-.stick-mark.south { bottom: var(--gap-sm); transform: rotate(225deg); }
-.stick-mark.west { left: var(--gap-sm); transform: rotate(315deg); }
+.stick-mark.north { top: 10px; transform: rotate(45deg); }
+.stick-mark.east { right: 10px; transform: rotate(135deg); }
+.stick-mark.south { bottom: 10px; transform: rotate(225deg); }
+.stick-mark.west { left: 10px; transform: rotate(315deg); }
 .stick-thumb {
 	z-index: 1;
-	width: 48%;
+	width: 46%;
 	aspect-ratio: 1;
-	border: 1px solid var(--touch-edge);
+	border: 1px solid #555;
 	border-radius: 50%;
-	background: var(--touch-key);
-	box-shadow: inset 0 var(--radius-sm) var(--button-light), 0 var(--radius-sm) var(--input);
+	background: radial-gradient(circle at 35% 30%, #343434, #1e1e1e);
+	box-shadow: 0 3px 10px rgb(0 0 0 / 60%), inset 0 1px 0 rgb(255 255 255 / 12%);
 	pointer-events: none;
 }
-.move-stick.active .stick-thumb { background: var(--button-active); border-color: var(--accent); }
+.move-stick.active { border-color: var(--accent-dim); }
+.move-stick.active .stick-thumb {
+	background: radial-gradient(circle at 35% 30%, #4b4728, #282616);
+	border-color: var(--accent);
+}
 .move-stick[aria-disabled='true'] { opacity: .5; }
+
 .action-pad.touch-actions {
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
 	grid-template-rows: repeat(2, minmax(var(--touch-key-size), auto)) minmax(var(--touch-key-min), auto);
@@ -1084,23 +1495,38 @@ onUnmounted(() => {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	gap: var(--gap-xs);
+	gap: 5px;
 	min-width: 0;
 	padding: var(--gap-xs);
-	border: 1px solid var(--touch-edge);
-	border-radius: var(--touch-key-radius);
-	background: var(--touch-key);
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+	border-radius: 10px;
+	background: #1f1f1f;
+	box-shadow: 0 2px 8px rgb(0 0 0 / 35%), inset 0 1px 0 rgb(255 255 255 / 6%);
 	color: var(--text);
-	font-size: var(--control-label-size);
+	font-size: 12.5px;
 }
+.touch-actions > button :deep(svg) { width: 16px; height: 16px; color: var(--muted); }
 .touch-actions > button:disabled { opacity: .5; }
-.touch-actions > .jump { grid-area: jump; flex-direction: column; background: var(--touch-jump); font-weight: bold; }
-.touch-actions > .jump :deep(svg) { width: var(--touch-jump-icon); height: var(--touch-jump-icon); }
+.touch-actions > .jump {
+	grid-area: jump;
+	flex-direction: column;
+	background: #1d3620;
+	border-color: #3a6a40;
+	color: #dcf8de;
+	font-weight: bold;
+}
+.touch-actions > .jump :deep(svg) { width: var(--touch-jump-icon); height: var(--touch-jump-icon); color: var(--online); }
 .touch-actions > .attack { grid-area: attack; }
 .touch-actions > .use { grid-area: use; }
-.touch-actions > .sprint { grid-area: sprint; background: var(--touch-deck); }
-.touch-actions > .sneak { grid-area: sneak; background: var(--touch-deck); }
+.touch-actions > .sprint { grid-area: sprint; background: #161616; color: var(--muted); border-color: color-mix(in srgb, var(--line) 75%, transparent); }
+.touch-actions > .sneak { grid-area: sneak; background: #161616; color: var(--muted); border-color: color-mix(in srgb, var(--line) 75%, transparent); }
 .touch-actions > .attack, .touch-actions > .use { flex-wrap: wrap; align-content: center; }
+.touch-actions > button.held {
+	background: color-mix(in srgb, var(--accent) 20%, #201e12);
+	border-color: var(--accent);
+	color: var(--accent);
+}
+.touch-actions > button.held :deep(svg) { color: var(--accent); }
 
 @container (min-width: 520px) {
 	.with-preview.with-touch:not(.portrait-touch) {
@@ -1120,6 +1546,7 @@ onUnmounted(() => {
 		background: transparent;
 		pointer-events: none;
 	}
+	.with-touch:not(.portrait-touch) .input-pane > .control-status-hint { inset-block-start: 44px; }
 	.with-touch:not(.portrait-touch) .move-stick { grid-area: 1 / 1; align-self: end; pointer-events: auto; }
 	.with-touch:not(.portrait-touch) .action-pad { grid-area: 1 / 3; pointer-events: auto; }
 }
@@ -1157,7 +1584,7 @@ onUnmounted(() => {
 	z-index: 2;
 	padding: 0;
 	border: 1px dashed var(--accent);
-	border-radius: var(--touch-key-radius);
+	border-radius: 10px;
 	background: transparent;
 	cursor: move;
 	touch-action: none;
@@ -1171,7 +1598,7 @@ onUnmounted(() => {
 	place-items: center;
 	width: var(--touch-edit-handle);
 	height: var(--touch-edit-handle);
-	border-radius: var(--touch-key-radius) 0 var(--touch-key-radius) 0;
+	border-radius: 8px 0 8px 0;
 	background: var(--accent);
 	color: var(--input);
 	cursor: nwse-resize;
@@ -1180,25 +1607,4 @@ onUnmounted(() => {
 @container (min-width: 720px) {
 	.with-preview.with-panel { grid-template-columns: minmax(0, 1fr) var(--world-panel-width); }
 }
-.game-view { position: relative; min-height: 0; overflow: hidden; background: var(--input); border: var(--control-border); touch-action: none; user-select: none; }
-.game-view.screen-off { background: var(--world-screen-off); border-color: var(--world-screen-off); }
-.game-view.controllable { cursor: crosshair; }
-.game-view.captured { cursor: none; }
-.preview-readouts { position: absolute; inset-block-start: var(--gap-xs); inset-inline-start: var(--gap-xs); pointer-events: none; }
-.game-view img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
-.preview-placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); }
-.control-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
-.control-groups h2 { margin-bottom: var(--gap-xs); color: var(--muted); font-size: var(--control-label-size); }
-.direction-pad, .action-pad { display: grid; gap: var(--gap-xs); }
-.action-pad { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.direction-pad { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.forward { grid-column: 2; }
-.left { grid-column: 1; grid-row: 2; }
-.back { grid-column: 2; grid-row: 2; }
-.right { grid-column: 3; grid-row: 2; }
-.action-pad > button { grid-column: span 2; }
-.action-pad > .attack, .action-pad > .use { grid-column: span 3; }
-.direction-pad > button, .action-pad > button { padding-inline: var(--gap-xs); }
-.hold-button { touch-action: none; user-select: none; }
-.hold-button.held, .touch-actions > button.held { background: var(--button-active); color: var(--accent); border-color: var(--accent); }
 </style>

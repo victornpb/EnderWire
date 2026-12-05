@@ -280,7 +280,7 @@
 		</div>
 		</div>
 		<div class="chat-dock" :class="{ 'with-pip': pipDocked }">
-			<ChatDock v-if="dockExpanded" ref="chat-dock" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canAct" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="ui.message = $event" @send="sendMessage" />
+			<ChatDock v-if="dockExpanded" ref="chat-dock" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canAct" :can-pip="ui.state.protocolVersion >= 6 && ui.tab !== 'control'" :pip="ui.pip" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="ui.message = $event" @send="sendMessage" @toggle-pip="togglePip" />
 			<div v-show="pipDocked" id="pip-dock" class="pip-dock"></div>
 		</div>
 		<div v-if="ui.tab !== 'chat' && !compactControl && !dockExpanded && ui.chatFilters.chat" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in ui.chatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>

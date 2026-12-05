@@ -1,7 +1,7 @@
 <template>
 	<section class="dock-chat" :class="{ right: position === 'right', dragging: drag.pointer !== null }" aria-label="Docked chat" data-local-keys>
 		<div class="dock-resize" role="separator" tabindex="0" aria-label="Resize chat" :aria-orientation="orientation" :aria-valuenow="size" aria-valuemin="10" aria-valuemax="60" @pointerdown="beginResize" @pointermove="resize" @pointerup="endResize" @pointercancel="endResize" @lostpointercapture="endResize" @keydown.stop="resizeKey"></div>
-		<header class="dock-heading"><strong>Chat</strong><label class="sr-only" for="chat-position">Chat position</label><select id="chat-position" class="dock-select" :value="dock.position" title="Portrait windows always dock chat at the bottom." @change="$emit('change', 'position', $event.target.value)"><option value="auto">Auto</option><option value="bottom">Bottom</option><option value="right">Right</option></select><ChatFilters :filters="filters" :prefer-top="position === 'bottom'" @filter="(...args) => $emit('filter', ...args)" /><button class="dock-icon-btn" type="button" aria-label="Open full chat" title="Open full chat" @click="$emit('full')"><UiIcon name="expand-screen" /></button><button class="dock-icon-btn dock-collapse-btn" type="button" aria-label="Collapse chat" title="Collapse chat" @click="$emit('change', 'collapsed', true)"><UiIcon name="collapse" /></button></header>
+		<header class="dock-heading"><strong>Chat</strong><button v-if="canPip" class="dock-pip-btn" :class="{ active: pip }" type="button" aria-label="Toggle picture-in-picture" :aria-pressed="pip" :title="pip ? 'Hide picture-in-picture' : 'Show picture-in-picture'" @click="$emit('toggle-pip')"><UiIcon name="pip" /><span>PiP</span></button><label class="sr-only" for="chat-position">Chat position</label><select id="chat-position" class="dock-select" :value="dock.position" title="Portrait windows always dock chat at the bottom." @change="$emit('change', 'position', $event.target.value)"><option value="auto">Auto</option><option value="bottom">Bottom</option><option value="right">Right</option></select><ChatFilters :filters="filters" :prefer-top="position === 'bottom'" @filter="(...args) => $emit('filter', ...args)" /><button class="dock-icon-btn" type="button" aria-label="Open full chat" title="Open full chat" @click="$emit('full')"><UiIcon name="expand-screen" /></button><button class="dock-icon-btn dock-collapse-btn" type="button" aria-label="Collapse chat" title="Collapse chat" @click="$emit('change', 'collapsed', true)"><UiIcon name="collapse" /></button></header>
 		<div class="dock-content">
 			<ChatLog :messages="messages" :filters="filters" compact />
 			<form class="composer dock-composer" @submit.prevent="$emit('send')">
@@ -19,8 +19,8 @@ import { computed, reactive, useTemplateRef } from 'vue';
 import ChatLog from './ChatLog.vue';
 import ChatFilters from './ChatFilters.vue';
 import UiIcon from './UiIcon.vue';
-const props = defineProps({ position: { type: String, required: true }, dock: { type: Object, required: true }, messages: { type: Array, required: true }, filters: { type: Object, required: true }, message: { type: String, required: true }, enabled: Boolean });
-const emit = defineEmits(['change', 'resize', 'save', 'full', 'filter', 'message', 'send']);
+const props = defineProps({ position: { type: String, required: true }, dock: { type: Object, required: true }, messages: { type: Array, required: true }, filters: { type: Object, required: true }, message: { type: String, required: true }, enabled: Boolean, canPip: Boolean, pip: Boolean });
+const emit = defineEmits(['change', 'resize', 'save', 'full', 'filter', 'message', 'send', 'toggle-pip']);
 const messageInput = useTemplateRef('message-input');
 const drag = reactive({ pointer: null });
 const size = computed(() => props.dock[props.position]);
@@ -54,6 +54,7 @@ defineExpose({ focusMessage });
 	padding: var(--dock-grip) 0 0 0;
 	overflow: hidden;
 	background: #141414;
+	container-type: inline-size;
 }
 .dock-chat.right {
 	padding: 0 0 0 var(--dock-grip);
@@ -138,6 +139,46 @@ defineExpose({ focusMessage });
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+.dock-pip-btn {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	height: 24px;
+	min-height: 24px;
+	margin-right: 14px;
+	padding: 0 7px;
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	border-radius: 3px;
+	background: #121212;
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 1;
+	white-space: nowrap;
+	flex: none;
+}
+.dock-pip-btn::after {
+	content: '';
+	position: absolute;
+	right: -10px;
+	top: 4px;
+	bottom: 4px;
+	width: 1px;
+	background: color-mix(in srgb, var(--line) 65%, transparent);
+	pointer-events: none;
+}
+.dock-pip-btn :deep(svg) { width: 13px; height: 13px; flex: none; }
+.dock-pip-btn:hover {
+	background: var(--market-hover);
+	border-color: var(--muted);
+	color: var(--white);
+}
+.dock-pip-btn.active {
+	background: color-mix(in srgb, var(--accent) 14%, #181818);
+	border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+	color: var(--accent);
+}
 .dock-select {
 	appearance: none;
 	-webkit-appearance: none;
@@ -185,12 +226,21 @@ defineExpose({ focusMessage });
 	height: 24px;
 	min-height: 24px;
 }
-.right .dock-select { height: 26px; min-height: 26px; }
+.right .dock-select,
+.right .dock-pip-btn { height: 26px; min-height: 26px; }
 .right .dock-icon-btn,
 .right .dock-heading :deep(.chat-filter-trigger) {
 	width: 26px;
 	height: 26px;
 	min-height: 26px;
+}
+@container (max-width: 265px) {
+	.dock-heading { padding-inline: 6px; gap: 3px; }
+	.dock-pip-btn { margin-right: 8px; padding: 0 5px; gap: 3px; font-size: 10px; }
+	.dock-pip-btn::after { right: -6px; }
+	.dock-select { padding: 0 14px 0 5px; background-position: right 3px center; }
+	.dock-icon-btn,
+	.dock-heading :deep(.chat-filter-trigger) { width: 22px; height: 22px; min-height: 22px; }
 }
 .dock-collapse-btn :deep(svg) { transform: rotate(180deg); }
 .right .dock-collapse-btn :deep(svg) { transform: rotate(90deg); }

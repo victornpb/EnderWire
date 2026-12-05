@@ -51,6 +51,8 @@ export async function inspectAuction({ remote, timing, signal, paceMenu }) {
 		}
 		await press(state, personalChest(state.screen));
 		state = await waitFor(next => firstOwnPage(next.screen), 'Personal auction listings did not open on the first page');
+		// Keep the dialog open after the state transition settles so the server has the configured visible-menu dwell time.
+		await paceMenu();
 	}
 	const listings = [];
 	let empty = 0;
@@ -154,6 +156,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	let full = false;
 	let waitingForSlots = false;
 	let refreshAfterPurchase = false;
+	let purchasesSinceScan = 0;
 	let active = null;
 	let purchasedDirective = null;
 	let step = null;
@@ -171,6 +174,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	function unfilledAllocations() {
 		return directives.reduce((sum, item) => sum + (item.enabled && item.phase !== 'complete' ? unfilledAllocation(item) : 0), 0);
 	}
+	function soldSlots() { return ledger.listings.filter(item => item.sold).length; }
 	function finishStep(status = step?.kind === 'wait-slot' || (step?.kind === 'listing-batch' && !step.progress?.current)
 		? 'skipped' : 'completed') {
 		if (!step) return;
@@ -239,6 +243,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			const match = candidate && (equivalent.length === 1 || equivalent.every(item => sameAuctionItem(item, candidate)) || sameItems) ? candidate : null;
 			if (match) {
 				match.sold = true;
+				purchasesSinceScan++;
 			}
 			const owners = match
 				? directives.filter(item => sameAuctionItem(match, item.target))
@@ -315,13 +320,15 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			const next = (recoverCarried && pending.find(item => sameAuctionItem(state.screen.carried, item.target)))
 				|| pending.find(item => !item.remaining && item.form.autoCollect)
 				|| (room && (pending.find(ownsRoom) || pending.find(canBorrow)));
-			if (!recoverCarried && (manualRefresh || refreshAfterPurchase || settings.inspect && (!scanned || (waitingForSlots && next?.remaining)))) {
+			const purchaseRefreshReady = refreshAfterPurchase && pending[0] && purchasesSinceScan >= relistThreshold(pending[0]);
+			if (!recoverCarried && (manualRefresh || purchaseRefreshReady || settings.inspect && (!scanned || (waitingForSlots && next?.remaining)))) {
 				advanceStep(next ?? pending[0], 'inspect');
 				progress('checking-auction');
 				const snapshot = await inspectAuction({ remote, timing, signal, paceMenu: paceAuctionMenu });
 				ledger.listings = snapshot.listings;
 				ledger.cursor = snapshot.cursor;
 				auctionEmpty = snapshot.empty;
+				purchasesSinceScan = 0;
 				scanned = true;
 				full = false;
 				waitingForSlots = false;

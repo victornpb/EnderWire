@@ -316,7 +316,7 @@ for (const [name, relistThreshold, expected] of [['default', null, 2], ['custom'
 		await waitFor(() => status().phase === 'full' && status().listed === 4);
 		for (let sales = 1; sales < expected; sales++) {
 			game.purchase('Deepslate', '45K');
-			await waitFor(() => status().phase === 'waiting-slots' && status().auction.used === 4 - sales);
+			await waitFor(() => status().phase === 'waiting-slots' && status().auction.used === 4 && status().auction.uncertain === sales);
 			assert.equal(status().listed, 4);
 		}
 		// A single prepared stack forces the refill to continue across hotbar batches.
@@ -507,7 +507,7 @@ test('Your Items uses the inventory menu delay after opening, paging, and closin
 	await waitFor(() => game.server.sell.snapshot().phase === 'full');
 	const actions = game.calls.filter(call => call.path === '/action');
 	assert.deepEqual(actions.slice(0, 5).map(call => call.body.text || call.body.action), ['ah', 'container-input', 'container-input', 'close-screen', 'close-screen']);
-	assert.deepEqual(countdowns.map(({ kind, durationMs }) => [kind, durationMs]), Array.from({ length: 5 }, () => ['menu', 50]));
+	assert.deepEqual(countdowns.map(({ kind, durationMs }) => [kind, durationMs]), Array.from({ length: 6 }, () => ['menu', 50]));
 	for (let index = 0; index < 5; index++) assert.ok(actions[index + 1].at - actions[index].at >= 45);
 });
 

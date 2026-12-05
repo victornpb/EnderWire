@@ -17,7 +17,7 @@ export function createLiveTransport({ baseUrl, password, onState, onJournal = ()
 	let resolveReady;
 	let rejectReady;
 	const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
-	const deadline = setTimeout(() => { rejectReady(new Error('Timed out connecting to the push bridge. Load the updated mod.')); }, 6000);
+	const deadline = setTimeout(() => { rejectReady(new Error('Bridge disconnected. Make sure the mod is loaded and running in Minecraft, then run /enderwire status in chat.')); }, 6000);
 	function connect() {
 		if (closed) return;
 		const snapshots = new Map();

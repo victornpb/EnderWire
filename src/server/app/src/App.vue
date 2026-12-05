@@ -149,29 +149,35 @@
 				</template>
 				<template v-else-if="boardView">
 					<div class="view-actions">
-						<template v-if="containerOpen"><h1>{{ ui.state.screen.title }}</h1><button class="game-button" :disabled="!canHoldInput" @click="closeMenu"><UiIcon name="close" />Close menu</button></template>
-						<template v-else><h1>Inventory</h1><button v-if="inventoryOpen" class="game-button" :disabled="!canHoldInput" @click="closeMenu"><UiIcon name="close" />Close inventory</button><button v-else class="game-button" :disabled="!canAct" @click="act('open-inventory')"><UiIcon name="inventory" />Open inventory</button></template>
+						<template v-if="containerOpen"><h1>{{ containerTitle }}</h1><button class="inv-btn" :disabled="!canHoldInput" @click="closeMenu"><UiIcon name="close" /><span>Close menu</span></button></template>
+						<template v-else><h1>Inventory</h1><button v-if="inventoryOpen" class="inv-btn" :disabled="!canHoldInput" @click="closeMenu"><UiIcon name="close" /><span>Close inventory</span></button><button v-else class="inv-btn inv-btn-positive" :disabled="!canAct" @click="act('open-inventory')"><UiIcon name="inventory" /><span>Open inventory</span></button></template>
 					</div>
-					<div class="feedback-slot">
-						<div class="interaction-feedback" :class="{ visible: onDonutSmp && auctionPage(ui.state.screen) !== null }" role="status"><span>Auction page detected. View the listings as a table on DonutSMP.</span><button class="game-button compact-button" @click="openDonutTab('buy')">View as table</button></div>
-						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'disconnected' }" role="status" aria-label="Inventory interaction status"><span>Interaction unavailable: reconnect to the client first.</span></div>
-						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'running' }" role="status" aria-label="Inventory interaction status"><span>Interaction unavailable while an automated task is running.</span><button class="game-button compact-button stop-button" @click="stop">Stop</button></div>
-						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'disabled' }" role="status" aria-label="Inventory interaction status"><span>Controls are disabled. Enable controls to interact with items.</span><button class="game-button compact-button" :disabled="ui.busy" @click="enable">Enable controls</button></div>
-						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'outdated' }" role="status" aria-label="Inventory interaction status"><span>Update the mod to use Interact mode.</span></div>
-						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'closed' }" role="status" aria-label="Inventory interaction status">Inventory is closed.</div>
-						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'busy' }" role="status" aria-label="Inventory interaction status"><span>Waiting for the current action to finish.</span></div>
-						<div class="interaction-feedback ready" :class="{ visible: ui.mode !== 'inspect' && inventoryOpen && !interactionBlock }" role="status" aria-label="Inventory interaction status">Inventory is open and ready.</div>
+					<div class="feedback-slot" :class="{ 'auto-collapse': containerOpen || ui.mode === 'inspect' }">
+						<div class="interaction-feedback" :class="{ visible: onDonutSmp && auctionPage(ui.state.screen) !== null }" role="status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Auction page detected. View the listings as a table on DonutSMP.</span><button class="inv-btn inv-btn-sm inv-btn-accent" @click="openDonutTab('buy')">View as table</button></div>
+						<div class="interaction-feedback is-error" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'disconnected' }" role="status" aria-label="Inventory interaction status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Interaction unavailable: reconnect to the client first.</span></div>
+						<div class="interaction-feedback is-error" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'running' }" role="status" aria-label="Inventory interaction status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Interaction unavailable while an automated task is running.</span><button class="inv-btn inv-btn-sm inv-btn-danger" @click="stop">Stop</button></div>
+						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'disabled' }" role="status" aria-label="Inventory interaction status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Controls are disabled. Enable controls to interact with items.</span><button class="inv-btn inv-btn-sm inv-btn-positive" :disabled="ui.busy" @click="enable">Enable controls</button></div>
+						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'outdated' }" role="status" aria-label="Inventory interaction status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Update the mod to use Interact mode.</span></div>
+						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'closed' }" role="status" aria-label="Inventory interaction status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Inventory is closed.</span></div>
+						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'busy' }" role="status" aria-label="Inventory interaction status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Waiting for the current action to finish.</span></div>
+						<div class="interaction-feedback ready" :class="{ visible: ui.mode !== 'inspect' && inventoryOpen && !interactionBlock }" role="status" aria-label="Inventory interaction status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Inventory is open and ready.</span></div>
 					</div>
-					<section v-if="containerOpen" class="game-panel container-panel">
+					<section v-if="containerOpen" class="game-panel board-panel container-panel">
 						<SlotGrid v-if="containerSlots.length" :items="containerSlots" :icons="icons" label="Container slots" :selected="selectedSlot" layout @select="selectItem" @activate="activateItem" @secondary="rightClickItem" :native="ui.mode === 'interact'" :tooltips="!ui.state.screen?.carried.count && !ui.gesture" :dragged="draggedSlots" @gesture="beginGesture" />
-						<div v-if="ui.state.screen.buttons.length" class="menu-buttons"><button v-for="button in ui.state.screen.buttons" :key="button.id" class="game-button" :disabled="!canAct || !button.active" @click="act('press-button', { button: button.id, label: button.label })">{{ button.label }}</button></div>
+						<div v-if="ui.state.screen.buttons.length" class="menu-buttons"><button v-for="button in ui.state.screen.buttons" :key="button.id" class="inv-btn" :disabled="!canAct || !button.active" @click="act('press-button', { button: button.id, label: button.label })">{{ button.label }}</button></div>
 						<h2 class="inventory-label">Inventory</h2>
 						<SlotGrid v-if="playerSlots.length" :items="playerSlots" :icons="icons" label="Player inventory slots" :selected="selectedSlot" :equipped-index="ui.state.player.selectedSlot" layout @select="selectItem" @activate="activateItem" @secondary="rightClickItem" :native="ui.mode === 'interact'" :tooltips="!ui.state.screen?.carried.count && !ui.gesture" :dragged="draggedSlots" @gesture="beginGesture" />
 					</section>
-					<section v-else class="game-panel inventory-panel" :class="{ 'inventory-closed': !inventoryOpen }">
+					<section v-else class="game-panel board-panel inventory-panel" :class="{ 'inventory-closed': !inventoryOpen }">
 						<InventoryTop :items="ui.state.inventoryTop || []" :icons="icons" :player-name="ui.state.player.name" :selected="selectedSlot" @select="selectItem" @activate="activateItem" @secondary="rightClickItem" :native="ui.mode === 'interact'" :tooltips="!ui.state.screen?.carried.count && !ui.gesture" :dragged="draggedSlots" @gesture="beginGesture" />
 						<div class="inventory-slots"><h2>Inventory</h2><SlotGrid :items="backpack" :icons="icons" label="Backpack" :selected="selectedSlot" @select="selectItem" @activate="activateItem" @secondary="rightClickItem" :native="ui.mode === 'interact'" :tooltips="!ui.state.screen?.carried.count && !ui.gesture" :dragged="draggedSlots" @gesture="beginGesture" /><div class="hotbar-row"><SlotGrid :items="hotbar" :icons="icons" label="Hotbar" :selected="selectedSlot" :equipped-index="ui.state.player.selectedSlot" hotbar @select="selectItem" @activate="activateItem" @secondary="rightClickItem" :native="ui.mode === 'interact'" :tooltips="!ui.state.screen?.carried.count && !ui.gesture" :dragged="draggedSlots" @gesture="beginGesture" /></div></div>
 					</section>
+					<div v-if="!ui.guest" class="interaction-bar" role="group" aria-label="Click mode">
+						<button v-for="mode in modes" :key="mode.id" class="mode-btn" :class="{ active: ui.mode === mode.id }" type="button" :aria-pressed="ui.mode === mode.id" :disabled="mode.id === 'interact' && ui.state.protocolVersion < 5" @click="setMode(mode.id)">
+							<UiIcon :name="mode.id" />
+							<span>{{ mode.label }}</span>
+						</button>
+					</div>
 					<p class="board-help"><span v-if="ui.mode === 'interact'">Interact: left/right click, drag stacks, Shift-click, and double-click. Hover a slot and press 1-9 to swap, or Q to drop (Ctrl+Q for a stack).</span><span v-else-if="ui.mode === 'inspect'">Select an item to inspect it. Double-click for a left click; right-click for a right click.</span><span v-else-if="ui.mode === 'left'">Left-click mode: select a source, then a destination to move items.</span><span v-else-if="ui.mode === 'right'">Right-click mode: split a stack or place one item.</span><span v-else>Shift-click mode: transfer a stack between inventories.</span></p>
 				</template>
 				<section v-else-if="ui.tab === 'chat'" class="dark-panel chat-view"><div class="panel-heading"><h1>Live chat</h1><span>Latest 200 entries</span><ChatFilters :filters="ui.chatFilters" @filter="setChatFilter" /></div><ChatLog :messages="ui.journal.entries" :filters="ui.chatFilters" /><form class="composer" @submit.prevent="sendMessage"><label class="sr-only" for="chat-text">Message or slash command</label><input id="chat-text" v-model="ui.message" maxlength="256" placeholder="Message or /command" :disabled="!canAct" autocomplete="off"><button class="game-button" :disabled="!canAct || !ui.message.trim()">Send</button></form></section>
@@ -207,28 +213,38 @@
 				</section>
 			</section>
 			<aside v-if="hasSidebar" class="side-view">
-				<section v-if="ui.selected && boardView" class="item-inspector dark-panel">
-					<div class="panel-heading"><h2>Selected item</h2><button class="text-button" aria-label="Clear selection" @click="ui.selected = null"><UiIcon name="close" /></button></div>
-					<div class="selected-item"><img v-if="icons[ui.selected.iconKey]" :src="icons[ui.selected.iconKey]" alt=""><div><h3 v-if="ui.selected.count > 0">{{ ui.selected.name }}</h3><h3 v-else>Empty slot</h3><p>Count: {{ ui.selected.count }}</p></div></div>
-					<div class="minecraft-tooltip"><TooltipLines :item="ui.selected" /></div>
-					<p v-if="selectionStale" class="error">This slot changed. Select it again before acting.</p>
-					<div v-if="selectedSlot !== undefined" class="item-actions"><button class="game-button" :disabled="!canClick" @click="clickSelected('left')">Left click</button><button class="game-button" :disabled="!canClick" @click="clickSelected('right')">Right click</button><button class="game-button" :disabled="!canClick" @click="clickSelected('quick-move')">Shift click</button><button class="game-button" :disabled="!canClick || !ui.selected.count || !updated" @click="clickSelected('drop-one')">Drop one</button><button class="game-button stop-button" :disabled="!canClick || !ui.selected.count || !updated" @click="ui.confirmDrop = true">Drop stack</button></div>
-					<div v-if="ui.confirmDrop" class="drop-confirm"><p>Drop the entire selected stack?</p><button class="game-button stop-button" :disabled="!canClick" @click="dropStack">Drop {{ ui.selected.count }} items</button><button class="game-button" @click="ui.confirmDrop = false">Cancel</button></div>
-					<div v-if="selectedSlot !== undefined" class="hotbar-swap" role="group" aria-labelledby="hotbar-swap-label">
-						<span id="hotbar-swap-label">Swap with hotbar</span>
-						<div class="swap-slots">
-							<button v-for="slot in 9" :key="slot" class="game-button compact-button" :aria-label="'Swap with hotbar slot ' + slot" :disabled="!canClick || !!interactionBlock" @click="clickSelected('swap', slot - 1)">{{ slot }}</button>
+				<section v-if="ui.selected && boardView" class="item-inspector">
+					<div class="inspector-header"><h2>Selected item</h2><button class="inv-btn inv-btn-icon" type="button" aria-label="Clear selection" @click="ui.selected = null"><UiIcon name="close" /></button></div>
+					<div class="inspector-body">
+						<div class="selected-item">
+							<span class="selected-slot"><img v-if="icons[ui.selected.iconKey]" :src="icons[ui.selected.iconKey]" alt=""></span>
+							<div class="selected-meta"><h3 v-if="ui.selected.count > 0">{{ ui.selected.name }}</h3><h3 v-else>Empty slot</h3><p>Count: {{ ui.selected.count }}</p></div>
+						</div>
+						<div class="minecraft-tooltip"><TooltipLines :item="ui.selected" /></div>
+						<p v-if="selectionStale" class="inspector-stale">This slot changed. Select it again before acting.</p>
+						<div v-if="selectedSlot !== undefined" class="item-actions">
+							<button class="inv-btn" type="button" :disabled="!canClick" @click="clickSelected('left')">Left click</button>
+							<button class="inv-btn" type="button" :disabled="!canClick" @click="clickSelected('right')">Right click</button>
+							<button class="inv-btn" type="button" :disabled="!canClick" @click="clickSelected('quick-move')">Shift click</button>
+							<button class="inv-btn" type="button" :disabled="!canClick || !ui.selected.count || !updated" @click="clickSelected('drop-one')">Drop one</button>
+							<button class="inv-btn inv-btn-danger" type="button" :disabled="!canClick || !ui.selected.count || !updated" @click="ui.confirmDrop = true">Drop stack</button>
+						</div>
+						<div v-if="ui.confirmDrop" class="drop-confirm">
+							<p>Drop the entire selected stack?</p>
+							<div class="drop-confirm-actions">
+								<button class="inv-btn" type="button" @click="ui.confirmDrop = false">Cancel</button>
+								<button class="inv-btn inv-btn-danger" type="button" :disabled="!canClick" @click="dropStack">Drop {{ ui.selected.count }} items</button>
+							</div>
+						</div>
+						<div v-if="selectedSlot !== undefined" class="hotbar-swap" role="group" aria-labelledby="hotbar-swap-label">
+							<span id="hotbar-swap-label">Swap with hotbar</span>
+							<div class="swap-slots">
+								<button v-for="slot in 9" :key="slot" class="swap-slot-btn" :class="{ equipped: ui.state.player?.selectedSlot === slot - 1 }" type="button" :aria-label="'Swap with hotbar slot ' + slot" :disabled="!canClick || !!interactionBlock" @click="clickSelected('swap', slot - 1)">{{ slot }}</button>
+							</div>
 						</div>
 					</div>
 				</section>
-
 			</aside>
-			<div v-if="boardView && !ui.guest" class="interaction-bar" role="group" aria-label="Click mode">
-				<button v-for="mode in modes" :key="mode.id" class="game-button compact-button" :class="{ active: ui.mode === mode.id }" :aria-pressed="ui.mode === mode.id" :disabled="mode.id === 'interact' && ui.state.protocolVersion < 5" @click="setMode(mode.id)">
-					<UiIcon :name="mode.id" />
-					<span>{{ mode.label }}</span>
-				</button>
-			</div>
 		</div>
 		</div>
 		<div class="chat-dock" :class="{ 'with-pip': pipDocked }">
@@ -238,7 +254,7 @@
 		<div v-if="ui.tab !== 'chat' && !compactControl && !dockExpanded && ui.chatFilters.chat" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in ui.chatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>
 		<PlayerHud v-if="ui.state.player && ui.state.protocolVersion >= 7 && !ui.dock.hudCollapsed" :player="ui.state.player" :items="hotbar" :icons="icons" :offhand="offhand" :enabled="canHoldInput && ui.state.screen?.gameplay === true" :status-mode="hudStatusMode" @select="selectHotbar" />
 		<Teleport to="body"><div v-if="boardView && ui.mode === 'interact' && ui.state.screen?.carried.count" class="carried-cursor" :style="{ left: ui.pointerX + 'px', top: ui.pointerY + 'px' }"><img v-if="icons[ui.state.screen.carried.iconKey]" :src="icons[ui.state.screen.carried.iconKey]" alt=""><span>{{ ui.state.screen.carried.count }}</span></div></Teleport>
-		<div class="body-overlay"><div v-if="ui.state.screen?.carried.count && boardView" class="cursor-strip" role="status"><img v-if="icons[ui.state.screen.carried.iconKey]" :src="icons[ui.state.screen.carried.iconKey]" alt=""><strong>On cursor: {{ ui.state.screen.carried.name }} x{{ ui.state.screen.carried.count }}</strong><button class="game-button" :disabled="!canHoldInput" @click="closeMenu">Cancel / close (Esc)</button></div></div>
+		<div class="body-overlay"><div v-if="ui.state.screen?.carried.count && boardView" class="cursor-strip" role="status"><img v-if="icons[ui.state.screen.carried.iconKey]" :src="icons[ui.state.screen.carried.iconKey]" alt=""><strong>On cursor: {{ ui.state.screen.carried.name }} x{{ ui.state.screen.carried.count }}</strong><button class="inv-btn inv-btn-sm" type="button" :disabled="!canHoldInput" @click="closeMenu">Cancel / close (Esc)</button></div></div>
 	</main>
 </template>
 
@@ -482,6 +498,7 @@ let lastPress = { slot: -1, button: -1, time: 0 };
 const boardView = computed(() => ui.tab === 'inventory');
 const inventoryOpen = computed(() => Boolean(ui.state.screen?.interactive && ui.state.screen.inventory));
 const containerOpen = computed(() => Boolean(ui.state.screen?.interactive && !ui.state.screen.inventory));
+const containerTitle = computed(() => String(ui.state.screen?.title || '').replace(/\u00a7[0-9a-fk-or]/gi, '').trim() || 'Container');
 const hasSidebar = computed(() => Boolean(ui.selected && boardView.value));
 const updated = computed(() => ui.state.protocolVersion >= 2);
 const isRunning = computed(() => ui.sell.running || ui.sell.refreshingAuction || ui.orders.run.running || ui.market.run.running || ui.market.watchlistRun.running);
@@ -1238,42 +1255,271 @@ img { image-rendering: pixelated; }
 #mobile-game-settings { order: 3; padding: 8px 10px; border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--panel-gap); align-items: start; }
 .workspace.with-sidebar { grid-template-columns: minmax(0, 1fr) var(--sidebar-width); }
-.workspace.board-workspace { max-width: var(--board-width); margin-inline: auto; }
-.workspace.board-workspace.with-sidebar { max-width: calc(var(--board-width) + var(--sidebar-width) + var(--panel-gap)); }
+.workspace.board-workspace { max-width: 520px; margin-inline: auto; gap: 10px 14px; }
+.workspace.board-workspace.with-sidebar { max-width: calc(520px + var(--sidebar-width) + 14px); }
 .world-page .main-view { min-height: 0; }
 .main-view, .side-view { min-width: 0; display: flex; flex-direction: column; gap: var(--panel-gap); }
+.board-workspace .main-view { gap: 8px; }
 .side-view .dark-panel { padding: var(--gap-sm); }
-.interaction-bar { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--gap-xs); }
-.interaction-bar .game-button { flex-direction: column; justify-content: flex-start; gap: var(--gap-xs); min-width: 0; padding-inline: var(--gap-xs); text-align: center; line-height: 1.2; }
-.interaction-bar .game-button span { max-width: 100%; overflow-wrap: anywhere; }
-/* Stack the messages so the row keeps the same height when feedback changes. */
-.feedback-slot { position: relative; min-height: calc(2 * var(--gap-sm) + 2 * var(--slot-edge) + 1.45em); }
+
+/* Flat Obsidian Inventory Buttons */
+.inv-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 30px;
+	padding: 4px 10px;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 3px;
+	background: #242424;
+	color: var(--text);
+	font-size: 12px;
+	white-space: nowrap;
+}
+.inv-btn :deep(svg) { width: 14px; height: 14px; flex: none; }
+.inv-btn:hover:not(:disabled) { background: #303030; border-color: var(--muted); color: var(--white); }
+.inv-btn-sm { min-height: 24px; padding: 2px 8px; font-size: 11px; }
+.inv-btn-positive { background: #203b23; border-color: #3d6d42; color: #d8f8db; }
+.inv-btn-positive:hover:not(:disabled) { background: #2c5430; border-color: var(--online); color: var(--white); }
+.inv-btn-accent { background: #2d2b18; border-color: var(--accent-dim); color: var(--accent); }
+.inv-btn-accent:hover:not(:disabled) { background: #3d3a1e; border-color: var(--accent); color: var(--white); }
+.inv-btn-danger { background: #3a1a1a; border-color: #7c3535; color: #ffc8c8; }
+.inv-btn-danger:hover:not(:disabled) { background: #5a2020; border-color: var(--error); color: var(--white); }
+.inv-btn-icon { width: 28px; min-height: 28px; padding: 0; background: transparent; border-color: transparent; color: var(--muted); }
+.inv-btn-icon:hover:not(:disabled) { background: var(--market-hover); border-color: transparent; color: var(--white); }
+
+.board-workspace .view-actions { gap: 8px; min-height: 30px; }
+.board-workspace .view-actions h1 { font-size: 17px; color: var(--white); letter-spacing: .01em; }
+
+/* Slim Fixed-Height Status Strip */
+.feedback-slot { position: relative; min-height: 32px; display: flex; align-items: center; }
+.feedback-slot.auto-collapse:not(:has(.visible)) { display: none; }
+.interaction-feedback {
+	display: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	width: 100%;
+	min-height: 32px;
+	padding: 3px 10px;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 55%, var(--line));
+	border-radius: 3px;
+	background: #171717;
+	color: var(--accent);
+	font-size: 11.5px;
+	line-height: 1.25;
+}
 .interaction-feedback.visible { display: flex; }
-.interaction-feedback { display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--gap-sm); padding: var(--gap-sm); border: var(--slot-edge) solid var(--accent-dim); background: var(--dark-panel); color: var(--accent); font-size: var(--control-label-size); }
-.interaction-feedback.ready { color: var(--online); border-color: var(--online); }
+.interaction-feedback.ready {
+	color: var(--online);
+	border-color: color-mix(in srgb, var(--online) 40%, var(--line));
+}
+.interaction-feedback.is-error {
+	color: var(--error);
+	border-color: color-mix(in srgb, var(--error) 45%, var(--line));
+}
+.feedback-text { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.feedback-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: currentColor;
+	flex: none;
+}
+
+/* Segmented Click-Mode Bar */
+.interaction-bar {
+	display: flex;
+	align-items: stretch;
+	gap: 2px;
+	padding: 2px;
+	background: #141414;
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	border-radius: 3px;
+}
+.mode-btn {
+	flex: 1 1 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	min-height: 30px;
+	min-width: 0;
+	padding: 4px 6px;
+	border: 1px solid transparent;
+	border-radius: 2px;
+	background: transparent;
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 1.15;
+	white-space: nowrap;
+}
+.mode-btn :deep(svg) { width: 13px; height: 13px; flex: none; }
+.mode-btn span { overflow: hidden; text-overflow: ellipsis; }
+.mode-btn:hover:not(:disabled):not(.active) { background: var(--market-hover); color: var(--white); }
+.mode-btn.active {
+	background: color-mix(in srgb, var(--accent) 13%, #1e1e1e);
+	border-color: color-mix(in srgb, var(--accent-dim) 70%, transparent);
+	color: var(--accent);
+}
 .compact-button { min-height: 34px; padding: var(--gap-xs) var(--gap-sm); font-size: 13px; }
-.inventory-panel { width: 100%; max-width: var(--board-width); align-self: center; }
-.inventory-panel.inventory-closed { filter: saturate(.5); }
-.inventory-panel.inventory-closed > * { opacity: .5; }
-.container-panel h2, .inventory-panel h2 { margin-bottom: var(--gap-sm); }
-.inventory-label { margin-top: var(--panel-gap); }
-.inventory-panel { padding: var(--gap-xs); }
-.inventory-slots { margin: var(--gap-xs) calc(100% * 8 / 176) var(--gap-sm); }
-.hotbar-row { margin-top: var(--gap-sm); }
-.menu-buttons { display: flex; flex-wrap: wrap; gap: var(--gap-sm); margin-top: var(--gap); }
-.board-help { color: var(--muted); font-size: 12px; max-width: var(--board-width); }
-.cursor-strip { position: absolute; pointer-events: auto; z-index: var(--status-layer); right: var(--gap-sm); bottom: var(--gap-sm); max-width: min(var(--status-width), calc(100vw - 2 * var(--gap-sm))); display: flex; align-items: center; gap: var(--gap-sm); padding: var(--gap-sm); border: var(--control-border); background: var(--input); font-size: var(--control-label-size); flex-wrap: wrap; }
-.cursor-strip img { width: 32px; height: 32px; }
-.selected-item { display: flex; align-items: center; gap: var(--gap); margin-block: var(--gap); }
-.selected-item img { width: 56px; height: 56px; } .selected-item h3 { color: var(--white); } .selected-item p { color: var(--muted); font-size: 12px; }
-.minecraft-tooltip { background: var(--tooltip); border: 2px solid var(--tooltip-border); padding: var(--gap-sm); margin-bottom: var(--gap); white-space: pre-wrap; overflow-wrap: anywhere; text-shadow: 2px 2px #000; }
-.minecraft-tooltip p:empty { min-height: var(--gap); }
-.item-inspector { position: sticky; top: var(--gap); z-index: 1; }
-.item-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap-xs); margin-top: var(--gap-sm); } .item-actions .game-button { padding-inline: var(--gap-xs); font-size: 13px; }
-.hotbar-swap { display: grid; gap: var(--gap-xs); margin-top: var(--gap); font-size: var(--nav-size); }
-.swap-slots { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: var(--gap-xs); }
-.swap-slots .game-button { min-width: 0; padding-inline: 0; }
-.drop-confirm { padding: var(--gap-sm); border: 1px solid var(--error); margin-top: var(--gap-sm); display: grid; gap: var(--gap-sm); }
+
+/* Dark Obsidian Minecraft Board */
+.board-panel {
+	--board: transparent;
+	--slot-bg: #272727;
+	--slot-hover: #363636;
+	--slot-shadow: inset 1px 1px #141414, inset -1px -1px #363636;
+	--slot-label: #7a7a7a;
+	--slot-radius: 2px;
+	--equipped-bg: #1c3a42;
+	--equipped-border: #7ce2f5;
+	--equipped-ring: inset 0 0 0 2px var(--equipped-border);
+	width: 100%;
+	max-width: 520px;
+	align-self: center;
+	background: #1a1a1a;
+	color: var(--text);
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 4px;
+	padding: 12px;
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), 0 4px 16px rgb(0 0 0 / 35%);
+}
+.board-panel :deep(.empty-icon) { filter: invert(.72); opacity: .38; }
+.inventory-panel { padding: 6px; }
+.inventory-panel.inventory-closed { filter: saturate(.45); }
+.inventory-panel.inventory-closed > * { opacity: .55; }
+.container-panel h2, .inventory-panel h2 {
+	margin-bottom: 6px;
+	font-size: 11px;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
+.inventory-label { margin-top: 10px; }
+.inventory-slots { margin: 4px calc(100% * 8 / 176) 8px; }
+.inventory-slots :deep(.slots) { gap: 2px; }
+.hotbar-row { margin-top: 8px; }
+.menu-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.board-help { color: var(--muted); font-size: 11px; line-height: 1.4; max-width: 520px; }
+
+/* Floating Cursor Strip */
+.cursor-strip {
+	position: absolute;
+	pointer-events: auto;
+	z-index: var(--status-layer);
+	right: var(--gap-sm);
+	bottom: var(--gap-sm);
+	max-width: min(var(--status-width), calc(100vw - 2 * var(--gap-sm)));
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 10px;
+	border: 1px solid var(--accent-dim);
+	border-radius: 4px;
+	background: #151515;
+	box-shadow: var(--pip-shadow);
+	font-size: 12px;
+	flex-wrap: wrap;
+}
+.cursor-strip img { width: 26px; height: 26px; }
+.cursor-strip strong { font-weight: normal; color: var(--white); }
+
+/* Item Inspector Card */
+.item-inspector {
+	position: sticky;
+	top: var(--gap-sm);
+	z-index: 1;
+	background: #161616;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+	overflow: hidden;
+}
+.inspector-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 10px 8px 12px;
+	background: #1b1b1b;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.inspector-header h2 { font-size: 13px; color: var(--white); }
+.inspector-body { display: grid; gap: 10px; padding: 12px; }
+.selected-item { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.selected-slot {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 44px;
+	height: 44px;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 3px;
+	background: #242424;
+	box-shadow: inset 0 1px 3px rgb(0 0 0 / 45%);
+}
+.selected-slot img { width: 34px; height: 34px; object-fit: contain; }
+.selected-meta { min-width: 0; display: grid; gap: 2px; }
+.selected-meta h3 { font-size: 13.5px; color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selected-meta p { color: var(--muted); font-size: 11.5px; }
+.minecraft-tooltip {
+	background: var(--tooltip);
+	border: 1px solid var(--tooltip-border);
+	border-radius: 3px;
+	padding: 8px 10px;
+	font-size: 12px;
+	line-height: 1.4;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	text-shadow: 1px 1px #000;
+}
+.minecraft-tooltip p:empty { min-height: 10px; }
+.inspector-stale {
+	padding: 6px 8px;
+	border: 1px solid color-mix(in srgb, var(--error) 45%, transparent);
+	border-radius: 3px;
+	background: #241414;
+	color: var(--error);
+	font-size: 11.5px;
+}
+.item-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.item-actions .inv-btn { min-height: 30px; padding: 4px 6px; font-size: 11.5px; }
+.drop-confirm {
+	padding: 8px 10px;
+	border: 1px solid color-mix(in srgb, var(--error) 50%, var(--line));
+	border-radius: 3px;
+	background: #241515;
+	color: #ffd8d8;
+	font-size: 11.5px;
+	display: grid;
+	gap: 8px;
+}
+.drop-confirm-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.hotbar-swap { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.hotbar-swap > span { color: var(--muted); font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; }
+.swap-slots {
+	display: grid;
+	grid-template-columns: repeat(9, minmax(0, 1fr));
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 3px;
+	overflow: hidden;
+	background: #101010;
+}
+.swap-slot-btn {
+	min-width: 0;
+	min-height: 28px;
+	padding: 0;
+	border: 0;
+	border-left: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+	background: transparent;
+	color: var(--text);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+.swap-slot-btn:first-child { border-left: 0; }
+.swap-slot-btn.equipped { background: #1c3a42; color: #a4f0ff; }
+.swap-slot-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 18%, #1d1d1d); color: var(--accent); }
 .chat-view { display: flex; flex-direction: column; gap: var(--gap); }
 .message-bar { display: flex; align-items: center; justify-content: space-between; padding: var(--gap-sm); background: var(--input); border: 1px solid var(--line); margin-bottom: var(--gap-sm); font-size: var(--control-label-size); }
 .chat-overlay { position: fixed; z-index: var(--status-layer); right: var(--gap-sm); top: calc(var(--gap-sm) + env(safe-area-inset-top)); max-height: var(--chat-toast-height); overflow: hidden; width: min(var(--chat-overlay-width), calc(100vw - 2 * var(--gap-sm))); display: flex; flex-direction: column; align-items: stretch; gap: var(--gap-xs); pointer-events: none; }
@@ -1309,11 +1555,15 @@ img { image-rendering: pixelated; }
 	.subnav-tab { flex-direction: column; gap: 2px; min-height: 38px; padding: 4px 2px; font-size: 9.5px; line-height: 1.15; text-align: center; }
 	.subnav-tab span { white-space: normal; overflow-wrap: normal; word-break: normal; max-width: 100%; }
 	.subnav-tab :deep(svg) { width: 14px; height: 14px; }
-	.game-panel { padding: var(--gap-sm); }
-	.interaction-bar .game-button { font-size: var(--status-size); }
+	.board-panel { padding: 8px; }
+	.inventory-panel { padding: 4px; }
+	.interaction-bar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+	.mode-btn { flex-direction: column; gap: 2px; min-height: 36px; padding: 4px 2px; font-size: 9.5px; white-space: normal; text-align: center; }
+	.mode-btn :deep(svg) { width: 13px; height: 13px; }
+	.board-workspace .main-view { gap: 6px; }
 	.side-view { display: grid; grid-template-columns: minmax(0, 1fr); }
 	.item-inspector { position: static; }
-	.board-help { font-size: var(--status-size); }
+	.board-help { font-size: 10.5px; }
 	.item-actions { grid-template-columns: repeat(3, 1fr); }
 }
 @container (max-width: 440px) {

@@ -20,7 +20,7 @@ const emit = defineEmits(['select', 'activate', 'secondary', 'gesture']);
 const ui = reactive({ hover: undefined, x: 0, y: 0 });
 const hovered = computed(() => props.tooltips ? props.items.find(item => (item.slot ?? item.index) === ui.hover) : null);
 function hover(item, event) { if (event.pointerType !== 'touch') { ui.hover = item.slot ?? item.index; ui.x = event.clientX; ui.y = event.clientY; } }
-function focus(item, event) { const rect = event.target.getBoundingClientRect(); ui.hover = item.slot ?? item.index; ui.x = rect.right; ui.y = rect.top; }
+function focus(item, event) { if (!event.target.matches(':focus-visible')) return; const rect = event.target.getBoundingClientRect(); ui.hover = item.slot ?? item.index; ui.x = rect.right; ui.y = rect.top; }
 function pointerDown(item, event) { if (props.native) { ui.hover = undefined; emit('gesture', item, event); } }
 function click(item, event) { if (!props.native) emit('select', item, event); }
 function activate(item) { if (!props.native) emit('activate', item); }

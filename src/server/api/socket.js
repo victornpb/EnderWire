@@ -97,7 +97,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 					send({ type: 'ready' });
 					if (path === '/api/control') { unsubscribeJournal = journal.subscribe(value => publish('journal', value)); unsubscribeSell = sell.subscribe(value => publish('sell', value)); unsubscribeOrders = orders.subscribe(value => publish('orders', value)); unsubscribeMarket = market.subscribe(value => publish('market', value)); }
 					subscription = channel(path === '/api/control' ? '/events' : '/frames').subscribe(value => {
-						if (!value) { stateOffline = true; send({ type: 'offline', error: 'Bridge disconnected. Load the updated mod.' }); return; }
+						if (!value) { stateOffline = true; send({ type: 'offline', error: 'Bridge disconnected. Make sure the mod is loaded and running in Minecraft, then run /enderwire status in chat.' }); return; }
 						if (path === '/api/control') publish('state', currentState(value));
 						else sendFrame(value);
 					}, preview);

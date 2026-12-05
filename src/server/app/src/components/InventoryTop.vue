@@ -29,11 +29,13 @@ const slots = computed(() => props.items.map(item => ({ ...item, emptyIcon: ghos
 	display: grid;
 	place-items: center;
 	padding: var(--gap-xs);
-	background: var(--bg);
-	box-shadow: var(--slot-shadow);
+	background: #121212;
+	border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	border-radius: 3px;
+	box-shadow: inset 0 2px 6px rgb(0 0 0 / 50%);
 	color: var(--muted);
 	pointer-events: none;
 }
-.player-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--font-small); }
-.craft-label { position: absolute; left: 55%; top: 2%; font-size: var(--inventory-label-size); color: var(--panel-text); pointer-events: none; }
+.player-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--muted); }
+.craft-label { position: absolute; left: 55%; top: 2%; font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); pointer-events: none; }
 </style>

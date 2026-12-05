@@ -197,34 +197,50 @@
 						</div>
 					</form>
 				</section>
-				<section v-show="ui.tab === 'control-panel'" class="dark-panel control-panel" aria-labelledby="control-panel-title">
-					<div class="panel-heading"><h1 id="control-panel-title">Control Panel</h1></div>
-					<p v-if="ui.guest">Guest access is read-only.</p>
-					<Teleport v-else defer to="#header-session-controls" :disabled="ui.tab === 'control-panel'">
-						<div class="session-controls">
-							<button v-if="ui.tab === 'control-panel' && ui.state.player && ui.state.protocolVersion >= 7" class="text-button top-hotbar" type="button" aria-label="Toggle hotbar" aria-describedby="active-slot-summary" title="Show or hide hotbar" :aria-pressed="!ui.dock.hudCollapsed" @click="editDock('hudCollapsed', !ui.dock.hudCollapsed)" data-local-keys>
-								<span class="hotbar-icon">
-									<img v-if="activeHotbarItem?.count && icons[activeHotbarItem.iconKey]" :src="icons[activeHotbarItem.iconKey]" alt="">
-									<UiIcon v-else name="hand" />
-									<span class="slot-index">{{ ui.state.player.selectedSlot + 1 }}</span>
-								</span>
-								<span id="active-slot-summary" class="sr-only">Slot {{ ui.state.player.selectedSlot + 1 }}. <span v-if="activeHotbarItem?.count">{{ activeHotbarItem.name }}</span><span v-else>Empty hand</span></span>
-							</button>
-							<div class="session-actions" :class="{ confirming: ui.confirmStop }">
-								<template v-if="ui.confirmStop">
-									<button class="game-button stop-button confirm-stop-button" type="button" aria-label="Stop" @click="confirmStopNow"><span>Stop</span></button>
-									<button class="game-button cancel-stop-button" type="button" @click="cancelStopConfirm"><span>Cancel</span></button>
-								</template>
-								<template v-else>
-									<button v-if="!ui.state.enabled" class="game-button enable-button" type="button" aria-label="Enable controls" title="Enable controls" :disabled="!ui.state.connected || ui.offline || ui.busy" @click="enable"><UiIcon name="controls" /><span>Enable controls</span></button>
-									<button v-if="ui.state.paused" class="game-button resume-button" type="button" aria-label="Resume game" title="Resume game" :disabled="!canAct" @click="act('resume-game')"><UiIcon name="play" /><span>Resume game</span></button>
-									<button v-else-if="ui.state.screen?.gameplay === true" class="game-button" type="button" aria-label="Pause game" title="Pause game" :disabled="!canAct || !updated" @click="act('pause-game')"><UiIcon name="pause" /><span>Pause game</span></button>
-									<button v-else class="game-button" type="button" aria-label="Close screen" title="Close screen" :disabled="!canHoldInput" @click="sendEscape"><UiIcon name="close" /><span>Close screen</span></button>
-									<button class="game-button stop-button" type="button" aria-label="Stop" title="Stop" @click="requestStop"><UiIcon name="stop" /><span>Stop</span></button>
-								</template>
-							</div>
+				<section v-show="ui.tab === 'control-panel'" class="control-panel" aria-labelledby="control-panel-title">
+					<header class="cp-header">
+						<h1 id="control-panel-title">Control Panel</h1>
+						<span v-if="ui.offline" class="cp-status-pill is-error"><span class="cp-dot" aria-hidden="true"></span>Offline</span>
+						<span v-else-if="!ui.state.connected" class="cp-status-pill is-error"><span class="cp-dot" aria-hidden="true"></span>Player offline</span>
+						<span v-else-if="ui.state.paused || ui.state.worldPaused" class="cp-status-pill is-warn"><span class="cp-dot" aria-hidden="true"></span>Paused</span>
+						<span v-else-if="!ui.state.enabled" class="cp-status-pill is-warn"><span class="cp-dot" aria-hidden="true"></span>Controls disabled</span>
+						<span v-else class="cp-status-pill is-online"><span class="cp-dot" aria-hidden="true"></span>Ready</span>
+					</header>
+					<div class="cp-card">
+						<div class="cp-card-header">
+							<h2>Session</h2>
+							<span v-if="ui.state.player" class="cp-card-meta">{{ ui.state.player.name }}</span>
 						</div>
-					</Teleport>
+						<div class="cp-card-body">
+							<p v-if="ui.guest" class="muted cp-guest-note">Guest access is read-only.</p>
+							<Teleport v-else defer to="#header-session-controls" :disabled="ui.tab === 'control-panel'">
+								<div class="session-controls">
+									<button v-if="ui.tab === 'control-panel' && ui.state.player && ui.state.protocolVersion >= 7" class="text-button top-hotbar" type="button" aria-label="Toggle hotbar" aria-describedby="active-slot-summary" title="Show or hide hotbar" :aria-pressed="!ui.dock.hudCollapsed" @click="editDock('hudCollapsed', !ui.dock.hudCollapsed)" data-local-keys>
+										<span class="hotbar-icon">
+											<img v-if="activeHotbarItem?.count && icons[activeHotbarItem.iconKey]" :src="icons[activeHotbarItem.iconKey]" alt="">
+											<UiIcon v-else name="hand" />
+											<span class="slot-index">{{ ui.state.player.selectedSlot + 1 }}</span>
+										</span>
+										<span class="cp-hotbar-label" aria-hidden="true">Hotbar</span>
+										<span id="active-slot-summary" class="sr-only">Slot {{ ui.state.player.selectedSlot + 1 }}. <span v-if="activeHotbarItem?.count">{{ activeHotbarItem.name }}</span><span v-else>Empty hand</span></span>
+									</button>
+									<div class="session-actions" :class="{ confirming: ui.confirmStop }">
+										<template v-if="ui.confirmStop">
+											<button class="game-button stop-button confirm-stop-button" type="button" aria-label="Stop" @click="confirmStopNow"><span>Stop</span></button>
+											<button class="game-button cancel-stop-button" type="button" @click="cancelStopConfirm"><span>Cancel</span></button>
+										</template>
+										<template v-else>
+											<button v-if="!ui.state.enabled" class="game-button enable-button" type="button" aria-label="Enable controls" title="Enable controls" :disabled="!ui.state.connected || ui.offline || ui.busy" @click="enable"><UiIcon name="controls" /><span>Enable controls</span></button>
+											<button v-if="ui.state.paused" class="game-button resume-button" type="button" aria-label="Resume game" title="Resume game" :disabled="!canAct" @click="act('resume-game')"><UiIcon name="play" /><span>Resume game</span></button>
+											<button v-else-if="ui.state.screen?.gameplay === true" class="game-button" type="button" aria-label="Pause game" title="Pause game" :disabled="!canAct || !updated" @click="act('pause-game')"><UiIcon name="pause" /><span>Pause game</span></button>
+											<button v-else class="game-button" type="button" aria-label="Close screen" title="Close screen" :disabled="!canHoldInput" @click="sendEscape"><UiIcon name="close" /><span>Close screen</span></button>
+											<button class="game-button stop-button" type="button" aria-label="Stop" title="Stop" @click="requestStop"><UiIcon name="stop" /><span>Stop</span></button>
+										</template>
+									</div>
+								</div>
+							</Teleport>
+						</div>
+					</div>
 					<SellTimingSettings :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
 				</section>
 			</section>
@@ -1221,9 +1237,147 @@ img { image-rendering: pixelated; }
 .menu-item.danger-item :deep(svg) { color: var(--error); }
 .menu-item.danger-item:hover:not(:disabled) { color: #ffd9d9; background: color-mix(in srgb, var(--danger) 25%, transparent); }
 .menu-item.danger-item:hover:not(:disabled) :deep(svg) { color: #ffd9d9; }
-.control-panel { padding: var(--gap); }
-.control-panel .session-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-sm); margin-block: var(--gap-sm); }
-.control-panel .session-actions { margin-left: 0; flex-wrap: wrap; }
+.control-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	width: 100%;
+	max-width: 720px;
+	margin-inline: auto;
+	padding: 2px 0 12px;
+}
+.cp-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+.cp-header h1 {
+	font-size: 17px;
+	color: var(--white);
+	letter-spacing: .01em;
+}
+.cp-status-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 9px;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 999px;
+	background: #171717;
+	color: var(--muted);
+	font-size: 11px;
+}
+.cp-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: currentColor;
+	flex: none;
+}
+.cp-status-pill.is-online { color: var(--online); border-color: color-mix(in srgb, var(--online) 40%, var(--line)); }
+.cp-status-pill.is-warn { color: var(--accent); border-color: color-mix(in srgb, var(--accent-dim) 60%, var(--line)); }
+.cp-status-pill.is-error { color: var(--error); border-color: color-mix(in srgb, var(--error) 45%, var(--line)); }
+
+.cp-card {
+	background: #151515;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+	overflow: hidden;
+}
+.cp-card-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 12px;
+	background: #1a1a1a;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.cp-card-header h2 {
+	font-size: 13.5px;
+	font-weight: normal;
+	color: var(--white);
+}
+.cp-card-meta { color: var(--muted); font-size: 11px; }
+.cp-card-body { padding: 10px 12px; }
+.cp-guest-note { font-size: 12px; }
+
+.control-panel .session-controls {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.control-panel .session-actions {
+	margin-left: 0;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.control-panel .top-hotbar {
+	min-height: 32px;
+	padding: 4px 10px;
+	gap: 7px;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #1e1e1e;
+	color: var(--text);
+	font-size: 12px;
+}
+.control-panel .top-hotbar:hover {
+	background: #2a2a2a;
+	border-color: var(--muted);
+	color: var(--white);
+}
+.control-panel .top-hotbar[aria-pressed='true'] {
+	border-color: color-mix(in srgb, var(--accent-dim) 55%, var(--line));
+}
+.cp-hotbar-label { font-size: 12px; }
+.topbar .cp-hotbar-label { display: none; }
+.control-panel .session-actions .game-button {
+	min-height: 32px;
+	padding: 4px 12px;
+	font-size: 12px;
+	gap: 6px;
+	white-space: nowrap;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 3px;
+	background: #242424;
+	color: var(--text);
+	box-shadow: none;
+	text-shadow: none;
+}
+.control-panel .session-actions .game-button :deep(svg) { width: 14px; height: 14px; }
+.control-panel .session-actions .game-button:hover:not(:disabled) {
+	background: #303030;
+	border-color: var(--muted);
+	color: var(--white);
+}
+.control-panel .session-actions .enable-button,
+.control-panel .session-actions .resume-button {
+	background: #203b23;
+	border-color: #3d6d42;
+	color: #d8f8db;
+}
+.control-panel .session-actions .enable-button:hover:not(:disabled),
+.control-panel .session-actions .resume-button:hover:not(:disabled) {
+	background: #2c5430;
+	border-color: var(--online);
+	color: var(--white);
+}
+.control-panel .session-actions .stop-button {
+	background: #431c1c;
+	border-color: #853838;
+	color: #ffd2d2;
+}
+.control-panel .session-actions .stop-button:hover:not(:disabled),
+.control-panel .session-actions .confirm-stop-button {
+	background: var(--danger);
+	border-color: var(--error);
+	color: var(--white);
+}
 .toolbar { display: flex; align-items: stretch; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: var(--panel-gap); }
 .toolbar.with-subnav { margin-bottom: 0; }
 .toolbar nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 1 1 0; min-width: 0; gap: 0; }

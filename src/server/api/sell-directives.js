@@ -63,10 +63,16 @@ export async function inspectAuction({ remote, timing, signal, paceMenu }) {
 			unlocked++;
 			if (emptySlot(item)) { empty++; continue; }
 			if (item.tooltip.some(line => /^expired\b/i.test(line))) continue;
-			const tooltip = item.tooltip.at(-2) === 'Time Left:' ? item.tooltip.slice(0, -2) : item.tooltip;
+			const priceLine = item.tooltip.find(line => /^\$\s*[\d,.]+[kmb]?/i.test(line.trim()));
+			const priceMatch = priceLine && /^\$\s*([\d,.]+[kmb]?)/i.exec(priceLine.trim());
+			const timeIndex = item.tooltip.findIndex(line => /^Time Left:/i.test(line.trim()));
+			const timeMatch = timeIndex >= 0 && /^Time Left:\s*(.*)$/i.exec(item.tooltip[timeIndex].trim());
+			const timeLeft = timeMatch?.[1] || (timeIndex >= 0 ? item.tooltip[timeIndex + 1] ?? null : null);
+			const timeValueIndex = timeIndex >= 0 && !timeMatch?.[1] ? timeIndex + 1 : -1;
+			const tooltip = item.tooltip.filter((line, index) => !/^\$\s*/.test(line.trim()) && index !== timeIndex && index !== timeValueIndex);
 			listings.push({
-				itemId: item.itemId, name: item.name, count: item.count, iconKey: item.iconKey, price: null,
-				tooltip: tooltip.filter(line => !line.startsWith('$ '))
+				itemId: item.itemId, name: item.name, count: item.count, iconKey: item.iconKey,
+				price: priceMatch ? parsePrice(priceMatch[1].replaceAll(',', '')) : null, timeLeft, tooltip
 			});
 		}
 		// Locked panes mark the end of this account's listing slots, even when Next Page is still available.
@@ -102,7 +108,7 @@ export function auctionSlots(ledger, total, { full = false, scanned = false, emp
 	const used = listed;
 	const uncertain = listings.filter(item => item.sold).length;
 	const free = full ? 0 : Math.max(0, Math.min(total - used - uncertain, empty ?? Infinity));
-	return { session, total, used, listed, uncertain, free, full, scanned, empty, items: listings.map(({ itemId, name, tooltip, count, iconKey, price, sold = false }) => ({ itemId, name, tooltip, count, iconKey, price, sold })) };
+	return { session, total, used, listed, uncertain, free, full, scanned, empty, items: listings.map(({ itemId, name, tooltip, count, iconKey, price, timeLeft, sold = false }) => ({ itemId, name, tooltip, count, iconKey, price, timeLeft, sold })) };
 }
 
 export function appendSellActivity(activity, kind, fields = {}) {
@@ -228,8 +234,9 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			try { amount = parsePrice(sale.price); } catch { }
 			const priced = amount === undefined ? [] : candidates.filter(item => [item.price, item.buyerPrice, item.compactBuyerPrice].includes(amount));
 			const equivalent = priced.length ? priced : candidates.filter(item => item.price === null);
-			const candidate = equivalent[0] || (candidates.length === 1 ? candidates[0] : null);
-			const match = candidate && (equivalent.length === 1 || equivalent.every(item => sameAuctionItem(item, candidate))) ? candidate : null;
+			const sameItems = candidates.length && candidates.every(item => sameAuctionItem(item, candidates[0]));
+			const candidate = equivalent.at(-1) || (sameItems ? candidates.at(-1) : null);
+			const match = candidate && (equivalent.length === 1 || equivalent.every(item => sameAuctionItem(item, candidate)) || sameItems) ? candidate : null;
 			if (match) {
 				match.sold = true;
 			}
@@ -353,7 +360,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				onListed() {
 					const { itemId, name, count, tooltip, iconKey } = next.target;
 					const buyerPrice = Math.min(1_000_000_000_000, Math.round(next.price * (1 + next.form.tax / 100)));
-					ledger.listings.push({ itemId, name, count, tooltip, iconKey, price: next.price, buyerPrice, compactBuyerPrice: parsePrice(formatAuctionPrice(buyerPrice)) });
+					ledger.listings.push({ itemId, name, count, tooltip, iconKey, price: next.price, timeLeft: null, buyerPrice, compactBuyerPrice: parsePrice(formatAuctionPrice(buyerPrice)) });
 					if (auctionEmpty !== null) auctionEmpty--;
 				},
 				onProgress({ phase, listed, collected, slotsCollected, remaining, completionReason, collectionReason, stepProgress, slot, ...fields }) {

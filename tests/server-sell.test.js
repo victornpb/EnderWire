@@ -365,7 +365,7 @@ test('checking Your Items counts active and empty slots, skips Locked, and guard
 	assert.equal(status().directiveStatus.deepslate.listed, 0);
 	assert.equal(status().directiveStatus.anvil.listed, 1);
 	assert.deepEqual(status().auction.items.map(item => item.name), ['Deepslate', 'Anvil']);
-	assert.deepEqual(status().auction.items.map(item => item.price), [null, 1000]);
+	assert.deepEqual(status().auction.items.map(item => item.price), [45000, 1000]);
 	assert.deepEqual(game.calls.filter(call => call.body?.action === 'command').map(call => call.body.text), ['ah', 'ah sell 1k']);
 	assert.equal(game.calls.some(call => call.body?.clicks?.[0]?.slot === 53), false);
 });

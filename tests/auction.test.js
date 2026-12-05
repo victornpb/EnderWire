@@ -79,6 +79,7 @@ test('exact system chat formats are recognized and player chat is ignored', () =
 	assert.equal(auctionChat({ kind: 'system', text: 'You have too many listed items' }).type, 'full');
 	assert.equal(auctionChat({ kind: 'system', text: 'SlimeyBob bought your Deepslate for $ 45K' }).type, 'purchase');
 	assert.deepEqual(auctionChat({ kind: 'system', text: 'You listed 64 Deepslate for $ 45K (+$ 900 tax)' }), { type: 'listed', count: 64, name: 'Deepslate' });
+	assert.deepEqual(auctionChat({ kind: 'system', text: 'You listed 64 Deepslate for $ 8.8K *(+$ 176 tax)*' }), { type: 'listed', count: 64, name: 'Deepslate' });
 	assert.equal(auctionChat({ kind: 'chat', text: 'SlimeyBob bought your Deepslate for $ 45K' }), null);
 });
 

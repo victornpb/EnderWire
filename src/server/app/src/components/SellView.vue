@@ -61,20 +61,35 @@
 						</summary>
 						<div class="auction-content">
 							<ul v-if="auction" class="auction-grid" aria-label="Slot breakdown" tabindex="0">
-								<li v-for="(item, index) in auctionItems" :key="index" class="auction-tile occupied" :class="{ sold: item.sold }" :title="item.sold ? item.count + ' ' + item.name + ' - Sold, awaiting auction check' : item.count + ' ' + item.name">
+								<li v-for="(item, index) in auctionItems" :key="index" class="auction-tile occupied" :class="{ sold: item.sold }" :aria-label="auctionItemTitle(item)" tabindex="0" @mouseenter="showAuctionTooltip($event, item)" @mouseleave="hideAuctionTooltip" @focus="showAuctionTooltip($event, item)" @blur="hideAuctionTooltip">
 									<img v-if="item.icon" :src="item.icon" alt="">
 									<UiIcon v-else name="inventory" aria-hidden="true" />
 									<span v-if="item.sold" class="auction-sold-badge" aria-hidden="true"></span>
 									<span v-if="item.count > 1" class="auction-stack-count" aria-hidden="true">{{ item.count }}</span>
 									<span class="sr-only">{{ item.count }} {{ item.name }}<span v-if="item.sold">, sold and awaiting auction check</span></span>
 								</li>
-								<li v-for="index in auction.free" :key="'free-' + index" class="auction-tile available" :class="{ spare: index > allocatedFreeSlots }" :title="index <= allocatedFreeSlots ? 'Available allocated slot' : 'Free unallocated slot'">
+								<li v-for="index in auction.free" :key="'free-' + index" class="auction-tile available" :class="{ spare: index > allocatedFreeSlots }" :aria-label="index <= allocatedFreeSlots ? 'Available allocated slot' : 'Free unallocated slot'" tabindex="0" @mouseenter="showAuctionTooltip($event, { tooltipKind: index <= allocatedFreeSlots ? 'allocated' : 'free' })" @mouseleave="hideAuctionTooltip" @focus="showAuctionTooltip($event, { tooltipKind: index <= allocatedFreeSlots ? 'allocated' : 'free' })" @blur="hideAuctionTooltip">
 									<span v-if="index <= allocatedFreeSlots" class="sr-only">Available allocated slot</span>
 									<span v-else class="sr-only">Free unallocated slot</span>
 								</li>
-								<li v-for="index in unavailableSlots" :key="'unavailable-' + index" class="auction-tile unavailable" title="Unavailable"><span class="sr-only">Unavailable</span></li>
+								<li v-for="index in unavailableSlots" :key="'unavailable-' + index" class="auction-tile unavailable" aria-label="Unavailable" tabindex="0" @mouseenter="showAuctionTooltip($event, { tooltipKind: 'unavailable' })" @mouseleave="hideAuctionTooltip" @focus="showAuctionTooltip($event, { tooltipKind: 'unavailable' })" @blur="hideAuctionTooltip"><span class="sr-only">Unavailable</span></li>
 							</ul>
 							<p v-else class="muted auction-empty">Refresh auction slots to check Your Items.</p>
+							<div v-if="auctionTooltip.item" class="auction-tooltip" role="tooltip" :style="{ left: auctionTooltip.left + 'px', top: auctionTooltip.top + 'px' }">
+								<template v-if="auctionTooltip.item.tooltipKind === 'allocated'">
+									<strong>Available slot</strong><span class="auction-tooltip-muted">Allocated for auto sell</span>
+								</template>
+								<template v-else-if="auctionTooltip.item.tooltipKind === 'free'">
+									<strong>Free slot</strong><span class="auction-tooltip-muted">Not allocated for auto sell</span>
+								</template>
+								<template v-else-if="auctionTooltip.item.tooltipKind === 'unavailable'"><strong>Unavailable slot</strong></template>
+								<template v-else>
+									<strong>{{ auctionTooltip.item.count }} {{ auctionTooltip.item.name }}</strong>
+									<span v-if="auctionTooltip.item.price != null"><b>Price</b><span>{{ money(auctionTooltip.item.price) }}</span></span>
+									<span v-if="auctionTooltip.item.timeLeft"><b>Time left</b><span>{{ auctionTooltip.item.timeLeft }}</span></span>
+									<span v-if="auctionTooltip.item.sold" class="auction-tooltip-sold">Sold, awaiting auction check</span>
+								</template>
+							</div>
 							<footer class="auction-footer">
 								<div class="auction-summary">
 									<button v-if="auctionRows.length" type="button" class="text-button auction-counts" popovertarget="sell-tracked-listings" aria-label="Show tracked listings">
@@ -381,6 +396,7 @@ let savedInventoryPreference = null;
 try { savedInventoryPreference = localStorage.getItem(inventoryPreferenceKey); } catch { }
 const defaultInventoryOpen = window.matchMedia('(min-width: 900px)').matches;
 const panel = reactive({ inventoryOpen: savedInventoryPreference === null ? defaultInventoryOpen : savedInventoryPreference === 'true', directivesOpen: true, deleteDirectiveId: null });
+const auctionTooltip = reactive({ item: null, left: 0, top: 0 });
 
 function toggleInventory() {
 	panel.inventoryOpen = !panel.inventoryOpen;
@@ -496,6 +512,18 @@ const canStart = computed(() => (props.enabled || (props.available && resumable.
 	&& !carried.value?.count && supported.value && timingValid.value && settingsValid.value && allocated.value <= props.config.settings.total);
 const formatter = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 function money(value) { return '$' + formatter.format(value); }
+function showAuctionTooltip(event, item) {
+	const rect = event.currentTarget.getBoundingClientRect();
+	auctionTooltip.item = item;
+	auctionTooltip.left = rect.left + rect.width / 2;
+	auctionTooltip.top = rect.bottom + 8;
+}
+function hideAuctionTooltip() { auctionTooltip.item = null; }
+function auctionItemTitle(item) {
+	const price = item.price == null ? '' : ' - ' + money(item.price);
+	const timeLeft = item.timeLeft ? ' - ' + item.timeLeft : '';
+	return item.sold ? item.count + ' ' + item.name + price + timeLeft + ' - Sold, awaiting auction check' : item.count + ' ' + item.name + price + timeLeft;
+}
 function salePrice(form) { return money(calculateAuctionPrice(form.price, form.tax, form.basis).listed); }
 function directiveIcon(selection, savedIcon) {
 	const liveIcon = props.icons[selection.iconKey];
@@ -597,7 +625,14 @@ details:not([open])::details-content { display: none; }
 .auction-run-actions { display: flex; align-items: center; gap: var(--gap-xs); margin-inline-start: auto; }
 .auction-run-actions .game-button, .auction-refresh { min-height: var(--auction-control-size); padding: var(--gap-xs); font-size: var(--nav-size); }
 .auction-grid { display: grid; grid-template-columns: repeat(6, minmax(0, var(--auction-slot-size))); align-content: start; gap: var(--gap-xs); max-block-size: var(--auction-timeline-height); overflow-y: auto; overscroll-behavior-y: contain; list-style: none; padding: 0; margin: 0; }
-.auction-tile { position: relative; display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.auction-tile { position: relative; display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: help; }
+.auction-tile:focus-visible { outline: var(--slot-edge) solid var(--accent); outline-offset: var(--slot-edge); z-index: 4; }
+.auction-tooltip { position: fixed; z-index: var(--tooltip-layer); display: grid; gap: var(--gap-xs); min-inline-size: 9rem; max-inline-size: min(220px, 60vw); padding: var(--gap-sm); border: 1px solid var(--tooltip-border); background: var(--tooltip); box-shadow: var(--tooltip-shadow); color: var(--text); font-size: var(--status-size); line-height: 1.25; text-align: start; text-shadow: var(--count-shadow); white-space: normal; pointer-events: none; transform: translateX(-50%); }
+.auction-tooltip strong { display: block; color: var(--white); font-size: var(--status-size); }
+.auction-tooltip > span:not(.auction-tooltip-sold) { display: grid; grid-template-columns: 1fr auto; gap: var(--gap-md); }
+.auction-tooltip b { color: var(--muted); font-weight: normal; }
+.auction-tooltip-muted { color: var(--muted); }
+.auction-tooltip-sold { color: var(--danger); }
 .auction-tile.occupied { border-color: var(--accent); background: var(--bg); }
 .auction-tile.sold { border-color: var(--danger); }
 .auction-tile img { inline-size: var(--auction-slot-icon-size); block-size: var(--auction-slot-icon-size); max-inline-size: 100%; object-fit: contain; image-rendering: pixelated; filter: brightness(var(--auction-item-brightness)); }

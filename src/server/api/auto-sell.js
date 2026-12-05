@@ -228,15 +228,22 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 			if (!remaining) { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
 			if (!canList()) return { listed, collected };
 			if (!preparedCount(state)) {
-				if (!state.screen.interactive) {
-					if (state.paused) await dispatch('resume-game');
-					progress('opening');
-					await dispatch('open-inventory');
+				for (let attempt = 0; ; attempt++) {
+					if (!state.screen.interactive) {
+						if (state.paused) await dispatch('resume-game');
+						progress('opening');
+						await dispatch('open-inventory');
+					}
+					({ state } = await waitFor(next => next.screen.carried.count || next.screen.interactive, timing.responseTimeoutMs, 'Player inventory did not open before the timeout.'));
+					const { screen } = state;
+					if (screen.interactive && screen.inventory && !screen.carried.count) break;
+					const ordersParent = [orderMenus.edit, orderMenus.own].includes(screen.title) || orderMenus.market.test(screen.title);
+					const auctionParent = (screen.title === 'Auction House' || auctionPage(screen) !== null)
+						&& screen.slots.some(item => !item.playerInventory && item.itemId === 'minecraft:chest' && item.name === 'Your Items');
+					if (attempt || !screen.interactive || screen.carried.count || (!ordersParent && !auctionParent)) inventory(state);
+					await dispatch('close-screen', { expect: [expectValue(['screen', 'generation'], screen.generation), expectValue(['screen', 'title'], screen.title), expectValue(['screen', 'carried', 'count'], 0)] });
+					({ state } = await waitFor(next => next.screen.gameplay && !next.screen.carried.count, timing.responseTimeoutMs, 'Gameplay did not resume after closing the reopened menu.'));
 				}
-				await waitFor(next => {
-					if (next.screen.carried.count || next.screen.interactive && !next.screen.inventory) throw new Error('Auto sell stopped: player inventory or carried stack changed');
-					return next.screen.interactive && next.screen.inventory;
-				}, timing.responseTimeoutMs, 'Player inventory did not open before the timeout.');
 				await prepareHotbar();
 			}
 			state = await read();

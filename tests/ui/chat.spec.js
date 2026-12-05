@@ -142,7 +142,9 @@ test('Minecraft colours override category colours and uncoloured runs use the na
 		await expect(chat.getByText('Archived plain system message', { exact: true })).toHaveCSS('color', 'rgb(255, 255, 255)');
 		await expect(chat.locator('.message.event').first()).toHaveCSS('color', 'rgb(181, 181, 181)');
 	}
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
 	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await page.keyboard.press('Escape');
 	const { state: current } = await (await request.get('/__fixture')).json();
 	current.chat.push({ id: 90004, time: Date.now(), kind: 'system', text: 'Toast native green and white', textRich: [{ text: 'Toast native green', color: '#55ff55' }, { text: ' and white' }] });
 	await request.post('/__fixture', { data: { state: current } });

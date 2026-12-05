@@ -146,6 +146,23 @@ test('stop interrupts a full-house wait without retrying the sell command', asyn
 	assert.equal(game.calls.filter(call => call.action === 'command').length, 1); assert.equal(game.listeners.size, 0);
 });
 
+test('hotbar staging recovers when an Orders parent replaces the inventory', async () => {
+	const game = simulation([9]);
+	const action = game.remote.action;
+	let reopened = false;
+	game.remote.action = async (...args) => {
+		const result = await action(...args);
+		if (args[1] === 'open-inventory' && !reopened) {
+			reopened = true;
+			Object.assign(game.state.screen, { inventory: false, title: 'Orders -> Your Orders', generation: 2 });
+			game.publish();
+		}
+		return result;
+	};
+	assert.equal((await runAutoSell({ remote: game.remote, target: stack, price: 45000, sleep: game.sleep })).listed, 1);
+	assert.deepEqual(game.calls.slice(0, 3).map(call => call.action), ['open-inventory', 'close-screen', 'open-inventory']);
+});
+
 test('hotbar selection closes a late Auction House reopen before listing', async () => {
 	const game = simulation([0]);
 	const action = game.remote.action;

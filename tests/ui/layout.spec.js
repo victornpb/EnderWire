@@ -41,6 +41,12 @@ test('controls status follows stop and enable without a persistent notice', asyn
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	await expect(page.locator('.control-status')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Stop', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+	await expect(page.locator('.control-status')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Stop', exact: true }).click();
+	await page.getByRole('button', { name: 'Stop', exact: true }).click();
 	await expect(page.locator('.control-status')).toHaveText('Controls disabled');
 	await page.locator('.session-controls').getByRole('button', { name: 'Enable controls', exact: true }).click();
 	await expect(page.locator('.control-status')).toHaveCount(0);

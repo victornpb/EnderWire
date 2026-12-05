@@ -42,13 +42,16 @@ test('chat follows window orientation while the hotbar always stays horizontal a
 });
 
 test('PiP docks with chat and can switch to a floating window', async ({ page }) => {
+	const menu = page.getByRole('button', { name: 'Menu', exact: true });
 	const toggle = page.getByRole('button', { name: 'Picture-in-picture', exact: true });
 	const chatToggle = page.getByRole('button', { name: 'Toggle chat panel', exact: true });
 	const pip = page.getByRole('region', { name: 'Game picture-in-picture' });
 	const chat = page.getByRole('region', { name: 'Docked chat' });
 	const dockToggle = pip.getByRole('button', { name: 'Dock picture-in-picture', exact: true });
 	await page.setViewportSize({ width: 1440, height: 900 });
+	await menu.click();
 	await toggle.click();
+	await page.keyboard.press('Escape');
 	await expect(pip).toHaveCSS('position', 'absolute');
 	const top = await pip.boundingBox();
 	const column = await chat.boundingBox();
@@ -72,6 +75,7 @@ test('PiP docks with chat and can switch to a floating window', async ({ page })
 	await dockToggle.click();
 	await expect(pip).toHaveCSS('position', 'absolute');
 
+	await menu.click();
 	await chatToggle.click();
 	await expect(pip).toHaveCSS('position', 'fixed');
 	await toggle.click();
@@ -79,6 +83,7 @@ test('PiP docks with chat and can switch to a floating window', async ({ page })
 	await expect(pip).toHaveCSS('position', 'fixed');
 	await chatToggle.click();
 	await expect(pip).toHaveCSS('position', 'absolute');
+	await page.keyboard.press('Escape');
 });
 
 test('drag and keyboard resizing, collapse, position and hotbar choices persist on refresh', async ({ page }) => {
@@ -98,18 +103,23 @@ test('drag and keyboard resizing, collapse, position and hotbar choices persist 
 	await page.mouse.move(right.x + right.width / 2, right.y + right.height / 2);
 	await page.mouse.down(); await page.mouse.move(right.x - 100, right.y + right.height / 2); await page.mouse.up();
 	const size = await handle.getAttribute('aria-valuenow');
+	const menu = page.getByRole('button', { name: 'Menu', exact: true });
+	await menu.click();
 	await page.getByRole('button', { name: 'Toggle hotbar', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await expect(page.getByRole('group', { name: 'Hotbar selection', exact: true })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Collapse chat', exact: true }).click();
 	await expect(page.getByRole('separator')).toHaveCount(0);
 	await page.reload();
-	await expect(page.getByRole('button', { name: 'Toggle chat panel', exact: true })).toHaveAttribute('aria-pressed', 'false');
-	await expect(page.getByRole('button', { name: 'Toggle hotbar', exact: true })).toHaveAttribute('aria-pressed', 'false');
 	await expect(page.getByRole('contentinfo', { name: 'Player HUD', exact: true })).toHaveCount(0);
+	await menu.click();
+	await expect(page.getByRole('button', { name: 'Toggle hotbar', exact: true })).toHaveAttribute('aria-pressed', 'false');
+	await expect(page.getByRole('button', { name: 'Toggle chat panel', exact: true })).toHaveAttribute('aria-pressed', 'false');
 	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await page.getByRole('button', { name: 'Toggle hotbar', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await expect(page.getByLabel('Chat position', { exact: true })).toHaveValue('right');
 	await expect(page.getByRole('separator')).toHaveAttribute('aria-valuenow', size);
-	await page.getByRole('button', { name: 'Toggle hotbar', exact: true }).click();
 	await page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -154,6 +164,11 @@ test('compact status and top-bar vitals update and full meters remain available'
 	await expect(page.locator('.player-hud .player-vitals')).toHaveCount(0);
 	await expect(page.getByRole('group', { name: 'Hotbar selection', exact: true })).toBeVisible();
 	await top.getByRole('button', { name: 'Cycle player status display', exact: true }).click();
+	await expect(top.getByRole('button', { name: 'Cycle player status display', exact: true })).toHaveAttribute('data-status-mode', 'off');
+	await expect(page.getByRole('contentinfo', { name: 'Player HUD', exact: true })).toHaveCount(0);
+	await top.getByRole('button', { name: 'Cycle player status display', exact: true }).click();
+	await expect(top.getByRole('button', { name: 'Cycle player status display', exact: true })).toHaveAttribute('data-status-mode', 'compact');
+	await expect(page.getByRole('contentinfo', { name: 'Player HUD', exact: true })).toBeVisible();
 	const { state } = await (await request.get('/__fixture')).json();
 	state.enabled = true; state.player.health = 3; state.player.food = 4;
 	await request.post('/__fixture', { data: { state } });
@@ -167,10 +182,14 @@ test('compact status and top-bar vitals update and full meters remain available'
 test('top bar toggles the complete hotbar and chat and follows the equipped slot', async ({ page }) => {
 	const top = page.locator('.topbar');
 	await expect(page.locator('.player-hud .hud-toggle')).toHaveCount(0);
+	const menu = top.getByRole('button', { name: 'Menu', exact: true });
 	const hotbar = top.getByRole('button', { name: 'Toggle hotbar', exact: true });
+	await menu.click();
 	await expect(hotbar.locator('img')).toBeVisible();
 	await expect(hotbar).toContainText('1');
+	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Equip hotbar slot 3: empty', exact: true }).click();
+	await menu.click();
 	await expect(hotbar).toContainText('3');
 	await expect(hotbar.locator('img')).toHaveCount(0);
 	await hotbar.click();
@@ -180,9 +199,12 @@ test('top bar toggles the complete hotbar and chat and follows the equipped slot
 	await top.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
 	await expect(page.getByRole('region', { name: 'Docked chat' })).toHaveCount(0);
 	await top.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await expect(page.getByRole('region', { name: 'Docked chat' })).toBeVisible();
 	await page.getByRole('button', { name: 'Chat', exact: true }).click();
+	await menu.click();
 	await top.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await expect(page.getByRole('region', { name: 'Docked chat' })).toHaveCount(0);
 	await expect(page.getByRole('heading', { name: 'Live chat', exact: true })).toHaveCount(0);
 	await page.screenshot({ path: '.local/top-panel-toggles.png', fullPage: true });

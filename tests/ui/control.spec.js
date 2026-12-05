@@ -332,8 +332,10 @@ test('picture-in-picture moves, resizes, and temporarily overrides stream qualit
 	await control.click();
 	await expect.poll(() => settings.at(-1)).toEqual(saved);
 
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
 	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
 	await page.getByRole('button', { name: 'Picture-in-picture', exact: true }).click();
+	await page.keyboard.press('Escape');
 	const pip = page.getByRole('region', { name: 'Game picture-in-picture' });
 	await expect(pip).toBeVisible();
 	await expect.poll(() => settings.at(-1)).toEqual({ width: 480, fps: 5, quality: 20 });
@@ -384,7 +386,9 @@ test('picture-in-picture moves, resizes, and temporarily overrides stream qualit
 	await expect(menu).toBeVisible();
 	await page.keyboard.press('Escape');
 	await inventory.click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
 	await page.getByRole('button', { name: 'Picture-in-picture', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await pip.hover();
 	await pip.getByRole('button', { name: 'PiP streaming quality' }).click();
 	const pipQuality = page.getByRole('form', { name: 'Picture-in-picture quality' });

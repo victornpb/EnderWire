@@ -11,7 +11,10 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, requ
 	const donutTabs = page.getByRole('navigation', { name: 'DonutSMP views' });
 	await expect(donutTabs.getByRole('button', { name: 'Buy Auction', exact: true })).toHaveAttribute('aria-current', 'true');
 	await expect(tabs.getByRole('button')).toHaveText(['Control', 'Inventory', 'Chat', 'DonutSMP', 'Control Panel']);
-	await expect(page.locator('header[aria-label="Session and game settings"]').getByRole('button', { name: 'Picture-in-picture' })).toBeVisible();
+	const header = page.locator('header[aria-label="Session and game settings"]');
+	await header.getByRole('button', { name: 'Menu', exact: true }).click();
+	await expect(header.getByRole('button', { name: 'Picture-in-picture' })).toBeVisible();
+	await page.keyboard.press('Escape');
 
 	for (const [nav, name, path] of [
 		[donutTabs, 'Auto Sell', '/donutsmp/sell'],

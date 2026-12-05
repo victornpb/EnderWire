@@ -9,28 +9,122 @@
 	</main>
 	<main v-else class="app-shell" :class="{ 'dock-right': chatPosition === 'right', 'chat-collapsed': !dockExpanded, 'control-shell': ui.tab === 'control', 'landscape-control': landscapeControl }" :style="dockStyle">
 		<div class="app-body" :class="{ 'chat-page': ui.tab === 'chat', 'world-page': ui.tab === 'control' }">
-		<header id="more-menu" class="topbar" :class="{ 'info-popover compact-session': compactControl }" :popover="compactControl ? 'auto' : null" aria-label="Session and game settings">
-			<div class="brand"><strong>{{ appName }}</strong><span v-if="ui.state.player">{{ ui.state.player.name }}</span></div>
-			<div v-if="ui.state.connected && !ui.offline" class="top-stats"><button v-if="ui.state.player" class="text-button status-cycle" aria-label="Cycle player status display" title="Cycle player status: compact, normal, hidden" :data-status-mode="ui.dock.statusMode" @click="cycleStatus" data-local-keys><PlayerVitals :player="ui.state.player" /><span v-if="ui.dock.statusMode === 'compact'" class="sr-only">Compact status. Next: normal.</span><span v-else-if="ui.dock.statusMode === 'normal'" class="sr-only">Normal status. Next: hidden.</span><span v-else class="sr-only">Status hidden. Next: compact.</span></button><div class="top-money" aria-label="Money"><strong v-if="moneyBalance">{{ moneyBalance }}</strong><strong v-else>Unavailable</strong></div></div>
-			<div class="connection">
-				<span v-if="ui.offline" class="error" role="status">{{ ui.connectionError }}</span>
-				<span v-else-if="!ui.state.connected" role="status">Player offline</span>
-				<span v-if="ui.state.connected && !ui.offline && !ui.state.enabled" class="control-status" role="status">Controls disabled</span>
-				<span v-if="ui.state.connected && !ui.offline" class="game-status" role="status">
-					<span v-if="ui.state.paused || ui.state.worldPaused" class="state-pill paused-status"><UiIcon name="pause" />Game Paused</span>
-					<span v-else>Game running</span>
+		<header id="more-menu" class="topbar" :class="{ 'info-popover compact-session': compactControl, 'no-stats': !(ui.state.connected && !ui.offline) }" :popover="compactControl ? 'auto' : null" aria-label="Session and game settings">
+			<div class="brand">
+				<span class="connection" aria-label="Connection status">
+					<span v-if="ui.offline" class="status-indicator offline error" role="status" :title="ui.connectionError"><span class="status-dot" aria-hidden="true"></span><span class="sr-only">{{ ui.connectionError }}</span></span>
+					<span v-else-if="!ui.state.connected" class="status-indicator offline" role="status" title="Player offline"><span class="status-dot" aria-hidden="true"></span><span class="sr-only">Player offline</span></span>
+					<span v-if="ui.state.connected && !ui.offline" class="game-status status-indicator" :class="{ paused: ui.state.paused || ui.state.worldPaused, running: !(ui.state.paused || ui.state.worldPaused) }" role="status" :title="ui.state.paused || ui.state.worldPaused ? 'Game Paused' : 'Game running'">
+						<span class="status-dot" aria-hidden="true"></span>
+						<span v-if="ui.state.paused || ui.state.worldPaused" class="sr-only">Game Paused</span>
+						<span v-else class="sr-only">Game running</span>
+					</span>
+					<span v-if="ui.state.connected && !ui.offline && !ui.state.enabled" class="control-status sr-only" role="status">Controls disabled</span>
 				</span>
-				<span v-if="ui.guest">Guest (read-only)</span><button class="text-button" @click="disconnect">Lock</button><button v-if="!ui.guest" class="text-button" @click="loadGuests">Guests</button>
+				<strong class="brand-name">{{ appName }}</strong>
 			</div>
-			<div class="header-actions">
-				<div id="header-session-controls"></div>
-				<button v-if="ui.state.protocolVersion >= 6" class="game-button pip-trigger" type="button" aria-label="Picture-in-picture" :aria-pressed="ui.pip" @click="togglePip" data-local-keys>PiP</button>
+			<div v-if="ui.state.connected && !ui.offline" class="top-stats">
+				<button v-if="ui.state.player" class="text-button status-cycle" :class="{ 'hud-hidden': ui.dock.hudCollapsed }" type="button" aria-label="Cycle player status display" :title="hudCycleTitle" :data-status-mode="ui.dock.hudCollapsed ? 'off' : ui.dock.statusMode" @click="cycleHud" data-local-keys>
+					<span v-if="!ui.guest && ui.state.protocolVersion >= 7" class="hotbar-icon top-hotbar-icon" aria-hidden="true">
+						<img v-if="activeHotbarItem?.count && icons[activeHotbarItem.iconKey]" :src="icons[activeHotbarItem.iconKey]" alt="">
+						<UiIcon v-else name="hand" />
+						<span class="slot-index">{{ ui.state.player.selectedSlot + 1 }}</span>
+					</span>
+					<PlayerVitals :player="ui.state.player" />
+					<span v-if="ui.dock.hudCollapsed" class="sr-only">HUD hidden. Next: compact.</span>
+					<span v-else-if="ui.dock.statusMode === 'compact'" class="sr-only">Compact status. Next: normal.</span>
+					<span v-else-if="ui.dock.statusMode === 'normal'" class="sr-only">Normal status. Next: hidden.</span>
+					<span v-else class="sr-only">Status hidden. Next: hide HUD.</span>
+				</button>
+				<span v-if="ui.state.player" class="telemetry-divider" aria-hidden="true"></span>
+				<div class="top-money" aria-label="Money"><strong v-if="moneyBalance">{{ moneyBalance }}</strong><strong v-else>Unavailable</strong></div>
+			</div>
+			<div id="header-session-controls"></div>
+			<button v-if="!compactControl" id="app-menu-trigger" class="dock-toggle square-button menu-trigger" :class="{ 'has-alert': ui.offline || !ui.state.connected }" type="button" popovertarget="app-menu" aria-label="Menu" :title="ui.offline ? ui.connectionError : !ui.state.connected ? 'Player offline' : 'Menu'" data-local-keys><UiIcon name="menu" /><span v-if="ui.offline || !ui.state.connected" class="menu-alert-dot" aria-hidden="true"></span></button>
+			<div id="app-menu" class="app-menu" :class="{ 'info-popover': !compactControl }" :popover="compactControl ? null : 'auto'" role="group" aria-label="Session menu" data-local-keys>
+				<div class="menu-section menu-identity">
+					<div class="menu-user">
+						<strong v-if="ui.state.player">{{ ui.state.player.name }}</strong>
+						<strong v-else>{{ appName }}</strong>
+						<span v-if="ui.guest" class="menu-badge">Guest (read-only)</span>
+					</div>
+					<div class="menu-statuses">
+						<span v-if="ui.offline" class="menu-status error"><span class="status-dot offline-dot" aria-hidden="true"></span>{{ ui.connectionError }}</span>
+						<span v-else-if="!ui.state.connected" class="menu-status"><span class="status-dot offline-dot" aria-hidden="true"></span>Player offline</span>
+						<span v-else-if="ui.state.paused || ui.state.worldPaused" class="menu-status paused-text"><span class="status-dot paused-dot" aria-hidden="true"></span>Game Paused</span>
+						<span v-else class="menu-status"><span class="status-dot running-dot" aria-hidden="true"></span>Game running</span>
+						<span v-if="ui.state.connected && !ui.offline && !ui.state.enabled" class="menu-status warn-text">Controls disabled</span>
+					</div>
+				</div>
+				<div v-if="!ui.guest" class="menu-section menu-items">
+					<button v-if="!ui.state.enabled" class="menu-item positive-item" type="button" :disabled="!ui.state.connected || ui.offline || ui.busy" @click="enable">
+						<UiIcon name="controls" />
+						<span class="menu-item-label">Enable controls</span>
+					</button>
+					<button v-if="ui.state.paused" class="menu-item positive-item" type="button" :disabled="!canAct" @click="act('resume-game')">
+						<UiIcon name="play" />
+						<span class="menu-item-label">Resume game</span>
+					</button>
+					<button v-else-if="ui.state.screen?.gameplay === true" class="menu-item" type="button" :disabled="!canAct || !updated" @click="act('pause-game')">
+						<UiIcon name="pause" />
+						<span class="menu-item-label">Pause game</span>
+					</button>
+					<button v-else class="menu-item" type="button" :disabled="!canHoldInput" @click="sendEscape">
+						<UiIcon name="close" />
+						<span class="menu-item-label">Close screen</span>
+					</button>
+					<button class="menu-item danger-item" type="button" @click="stop">
+						<UiIcon name="stop" />
+						<span class="menu-item-label">Stop</span>
+					</button>
+				</div>
+				<div class="menu-section menu-items">
+					<button v-if="!ui.guest && ui.state.player && ui.state.protocolVersion >= 7" class="menu-item" type="button" aria-label="Toggle hotbar" :aria-pressed="!ui.dock.hudCollapsed" @click="editDock('hudCollapsed', !ui.dock.hudCollapsed)" data-local-keys>
+						<span class="hotbar-icon menu-hotbar-icon">
+							<img v-if="activeHotbarItem?.count && icons[activeHotbarItem.iconKey]" :src="icons[activeHotbarItem.iconKey]" alt="">
+							<UiIcon v-else name="hand" />
+							<span class="slot-index">{{ ui.state.player.selectedSlot + 1 }}</span>
+						</span>
+						<span class="menu-item-label">Hotbar</span>
+						<span class="menu-item-state">{{ ui.dock.hudCollapsed ? 'Off' : 'On' }}</span>
+					</button>
+					<button v-if="ui.state.connected && !ui.offline && ui.state.player" class="menu-item" type="button" :aria-pressed="ui.dock.statusMode !== 'hidden'" @click="cycleStatus" data-local-keys>
+						<img class="menu-sprite" src="/game/sprites/hud/heart/full.png" alt="">
+						<span class="menu-item-label">Player status</span>
+						<span class="menu-item-state menu-state-cap">{{ ui.dock.statusMode }}</span>
+					</button>
+					<button class="menu-item" type="button" aria-label="Toggle chat panel" :aria-pressed="dockExpanded || ui.tab === 'chat'" @click="toggleChat" data-local-keys>
+						<UiIcon name="chat" />
+						<span class="menu-item-label">Chat panel</span>
+						<span class="menu-item-state">{{ dockExpanded || ui.tab === 'chat' ? 'On' : 'Off' }}</span>
+					</button>
+					<button v-if="ui.state.protocolVersion >= 6" class="menu-item pip-trigger" type="button" aria-label="Picture-in-picture" :aria-pressed="ui.pip" @click="togglePip" data-local-keys>
+						<UiIcon name="pip" />
+						<span class="menu-item-label">Picture-in-picture</span>
+						<span class="menu-item-state">{{ ui.pip ? 'On' : 'Off' }}</span>
+					</button>
+				</div>
+				<div class="menu-section menu-items">
+					<button v-if="!ui.guest" class="menu-item" type="button" @click="openGuests">
+						<UiIcon name="users" />
+						<span class="menu-item-label">Guests</span>
+					</button>
+					<button class="menu-item danger-item" type="button" @click="disconnect">
+						<UiIcon name="lock" />
+						<span class="menu-item-label">Lock</span>
+					</button>
+				</div>
 			</div>
 			<div v-show="compactControl" id="mobile-game-settings"></div>
 		</header>
-		<div class="toolbar">
-			<nav aria-label="Remote views"><button v-for="tab in remoteTabs" :key="tab.id" class="game-button" :class="{ active: ui.tab === tab.id }" :aria-current="ui.tab === tab.id" @click="changeTab(tab.id)"><UiIcon :name="tab.icon || tab.id" /><span>{{ tab.label }}</span></button></nav>
-			<button v-if="compactControl" id="more-trigger" class="game-button mobile-menu-trigger" type="button" popovertarget="more-menu" aria-label="More" title="More"><span aria-hidden="true">&hellip;</span></button>
+		<div class="toolbar" :class="{ 'with-subnav': ui.tab === 'donutsmp' && onDonutSmp }">
+			<nav aria-label="Remote views">
+				<button v-for="tab in remoteTabs" :key="tab.id" class="nav-tab" :class="{ active: ui.tab === tab.id }" type="button" :aria-current="ui.tab === tab.id" @click="changeTab(tab.id)">
+					<UiIcon :name="tab.icon || tab.id" />
+					<span>{{ tab.label }}</span>
+				</button>
+			</nav>
+			<button v-if="compactControl" id="more-trigger" class="nav-tab mobile-menu-trigger" :class="{ 'has-alert': ui.offline || !ui.state.connected }" type="button" popovertarget="more-menu" aria-label="More" :title="ui.offline ? ui.connectionError : !ui.state.connected ? 'Player offline' : 'Session and game settings'"><UiIcon name="more" /><span v-if="ui.offline || !ui.state.connected" class="menu-alert-dot" aria-hidden="true"></span></button>
 		</div>
 		<div v-if="ui.journal.error" class="message-bar error" role="alert">{{ ui.journal.error }}</div>
 		<div v-if="ui.error" class="message-bar error" role="alert"><span>{{ ui.error }}</span><button class="text-button" @click="ui.error = ''">Dismiss</button></div>
@@ -40,7 +134,14 @@
 			<section class="main-view" :class="{ 'interaction-blocked': boardView && ui.mode !== 'inspect' && interactionBlock }" :data-tap-mode="boardView ? ui.mode : null">
 				<ControlView v-if="ui.tab === 'control' || ui.pip" ref="world-controls" :active="ui.tab === 'control'" :compact="compactControl" :orientation="ui.viewport.width > ui.viewport.height ? 'landscape' : 'portrait'" :pip="ui.pip && ui.state.protocolVersion >= 6" :pip-docked="pipDocked" :can-dock-pip="dockExpanded" @toggle-pip-dock="setPipFloating(!ui.pipFloating)" @open-streaming="openStreamingFromPip" @close-pip="setPip(false)" :remote="ui.remote" :state="ui.state" :guest="ui.guest" :enabled="canHoldInput" @error="ui.error = $event" @hotbar="selectHotbar" />
 				<template v-if="ui.tab === 'donutsmp' && onDonutSmp">
-					<div class="toolbar"><nav aria-label="DonutSMP views"><button v-for="tab in donutTabs" :key="tab.id" class="game-button" :class="{ active: ui.donutTab === tab.id }" :aria-current="ui.donutTab === tab.id" @click="openDonutTab(tab.id)"><UiIcon :name="tab.id" /><span>{{ tab.label }}</span></button></nav></div>
+					<div class="subnav-bar">
+						<nav aria-label="DonutSMP views">
+							<button v-for="tab in donutTabs" :key="tab.id" class="subnav-tab" :class="{ active: ui.donutTab === tab.id }" type="button" :aria-current="ui.donutTab === tab.id" @click="openDonutTab(tab.id)">
+								<UiIcon :name="tab.id" />
+								<span>{{ tab.label }}</span>
+							</button>
+						</nav>
+					</div>
 					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" />
 					<SellView v-else-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" @refresh-auction="refreshSellAuction" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-control-panel="changeTab('control-panel')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :watchlist-run="ui.market.watchlistRun" :view="ui.market.view" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @refresh-watchlist="refreshMarketWatchlist" :form="ui.market.form" :run="ui.market.run" :enabled="canAct" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :history-truncated="ui.market.historyTruncated" :sort-by="ui.market.sortBy" :direction="ui.market.direction" @update:form="editMarket('form', $event)" @search="searchMarket" @stop="stop" @history="loadMarketHistory" @latest="ui.market.historyMode = false" @sort="editMarket('sortBy', $event)" @direction="editMarket('direction', $event)" />
@@ -79,13 +180,27 @@
 					<p v-if="ui.guest">Guest access is read-only.</p>
 					<Teleport v-else defer to="#header-session-controls" :disabled="ui.tab === 'control-panel'">
 						<div class="session-controls">
-							<button v-if="ui.state.player && ui.state.protocolVersion >= 7" class="text-button top-hotbar" aria-label="Toggle hotbar" aria-describedby="active-slot-summary" title="Show or hide hotbar" :aria-pressed="!ui.dock.hudCollapsed" @click="editDock('hudCollapsed', !ui.dock.hudCollapsed)" data-local-keys><span>{{ ui.state.player.selectedSlot + 1 }}</span><img v-if="activeHotbarItem?.count && icons[activeHotbarItem.iconKey]" :src="icons[activeHotbarItem.iconKey]" alt=""><UiIcon v-else name="hand" /><span id="active-slot-summary" class="sr-only">Slot {{ ui.state.player.selectedSlot + 1 }}. <span v-if="activeHotbarItem?.count">{{ activeHotbarItem.name }}</span><span v-else>Empty hand</span></span></button>
-							<button class="text-button square-button" aria-label="Toggle chat panel" title="Show or hide chat" :aria-pressed="dockExpanded || ui.tab === 'chat'" @click="toggleChat" data-local-keys><UiIcon name="chat" /></button>
-							<button v-if="!ui.state.enabled" class="game-button enable" :disabled="!ui.state.connected || ui.offline || ui.busy" @click="enable">Enable controls</button>
-							<button v-if="ui.state.paused" class="game-button resume-button" :disabled="!canAct" @click="act('resume-game')"><UiIcon name="play" />Resume game</button>
-							<button v-else-if="ui.state.screen?.gameplay === true" class="game-button" :disabled="!canAct || !updated" @click="act('pause-game')"><UiIcon name="pause" />Pause game</button>
-							<button v-else class="game-button" :disabled="!canHoldInput" @click="sendEscape"><UiIcon name="close" />Close screen</button>
-							<button class="game-button stop-button" @click="stop"><UiIcon name="stop" />Stop</button>
+							<button v-if="ui.tab === 'control-panel' && ui.state.player && ui.state.protocolVersion >= 7" class="text-button top-hotbar" type="button" aria-label="Toggle hotbar" aria-describedby="active-slot-summary" title="Show or hide hotbar" :aria-pressed="!ui.dock.hudCollapsed" @click="editDock('hudCollapsed', !ui.dock.hudCollapsed)" data-local-keys>
+								<span class="hotbar-icon">
+									<img v-if="activeHotbarItem?.count && icons[activeHotbarItem.iconKey]" :src="icons[activeHotbarItem.iconKey]" alt="">
+									<UiIcon v-else name="hand" />
+									<span class="slot-index">{{ ui.state.player.selectedSlot + 1 }}</span>
+								</span>
+								<span id="active-slot-summary" class="sr-only">Slot {{ ui.state.player.selectedSlot + 1 }}. <span v-if="activeHotbarItem?.count">{{ activeHotbarItem.name }}</span><span v-else>Empty hand</span></span>
+							</button>
+							<div class="session-actions" :class="{ confirming: ui.confirmStop }">
+								<template v-if="ui.confirmStop">
+									<button class="game-button stop-button confirm-stop-button" type="button" aria-label="Stop" @click="confirmStopNow"><span>Stop</span></button>
+									<button class="game-button cancel-stop-button" type="button" @click="cancelStopConfirm"><span>Cancel</span></button>
+								</template>
+								<template v-else>
+									<button v-if="!ui.state.enabled" class="game-button enable-button" type="button" aria-label="Enable controls" title="Enable controls" :disabled="!ui.state.connected || ui.offline || ui.busy" @click="enable"><UiIcon name="controls" /><span>Enable controls</span></button>
+									<button v-if="ui.state.paused" class="game-button resume-button" type="button" aria-label="Resume game" title="Resume game" :disabled="!canAct" @click="act('resume-game')"><UiIcon name="play" /><span>Resume game</span></button>
+									<button v-else-if="ui.state.screen?.gameplay === true" class="game-button" type="button" aria-label="Pause game" title="Pause game" :disabled="!canAct || !updated" @click="act('pause-game')"><UiIcon name="pause" /><span>Pause game</span></button>
+									<button v-else class="game-button" type="button" aria-label="Close screen" title="Close screen" :disabled="!canHoldInput" @click="sendEscape"><UiIcon name="close" /><span>Close screen</span></button>
+									<button class="game-button stop-button" type="button" aria-label="Stop" title="Stop" @click="requestStop"><UiIcon name="stop" /><span>Stop</span></button>
+								</template>
+							</div>
 						</div>
 					</Teleport>
 					<SellTimingSettings :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
@@ -171,8 +286,9 @@ let savedPipState = false;
 let savedPipFloating = false;
 try { savedPipState = localStorage.getItem(pipStateKey) === 'true'; } catch { }
 try { savedPipFloating = localStorage.getItem(pipDockKey) === 'true'; } catch { }
-const ui = reactive({ password: '', guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, donutTab: 'sell', lastView: 'inventory', controlChatOpen: false, mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+const ui = reactive({ password: '', guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, donutTab: 'sell', lastView: 'inventory', controlChatOpen: false, mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
+let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
 try {
 	const saved = JSON.parse(localStorage.getItem(dockKey));
@@ -212,6 +328,25 @@ function toggleChat() {
 	} else editDock('collapsed', !ui.dock.collapsed);
 }
 function cycleStatus() { const modes = ['compact', 'normal', 'hidden']; editDock('statusMode', modes[(modes.indexOf(ui.dock.statusMode) + 1) % modes.length]); }
+const hudCycleTitle = computed(() => {
+	if (ui.dock.hudCollapsed) return 'HUD hidden — click to show compact';
+	if (ui.dock.statusMode === 'compact') return 'HUD: compact — click for full meters';
+	if (ui.dock.statusMode === 'normal') return 'HUD: full meters — click for hotbar only';
+	return 'HUD: hotbar only — click to hide all';
+});
+function cycleHud() {
+	if (ui.dock.hudCollapsed) {
+		ui.dock.hudCollapsed = false;
+		ui.dock.statusMode = 'compact';
+	} else if (ui.dock.statusMode === 'compact') {
+		ui.dock.statusMode = 'normal';
+	} else if (ui.dock.statusMode === 'normal') {
+		ui.dock.statusMode = 'hidden';
+	} else {
+		ui.dock.hudCollapsed = true;
+	}
+	saveDock();
+}
 const chatFiltersKey = `${__APP_SLUG_NAME__}:chat-filters`;
 try {
 	const saved = JSON.parse(localStorage.getItem(chatFiltersKey));
@@ -428,6 +563,7 @@ function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory
 	ui.donutTab = donutTab;
 	ui.selected = null;
 	ui.confirmDrop = false;
+	cancelStopConfirm();
 	if (fromHistory) return;
 	const url = new URL(location.href);
 	const path = tab === 'donutsmp' ? `/donutsmp/${donutTab}` : `/${tab}`;
@@ -615,6 +751,10 @@ async function connect(restore = false) {
 	} catch (error) { ui.loginError = error.message; }
 	finally { ui.connecting = false; }
 }
+async function openGuests() {
+	document.getElementById('app-menu')?.hidePopover?.();
+	await loadGuests();
+}
 async function loadGuests() {
 	try { const response = await fetch('/api/guests'); if (!response.ok) throw new Error('Could not load guests'); ui.guests = (await response.json()).guests; ui.showGuests = true; }
 	catch (error) { ui.error = error.message; }
@@ -630,7 +770,26 @@ async function enable() {
 	catch (error) { ui.error = error.message; }
 	finally { ui.busy = false; }
 }
+function cancelStopConfirm() {
+	ui.confirmStop = false;
+	clearTimeout(stopConfirmTimer);
+	stopConfirmTimer = undefined;
+}
+function requestStop(event) {
+	if (event?.currentTarget instanceof HTMLElement && event.currentTarget.offsetWidth <= 44) {
+		ui.confirmStop = true;
+		clearTimeout(stopConfirmTimer);
+		stopConfirmTimer = setTimeout(cancelStopConfirm, 5000);
+		return;
+	}
+	void stop();
+}
+function confirmStopNow() {
+	cancelStopConfirm();
+	void stop();
+}
 async function stop() {
+	cancelStopConfirm();
 	if (ui.market.watchlistRun.running) { watchlistGeneration++; if (marketJobWaiter) { marketJobWaiter.resolve({ ...ui.market.run, running: false, phase: 'stopped' }); marketJobWaiter = undefined; } }
 	desktop?.cancel(); ui.gesture = null;
 	ui.state = { ...ui.state, enabled: false };
@@ -776,7 +935,12 @@ function cancelGesture() { ui.gesture = null; }
 function containerKey(event) {
 	const target = event.target instanceof Element ? event.target : null;
 	if (event.defaultPrevented || document.querySelector(':popover-open, dialog:modal') || target?.closest('[data-local-keys], input, textarea, select, [contenteditable="true"]')) return;
-	if (event.code === 'Escape') { event.preventDefault(); sendEscape(); return; }
+	if (event.code === 'Escape') {
+		event.preventDefault();
+		if (ui.confirmStop) { cancelStopConfirm(); return; }
+		sendEscape();
+		return;
+	}
 	if (event.key === '/' && ui.tab !== 'chat') {
 		event.preventDefault();
 		if (!ui.message) ui.message = '/';
@@ -806,7 +970,7 @@ onMounted(async () => {
 	} catch { }
 	finally { ui.connecting = false; }
 });
-onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('popstate', restoreTab); clearInterval(chatTimer); escapeInput?.close(); ui.remote?.close(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
+onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('popstate', restoreTab); clearInterval(chatTimer); clearTimeout(stopConfirmTimer); escapeInput?.close(); ui.remote?.close(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
 </script>
 
 <style>
@@ -922,60 +1086,154 @@ img { image-rendering: pixelated; }
 .chat-view :deep(.chat-log) { flex: 1; min-height: 0; height: auto; }
 .chat-view > .panel-heading, .chat-view > .composer { flex: none; }
 .body-overlay { grid-area: body; position: relative; min-width: 0; min-height: 0; pointer-events: none; z-index: var(--status-layer); }
-.status-cycle { padding: 0; min-height: var(--dock-control); }
-.top-hotbar { gap: var(--gap-xs); min-height: var(--dock-control); padding: var(--gap-xs); }
-.top-hotbar img { width: var(--top-item-size); height: var(--top-item-size); object-fit: contain; }
-.topbar [aria-pressed='true'] { color: var(--accent); background: var(--market-hover); }
-.top-stats { display: flex; align-items: center; gap: var(--gap-sm); }
-.top-money { display: flex; align-items: center; gap: var(--gap-sm); color: var(--accent); }
-.topbar, .toolbar, .brand, .connection, .session-controls, .toolbar nav { display: flex; align-items: center; gap: var(--gap-sm); }
-.topbar { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: var(--gap-sm) var(--gap); padding-bottom: var(--gap-sm); }
-.connection { justify-content: flex-end; flex-wrap: wrap; gap: var(--gap-xs) var(--gap-sm); font-size: var(--status-size); }
-.control-status, .game-status { color: var(--muted); }
-.paused-status { display: inline-flex; align-items: center; gap: var(--gap-xs); color: var(--accent); background: var(--dark-panel); font-weight: bold; white-space: nowrap; }
-.paused-status :deep(svg) { width: var(--nav-size); height: var(--nav-size); }
-.header-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--gap-sm); }
+.status-cycle { padding: 2px 5px; gap: 7px; min-height: 28px; border-radius: var(--radius-sm); }
+.status-cycle.hud-hidden { opacity: .5; filter: saturate(.45); }
+.status-cycle:hover, .top-hotbar:hover { background: var(--market-hover); }
+.topbar { display: flex; align-items: center; flex-wrap: nowrap; gap: 0; min-height: 40px; padding: 5px 2px; border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent); margin-bottom: 0; }
+.topbar #header-session-controls, .topbar .session-controls { display: contents; }
+.brand { order: 1; display: inline-flex; align-items: center; gap: 7px; flex: none; min-width: 0; }
+.brand-name { font-size: 15px; letter-spacing: .02em; color: var(--white); white-space: nowrap; }
+.connection { display: inline-flex; align-items: center; flex: none; }
+.status-indicator { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; cursor: default; }
+.status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+.status-indicator.running .status-dot, .running-dot { background: var(--online); box-shadow: 0 0 0 2px color-mix(in srgb, var(--online) 22%, transparent); }
+.status-indicator.paused .status-dot, .paused-dot { background: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent); }
+.status-indicator.offline .status-dot, .offline-dot { background: var(--error); box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 24%, transparent); }
+.top-stats { order: 2; display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 28px; margin-left: 10px; margin-right: 8px; padding-left: 10px; border-left: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.telemetry-divider { width: 1px; height: 12px; background: color-mix(in srgb, var(--line) 65%, transparent); flex: none; }
+.top-money { display: flex; align-items: center; color: var(--accent); font-size: var(--control-label-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.session-actions { order: 4; margin-left: auto; display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.menu-trigger { order: 5; position: relative; margin-left: 20px; anchor-name: --app-menu-trigger; }
+.menu-alert-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--error); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+.mobile-menu-trigger { position: relative; flex: none; width: 38px; padding: 0; border-bottom-color: transparent; color: var(--text); }
+.topbar:has(.session-actions) .menu-trigger::before { content: ''; position: absolute; left: -10px; top: 5px; bottom: 5px; width: 1px; background: color-mix(in srgb, var(--line) 65%, transparent); pointer-events: none; }
+.topbar:not(:has(.session-actions)) .menu-trigger { margin-left: auto; }
+.dock-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 28px; padding: 0 7px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-size: var(--status-size); white-space: nowrap; flex: none; }
+.dock-toggle :deep(svg) { width: 16px; height: 16px; }
+.dock-toggle:hover:not(:disabled) { color: var(--white); background: var(--market-hover); }
+.dock-toggle[aria-pressed='true'] { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: color-mix(in srgb, var(--accent-dim) 45%, transparent); }
+.dock-toggle.square-button { width: 28px; height: 28px; min-height: 28px; padding: 0; }
+.top-hotbar { min-height: 28px; padding: 2px 4px; border-radius: var(--radius-sm); flex: none; }
+.top-hotbar[aria-pressed='false'] { opacity: .45; filter: saturate(.4); }
+.hotbar-icon { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; }
+.hotbar-icon img { width: 20px; height: 20px; object-fit: contain; display: block; }
+.hotbar-icon :deep(svg) { width: 17px; height: 17px; color: var(--text); }
+.hotbar-icon .slot-index { position: absolute; right: -2px; bottom: -2px; font: bold 10px/1 'Game UI', monospace; color: var(--white); text-shadow: 1px 1px #000, -1px 0 #000, 0 -1px #000, 1px 0 #000, 0 1px #000; pointer-events: none; }
 #header-session-controls:empty { display: none; }
+.topbar .session-actions .game-button { min-height: 28px; padding: 3px 9px; font-size: var(--status-size); gap: 5px; white-space: nowrap; border: 1px solid color-mix(in srgb, var(--line) 95%, transparent); border-radius: var(--radius-sm); background: #2c2c2c; color: var(--text); box-shadow: none; text-shadow: none; }
+.topbar .session-actions .game-button:hover:not(:disabled) { background: #3a3a3a; color: var(--white); border-color: var(--muted); }
+.topbar .session-actions .game-button :deep(svg) { width: 14px; height: 14px; }
+.topbar .session-actions .enable-button, .topbar .session-actions .resume-button { background: #234926; border-color: #467d4a; color: #e2ffe4; }
+.topbar .session-actions .enable-button:hover:not(:disabled), .topbar .session-actions .resume-button:hover:not(:disabled) { background: #2f6133; border-color: var(--online); color: var(--white); }
+.topbar .session-actions .stop-button { background: #5a2020; border-color: #9e4242; color: #ffd9d9; }
+.topbar .session-actions .stop-button:hover:not(:disabled), .topbar .session-actions .confirm-stop-button { background: var(--danger); border-color: var(--error); color: var(--white); }
+.topbar .session-actions.confirming .game-button { width: auto; padding: 3px 9px; gap: 4px; }
+.topbar .session-actions.confirming .game-button span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: nowrap; }
+.enable-button { --button: var(--resume-bg); --button-active: var(--resume-hover); }
+.app-menu[popover]:not(:popover-open) { display: none; }
+.app-menu[popover]:popover-open {
+	inset: 46px var(--gap-sm) auto auto;
+	margin: 0;
+	padding: 0;
+	width: min(248px, calc(100vw - 2 * var(--gap-sm)));
+	border: 1px solid var(--line);
+	border-radius: var(--radius-sm);
+	background: #151515;
+	box-shadow: var(--pip-shadow);
+	display: flex;
+	flex-direction: column;
+}
+@supports (top: anchor(bottom)) {
+	.app-menu[popover]:popover-open {
+		position-anchor: --app-menu-trigger;
+		inset: auto;
+		top: anchor(bottom);
+		right: anchor(right);
+		margin-top: 6px;
+		position-try-fallbacks: flip-inline, flip-block;
+	}
+}
+.menu-section { padding: 8px; }
+.menu-section + .menu-section { border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+.menu-identity { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; background: color-mix(in srgb, var(--input) 55%, transparent); }
+.menu-user { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.menu-user strong { font-size: 13px; color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-badge { font-size: 10px; color: var(--muted); padding: 1px 5px; border: 1px solid var(--line); border-radius: var(--radius-sm); white-space: nowrap; }
+.menu-statuses { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--status-size); color: var(--muted); }
+.menu-status { display: inline-flex; align-items: center; gap: 6px; }
+.menu-status.paused-text { color: var(--accent); font-weight: bold; }
+.menu-status.warn-text { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); padding: 1px 6px; border-radius: var(--radius-sm); }
+.menu-items { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
+.menu-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font-size: var(--nav-size); text-align: left; }
+.menu-item :deep(svg) { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.menu-sprite { width: 14px; height: 14px; object-fit: contain; flex: none; }
+.menu-hotbar-icon { width: 18px; height: 18px; flex: none; }
+.menu-hotbar-icon img { width: 16px; height: 16px; }
+.menu-hotbar-icon :deep(svg) { width: 15px; height: 15px; }
+.menu-hotbar-icon .slot-index { font-size: 9px; right: -2px; bottom: -2px; }
+.menu-state-cap { text-transform: capitalize; }
+.menu-item:hover:not(:disabled) { background: var(--market-hover); color: var(--white); }
+.menu-item:hover:not(:disabled) :deep(svg) { color: var(--white); }
+.menu-item[aria-pressed='true'] { color: var(--accent); }
+.menu-item[aria-pressed='true'] :deep(svg) { color: var(--accent); }
+.menu-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-item-state { font-size: var(--status-size); color: var(--muted); padding: 1px 6px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--input) 70%, transparent); }
+.menu-item[aria-pressed='true'] .menu-item-state { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.menu-item.positive-item { color: var(--online); }
+.menu-item.positive-item :deep(svg) { color: var(--online); }
+.menu-item.positive-item:hover:not(:disabled) { color: #e2ffe4; background: color-mix(in srgb, var(--resume-bg) 40%, transparent); }
+.menu-item.danger-item { color: var(--error); }
+.menu-item.danger-item :deep(svg) { color: var(--error); }
+.menu-item.danger-item:hover:not(:disabled) { color: #ffd9d9; background: color-mix(in srgb, var(--danger) 25%, transparent); }
+.menu-item.danger-item:hover:not(:disabled) :deep(svg) { color: #ffd9d9; }
 .control-panel { padding: var(--gap); }
-.control-panel .session-controls { flex-wrap: wrap; }
-.session-controls .game-button { min-height: var(--touch); padding: var(--gap-xs) var(--gap-sm); font-size: var(--control-label-size); }
-.brand { gap: var(--gap-sm); flex-wrap: wrap; } .brand strong { font-size: 18px; } .brand span { color: var(--muted); }
-.toolbar { padding-block: var(--gap-xs); border-block: 1px solid var(--line); margin-bottom: var(--panel-gap); }
-.toolbar nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; gap: var(--gap-xs); }
-.toolbar nav .game-button { padding: var(--gap-xs) var(--gap-sm); font-size: var(--nav-size); }
-.mobile-menu-trigger { flex: none; width: var(--touch); padding: 0; font-size: var(--top-item-size); line-height: 1; }
+.control-panel .session-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-sm); margin-block: var(--gap-sm); }
+.control-panel .session-actions { margin-left: 0; flex-wrap: wrap; }
+.toolbar { display: flex; align-items: stretch; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: var(--panel-gap); }
+.toolbar.with-subnav { margin-bottom: 0; }
+.toolbar nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 1 1 0; min-width: 0; gap: 0; }
+.nav-tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; min-width: 0; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--muted); font-size: var(--nav-size); line-height: 1.2; }
+.nav-tab :deep(svg) { width: 15px; height: 15px; flex: none; }
+.nav-tab span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-tab:hover:not(:disabled):not(.active) { color: var(--white); background: var(--market-hover); }
+.nav-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.subnav-bar { padding: 4px 0 6px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.subnav-bar nav { display: flex; align-items: center; gap: 4px; width: 100%; }
+.subnav-tab { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 28px; min-width: 0; padding: 3px 10px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-size: var(--nav-size); line-height: 1.2; }
+.subnav-tab :deep(svg) { width: 14px; height: 14px; flex: none; }
+.subnav-tab span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subnav-tab:hover:not(:disabled):not(.active) { color: var(--white); background: var(--market-hover); }
+.subnav-tab.active { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 .world-page:has(.mobile-menu-trigger) > .toolbar { flex: none; margin-bottom: var(--gap-xs); }
 .landscape-control .world-page {
 	padding-block: var(--gap-xs);
 	padding-inline: max(var(--gap-xs), env(safe-area-inset-left)) max(var(--gap-xs), env(safe-area-inset-right));
 }
-.landscape-control .toolbar { padding-block: 0; border-block-start: 0; }
-.landscape-control .toolbar nav {
-	display: flex;
-	flex: 1 1 0;
-	min-width: 0;
-	overflow-x: auto;
-	scrollbar-width: none;
-	touch-action: pan-x pinch-zoom;
-}
-.landscape-control .toolbar .game-button { flex: none; min-height: var(--landscape-nav-height); }
+.landscape-control .toolbar { margin-bottom: var(--gap-xs); }
+.landscape-control .toolbar nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 1 1 0; min-width: 0; }
+.landscape-control .nav-tab { flex-direction: row; gap: 5px; min-height: var(--landscape-nav-height); padding: 4px 8px; font-size: var(--nav-size); }
+.landscape-control .nav-tab span { white-space: nowrap; }
 .landscape-control :deep(.player-hud) { padding-block: 0; }
 .compact-session:not(:popover-open) { display: none; }
 .compact-session:popover-open {
-	inset: calc(var(--touch) + 3 * var(--gap-sm)) var(--gap-sm) auto auto;
+	inset: calc(var(--touch) + 2 * var(--gap-sm)) var(--gap-sm) auto auto;
 	margin: 0;
-	padding: var(--gap-sm);
-	width: min(var(--tooltip-max-width), calc(100vw - 2 * var(--gap-sm)));
+	padding: 0;
+	width: min(320px, calc(100vw - 2 * var(--gap-sm)));
+	max-height: calc(100dvh - var(--touch) - 3 * var(--gap-sm));
+	border: 1px solid var(--line);
+	border-radius: var(--radius-sm);
+	background: var(--dark-panel);
 	display: flex;
 	flex-direction: column;
 	align-items: stretch;
+	gap: 0;
+	box-shadow: var(--pip-shadow);
 }
-.compact-session > * { flex-shrink: 0; }
-.compact-session .connection { justify-content: space-between; }
-.compact-session .header-actions { flex-direction: column; align-items: stretch; }
-.compact-session .session-controls { flex-wrap: wrap; }
-#mobile-game-settings { padding-top: var(--gap-sm); border-top: 1px solid var(--line); }
-.compact-session .pip-trigger { align-self: start; padding-inline: var(--gap-sm); font-size: var(--control-label-size); }
+.compact-session .brand, .compact-session .top-hotbar, .compact-session .session-actions { display: none; }
+.compact-session .top-stats { order: 1; margin-left: 0; margin-right: 0; padding: 8px 12px; border-left: 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); justify-content: space-between; }
+.compact-session .app-menu { order: 2; display: flex; flex-direction: column; }
+#mobile-game-settings { order: 3; padding: 8px 10px; border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--panel-gap); align-items: start; }
 .workspace.with-sidebar { grid-template-columns: minmax(0, 1fr) var(--sidebar-width); }
 .workspace.board-workspace { max-width: var(--board-width); margin-inline: auto; }
@@ -1024,32 +1282,67 @@ img { image-rendering: pixelated; }
 .login-screen { min-height: 100dvh; display: grid; place-items: center; padding: var(--gap); }
 .login { width: min(100%, 420px); display: flex; flex-direction: column; gap: var(--gap); } .login h1 { text-align: center; font-size: 26px; } .login > p { text-align: center; }
 
-@container (max-width: 1100px) {
-	.topbar { grid-template-columns: auto auto minmax(0, 1fr); }
-	.connection { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
-	.connection .text-button { margin-left: auto; }
+@container (max-width: 940px) {
 	.workspace.with-sidebar { grid-template-columns: minmax(0, 1fr) var(--sidebar-narrow); }
-	.toolbar nav .game-button { padding-inline: var(--gap-xs); }
 }
 @container (max-width: 760px) {
+	.topbar:has(.enable-button):not(.compact-session) .session-actions:not(.confirming) .game-button { width: 28px; height: 28px; min-height: 28px; padding: 0; gap: 0; }
+	.topbar:has(.enable-button):not(.compact-session) .session-actions:not(.confirming) .game-button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@container (max-width: 680px) {
 	.workspace.with-sidebar { grid-template-columns: minmax(0, 1fr); }
-	.topbar { grid-template-columns: minmax(0, 1fr) auto; gap: var(--gap-xs) var(--gap-sm); }
-	.brand strong { font-size: 17px; }
-	.brand span { display: none; }
-	.top-stats { margin-left: auto; }
-	.top-money { font-size: var(--nav-size); }
-	.header-actions { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; }
-	.session-controls { flex-wrap: wrap; gap: var(--gap-xs); }
-	.session-controls .game-button { flex: 1; font-size: var(--nav-size); padding-inline: var(--gap-xs); }
-	.session-controls .game-button :deep(svg) { display: none; }
-	.connection { font-size: var(--status-size); }
-	.toolbar nav { display: flex; flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: thin; touch-action: pan-x pinch-zoom; }
-	.toolbar nav .game-button { flex: 0 0 auto; gap: var(--gap-xs); padding: var(--gap-xs) var(--gap-sm); font-size: var(--nav-size); }
+	.top-hotbar-icon { display: none; }
+	.topbar .status-indicator.running { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+	.topbar .top-stats { margin-left: 8px; padding-left: 8px; border-left: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+	.topbar:not(.compact-session) .session-actions:not(.confirming) .game-button { width: 28px; height: 28px; min-height: 28px; padding: 0; gap: 0; }
+	.topbar:not(.compact-session) .session-actions:not(.confirming) .game-button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+	.menu-trigger { margin-left: 16px; }
+	.topbar:has(.session-actions) .menu-trigger::before { left: -8px; }
+	.nav-tab { flex-direction: column; gap: 3px; min-height: 42px; padding: 5px 1px; font-size: 9.5px; line-height: 1.15; text-align: center; }
+	.nav-tab span { white-space: normal; overflow-wrap: normal; word-break: normal; max-width: 100%; }
+	.nav-tab :deep(svg) { width: 15px; height: 15px; }
+	.toolbar:has(.mobile-menu-trigger) .nav-tab { font-size: 8.5px; padding-inline: 0; }
+	.mobile-menu-trigger { width: 32px; }
+	.subnav-bar nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; }
+	.subnav-tab { flex-direction: column; gap: 2px; min-height: 38px; padding: 4px 2px; font-size: 9.5px; line-height: 1.15; text-align: center; }
+	.subnav-tab span { white-space: normal; overflow-wrap: normal; word-break: normal; max-width: 100%; }
+	.subnav-tab :deep(svg) { width: 14px; height: 14px; }
 	.game-panel { padding: var(--gap-sm); }
 	.interaction-bar .game-button { font-size: var(--status-size); }
 	.side-view { display: grid; grid-template-columns: minmax(0, 1fr); }
 	.item-inspector { position: static; }
 	.board-help { font-size: var(--status-size); }
 	.item-actions { grid-template-columns: repeat(3, 1fr); }
+}
+@container (max-width: 440px) {
+	.topbar { padding: 4px 0; min-height: 36px; }
+	.brand { gap: 5px; }
+	.brand-name { font-size: 13px; }
+	.topbar .top-stats { margin-left: 6px; padding-left: 6px; gap: 5px; }
+	.status-cycle { padding: 0 2px; min-height: 26px; }
+	.top-stats :deep(.player-vitals) { flex-direction: column; align-items: flex-start; gap: 1px; font-size: 10px; line-height: 1.1; }
+	.top-stats :deep(.vital) { gap: 3px; }
+	.top-stats :deep(.vital img) { width: 10px; height: 10px; }
+	.top-money { font-size: var(--status-size); }
+	.session-actions { gap: 3px; }
+	.topbar:not(.compact-session) .session-actions:not(.confirming) .game-button { width: 26px; height: 26px; min-height: 26px; }
+	.topbar:not(.compact-session) .session-actions.confirming .game-button { height: 26px; min-height: 26px; padding: 2px 7px; font-size: var(--status-size); }
+	.menu-trigger { width: 26px; height: 26px; min-height: 26px; margin-left: 14px; }
+	.topbar:has(.session-actions) .menu-trigger::before { left: -7px; }
+}
+@container (max-width: 400px) {
+	.brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+	.topbar .top-stats { margin-left: 0; padding-left: 0; border-left: 0; }
+}
+@container (max-width: 340px) {
+	.topbar .top-stats { margin-right: 4px; gap: 4px; }
+	.top-money { font-size: 10px; }
+	.session-actions { gap: 2px; }
+	.topbar:not(.compact-session) .session-actions:not(.confirming) .game-button { width: 24px; height: 24px; min-height: 24px; }
+	.topbar:not(.compact-session) .session-actions.confirming .game-button { height: 24px; min-height: 24px; padding: 2px 5px; font-size: 10px; }
+	.menu-trigger { width: 24px; height: 24px; min-height: 24px; margin-left: 10px; }
+	.topbar:has(.session-actions) .menu-trigger::before { left: -5px; }
+	.nav-tab { font-size: 8px; padding: 4px 0; }
+	.subnav-tab { font-size: 8px; padding: 4px 0; }
 }
 </style>

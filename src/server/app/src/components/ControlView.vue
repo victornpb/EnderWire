@@ -1,14 +1,21 @@
 <template>
 	<section v-show="active" class="world-controls" aria-label="Control">
 		<Teleport to="#mobile-game-settings" defer :disabled="!compact">
-			<header v-show="active" class="world-heading" aria-label="Game settings">
+			<header v-show="active" class="world-heading" :class="{ 'compact-heading': compact }" aria-label="Game settings">
 				<h1 class="sr-only">Control</h1>
-				<button v-if="state.player && !guest" type="button" class="world-readout coordinates" aria-label="Cycle coordinate visibility" :aria-description="coordinateLabels[ui.coords]" @click="toggleCoords" data-local-keys>
-					<UiIcon name="world" /><span class="readout-label">XYZ</span>
-					<strong v-if="ui.coords === 'all'">{{ Math.floor(state.player.x) }} / {{ Math.floor(state.player.y) }} / {{ Math.floor(state.player.z) }}</strong>
-					<strong v-else-if="ui.coords === 'height'">&bull;&bull;&bull; / {{ Math.floor(state.player.y) }} / &bull;&bull;&bull;</strong>
-					<strong v-else>&bull;&bull;&bull; / &bull;&bull;&bull; / &bull;&bull;&bull;</strong>
-				</button>
+				<div class="world-readouts">
+					<button v-if="state.player && !guest" type="button" class="world-readout coordinates" aria-label="Cycle coordinate visibility" :aria-description="coordinateLabels[ui.coords]" @click="toggleCoords" data-local-keys>
+						<UiIcon name="world" /><span class="readout-label">XYZ</span>
+						<strong v-if="ui.coords === 'all'">{{ Math.floor(state.player.x) }} / {{ Math.floor(state.player.y) }} / {{ Math.floor(state.player.z) }}</strong>
+						<strong v-else-if="ui.coords === 'height'">&bull;&bull;&bull; / {{ Math.floor(state.player.y) }} / &bull;&bull;&bull;</strong>
+						<strong v-else>&bull;&bull;&bull; / &bull;&bull;&bull; / &bull;&bull;&bull;</strong>
+					</button>
+					<div v-if="state.protocolVersion >= 6" class="world-readout target-line">
+						<span class="readout-label">Looking at</span>
+						<strong v-if="state.target?.type === 'block' || state.target?.type === 'entity'" :title="state.target.name">{{ state.target.name }}</strong>
+						<strong v-else>Air</strong>
+					</div>
+				</div>
 				<div v-if="state.protocolVersion >= 6" class="world-tools">
 					<button class="game-button" type="button" ref="streaming-trigger" popovertarget="streaming-settings" style="anchor-name: --streaming-settings">Streaming</button>
 					<button class="game-button" type="button" :aria-pressed="ui.preview" @click="togglePreview">
@@ -58,11 +65,6 @@
 					</div>
 					<button v-if="mobileMenu && !menuOpen && menuKeyboardReady" type="button" class="game-button" :aria-pressed="ui.menuKeyboard" @pointerdown.prevent @click="openGameplayKeyboard">Keyboard</button>
 					<button class="game-button stop-button" @click="release">Release inputs</button>
-				</div>
-				<div v-if="state.protocolVersion >= 6" class="world-readout target-line">
-					<span class="readout-label">Looking at</span>
-					<strong v-if="state.target?.type === 'block' || state.target?.type === 'entity'" :title="state.target.name">{{ state.target.name }}</strong>
-					<strong v-else>Air</strong>
 				</div>
 			</header>
 		</Teleport>
@@ -914,8 +916,13 @@ onUnmounted(() => {
 </script>
 <style scoped>
 .world-controls { display: flex; flex: 1; flex-direction: column; gap: var(--gap-xs); min-height: 0; container-type: inline-size; }
-.world-heading, .world-tools, .preview-readouts { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-xs) var(--gap-sm); min-width: 0; }
-.world-heading { justify-content: space-between; }
+.world-heading, .world-readouts, .world-tools, .preview-readouts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.world-heading { justify-content: space-between; padding: 2px 0 6px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.world-heading.compact-heading { flex-direction: column; align-items: stretch; gap: 8px; padding: 0; border-bottom: 0; }
+.world-heading.compact-heading .world-readouts { justify-content: space-between; }
+.world-heading.compact-heading .world-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.world-heading.compact-heading .world-tools > button { width: 100%; min-width: 0; }
+.world-heading.compact-heading .world-tools > .stop-button { grid-column: 1 / -1; }
 .layout-edit-bar {
 	position: absolute;
 	inset-block-start: var(--gap-xs);
@@ -928,7 +935,11 @@ onUnmounted(() => {
 @media (any-pointer: coarse) and (not (any-pointer: fine)) {
 	.capture-toggle { display: none; }
 }
-.world-tools > button, .streaming-menu button { padding-inline: var(--gap-sm); font-size: var(--control-label-size); }
+.world-tools > button, .streaming-menu button { min-height: 28px; padding: 3px 9px; font-size: var(--status-size); }
+.world-tools > .game-button { border: 1px solid color-mix(in srgb, var(--line) 95%, transparent); border-radius: var(--radius-sm); background: #2c2c2c; color: var(--text); box-shadow: none; text-shadow: none; }
+.world-tools > .game-button:hover:not(:disabled) { background: #3a3a3a; color: var(--white); border-color: var(--muted); }
+.world-tools > .game-button.stop-button { background: #5a2020; border-color: #9e4242; color: #ffd9d9; }
+.world-tools > .game-button.stop-button:hover:not(:disabled) { background: var(--danger); border-color: var(--error); color: var(--white); }
 @supports (top: anchor(bottom)) {
 	.streaming-menu { position-anchor: --streaming-settings; inset: auto; top: anchor(bottom); left: anchor(left); margin-top: var(--gap-xs); position-try-fallbacks: flip-inline, flip-block; }
 }
@@ -951,14 +962,15 @@ onUnmounted(() => {
 .streaming-readout-options { display: grid; gap: var(--gap-xs); padding-block-start: var(--gap-sm); border-top: 1px solid var(--line); }
 .streaming-readout-options label { display: flex; align-items: center; justify-content: flex-start; gap: var(--gap-sm); min-height: var(--touch); }
 .streaming-readout-options input { flex: none; width: 1em; height: 1em; min-height: 0; margin: 0; padding: 0; }
-.world-readout { display: inline-flex; align-items: center; gap: var(--gap-xs); padding-inline: var(--gap-xs); border: 1px solid var(--line); background: var(--dark-panel); color: var(--text); font-size: var(--status-size); white-space: nowrap; }
-.world-readout :deep(svg) { width: var(--status-size); height: var(--status-size); }
+.world-readout { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 2px 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font-size: var(--status-size); white-space: nowrap; }
+.world-readout :deep(svg) { width: 13px; height: 13px; }
+.preview-readouts .world-readout { background: color-mix(in srgb, var(--dark-panel) 85%, transparent); border: 1px solid var(--line); }
 .readout-label, .world-hint { color: var(--muted); }
 .coordinates { flex: none; font-variant-numeric: tabular-nums; }
-.coordinates:hover { color: var(--accent); border-color: var(--accent-dim); }
+.coordinates:hover { color: var(--accent); background: var(--market-hover); }
 .target-line, .target-line strong { min-width: 0; overflow: hidden; }
-.target-line strong { text-overflow: ellipsis; }
-.target-line { flex: 0 0 100%; justify-content: center; }
+.target-line strong { text-overflow: ellipsis; max-width: 180px; }
+.target-line { flex: 0 1 auto; }
 .world-hint { font-size: var(--control-label-size); overflow-wrap: anywhere; }
 .world-layout { position: relative; display: grid; gap: var(--gap-xs); min-height: 0; }
 .world-layout.with-touch, .menu-pad, .menu-hit-area { touch-action: none; }

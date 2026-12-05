@@ -32,13 +32,15 @@ test('refresh restores the browser session and Lock clears it', async ({ page, c
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
-	await expect(page.getByRole('button', { name: 'Lock', exact: true })).toBeVisible();
+	const menu = page.getByRole('button', { name: 'Menu', exact: true });
+	await expect(menu).toBeVisible();
 	const cookie = (await context.cookies()).find(cookie => cookie.name === 'enderwire_session');
 	expect(cookie.httpOnly).toBe(true); expect(cookie.sameSite).toBe('Strict');
 	expect(await page.evaluate(() => localStorage.getItem('password'))).toBeNull();
 	await page.reload();
-	await expect(page.getByRole('button', { name: 'Lock', exact: true })).toBeVisible();
+	await expect(menu).toBeVisible();
 	await expect(page.getByLabel('Password', { exact: true })).not.toBeVisible();
+	await menu.click();
 	await page.getByRole('button', { name: 'Lock', exact: true }).click();
 	await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
 	await page.reload();
@@ -52,7 +54,7 @@ test('new chat appears as a translucent click-through toast at the top', async (
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	await page.getByRole('button', { name: 'Collapse chat', exact: true }).click();
 	const overlay = page.getByRole('log', { name: 'New messages', exact: true });
-	await expect(page.getByRole('button', { name: 'Lock', exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
 	await expect(overlay.locator('.chat-toast')).toHaveCount(0);
 	await request.post('/__fixture', { data: { chat: 'Overlay delivery test' } });
 	await expect(overlay).toContainText('Overlay delivery test');

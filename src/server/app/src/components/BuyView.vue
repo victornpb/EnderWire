@@ -1,13 +1,24 @@
 <template>
-	<section class="buy-view" aria-labelledby="buy-title" data-local-keys>
-		<div class="dark-panel buy-panel">
-			<div class="panel-heading"><h1 id="buy-title">Buy Auction</h1><button v-if="page !== null" class="game-button" type="button" :disabled="!enabled" @click="$emit('close')">Close auction</button></div>
+	<section class="buy-view" :class="{ 'is-live': page !== null }" aria-labelledby="buy-title" data-local-keys>
+		<div class="buy-header">
+			<div class="buy-title-row" :class="{ 'sr-only': page !== null }">
+				<h1 id="buy-title">Buy Auction</h1>
+				<p class="buy-subtitle">Search live DonutSMP auction listings</p>
+			</div>
 			<form class="buy-search" @submit.prevent="submitSearch">
-				<label>Item name <input v-model="filters.query" type="search" maxlength="80" placeholder="Search DonutSMP auction" required></label>
-				<button class="game-button" :disabled="!enabled || !filters.query.trim()">Search</button>
-				<button class="filter-button search-shortcut" type="button" @click="showSavedSearches('bookmarks')">Bookmarks</button>
-				<button v-if="page === null && !searchHistory.entries.length" class="filter-button search-shortcut" type="button" @click="showSavedSearches('recent')">Recent searches</button>
-				<button v-if="page === null && activeFilters" class="filter-clear" type="button" @click="clearFilters">Clear filters</button>
+				<div class="search-field">
+					<label class="sr-only" for="buy-item-query">Item name</label>
+					<UiIcon name="search" class="search-icon" />
+					<input id="buy-item-query" v-model="filters.query" type="search" maxlength="80" placeholder="Search DonutSMP auction..." required>
+					<button class="buy-btn buy-btn-primary search-submit" :disabled="!enabled || !filters.query.trim()">Search</button>
+				</div>
+				<div class="search-actions">
+					<button class="buy-btn buy-btn-ghost search-shortcut" type="button" @click="showSavedSearches('bookmarks')"><UiIcon name="bookmark" /><span>Bookmarks</span></button>
+					<button v-if="page === null && !searchHistory.entries.length" class="buy-btn buy-btn-ghost search-shortcut" type="button" @click="showSavedSearches('recent')"><UiIcon name="history" /><span>Recent searches</span></button>
+					<button v-if="page !== null" class="buy-btn buy-btn-ghost search-shortcut" type="button" aria-label="Show all recent searches" title="Recent searches" @click="showSavedSearches('recent')"><UiIcon name="history" /><span>Recent</span></button>
+					<button v-if="page === null && activeFilters" class="buy-btn buy-btn-ghost filter-clear" type="button" @click="clearFilters">Clear filters</button>
+					<button v-if="page !== null" class="buy-btn buy-btn-danger close-auction" type="button" :disabled="!enabled" @click="$emit('close')"><UiIcon name="close" /><span>Close auction</span></button>
+				</div>
 			</form>
 			<p v-if="page === null && !savedSearchGroups.length" class="buy-empty">Search for an item to open the live auction.</p>
 		</div>
@@ -20,93 +31,101 @@
 				<AuctionSavedSearchList :group="group" :entries="group.entries" :range-columns="rangeColumns" :enabled="enabled" @open="repeatSearch" @remove="removeSavedSearch" />
 			</section>
 		</div>
-		<dialog ref="saved-search-dialog" class="dark-panel saved-dialog" aria-labelledby="auction-saved-title" @close="searchHistory.dialogGroup = ''">
+		<dialog ref="saved-search-dialog" class="saved-dialog" aria-labelledby="auction-saved-title" @close="searchHistory.dialogGroup = ''">
 			<template v-if="activeSavedGroup">
-				<div class="panel-heading">
+				<div class="saved-dialog-header">
 					<h2 id="auction-saved-title">{{ activeSavedGroup.label }}</h2>
 					<div class="saved-dialog-actions">
-						<button v-if="activeSavedGroup.id === 'recent' && activeSavedGroup.entries.length" class="filter-clear" type="button" @click="clearRecentSearches">Clear all recents</button>
-						<button class="text-button" type="button" aria-label="Close saved searches" @click="savedSearchDialog.close()"><UiIcon name="close" /></button>
+						<button v-if="activeSavedGroup.id === 'recent' && activeSavedGroup.entries.length" class="buy-btn buy-btn-ghost filter-clear" type="button" @click="clearRecentSearches">Clear all recents</button>
+						<button class="buy-btn buy-btn-icon" type="button" aria-label="Close saved searches" @click="savedSearchDialog.close()"><UiIcon name="close" /></button>
 					</div>
 				</div>
-				<AuctionSavedSearchList v-if="activeSavedGroup.entries.length" :group="activeSavedGroup" :entries="activeSavedGroup.entries" :range-columns="rangeColumns" :enabled="enabled" :bookmarkable="activeSavedGroup.id === 'recent'" :reorderable="activeSavedGroup.id === 'bookmarks'" full @open="repeatSearch" @remove="removeSavedSearch" @bookmark="bookmarkSavedSearch" @move="moveBookmark" @label="labelBookmark" />
-				<p v-else class="buy-empty">No saved entries.</p>
+				<div class="saved-dialog-body">
+					<AuctionSavedSearchList v-if="activeSavedGroup.entries.length" :group="activeSavedGroup" :entries="activeSavedGroup.entries" :range-columns="rangeColumns" :enabled="enabled" :bookmarkable="activeSavedGroup.id === 'recent'" :reorderable="activeSavedGroup.id === 'bookmarks'" full @open="repeatSearch" @remove="removeSavedSearch" @bookmark="bookmarkSavedSearch" @move="moveBookmark" @label="labelBookmark" />
+					<p v-else class="buy-empty">No saved entries.</p>
+				</div>
 			</template>
 		</dialog>
-		<p v-if="searchHistory.failed" class="buy-empty" role="status">Saved searches could not sync with the server.</p>
-		<div v-if="page !== null" class="dark-panel buy-panel">
-			<div class="buy-filters" role="group" aria-label="Listing filters">
-				<div class="filter-toolbar">
-					<button class="filter-button" type="button" :aria-expanded="filters.panel === 'display'" aria-controls="auction-display-options" @click="openFilterPanel('display', 'auction-display-options', $event)">Display options</button>
-					<button v-if="activeSortColumn" class="filter-chip" type="button" :aria-label="'Remove sorting by ' + activeSortColumn.label + ', ' + sortDirection(activeSortColumn)" title="Restore auction order" @click="filters.sort = 'slot'">
-						{{ activeSortColumn.label }} <span v-if="filters.sort === activeSortColumn.asc">&uarr;</span><span v-else>&darr;</span> &times;
-					</button>
-					<button v-if="filters.itemType" class="filter-chip" type="button" :aria-label="'Remove item type ' + filters.itemType.name" @click="filters.itemType = null">{{ filters.itemType.name }} &times;</button>
-					<button v-if="filters.quantity !== ''" class="filter-chip" type="button" :aria-label="'Remove quantity ' + filters.quantity" @click="filters.quantity = ''">Qty {{ filters.quantity }} &times;</button>
-					<button v-for="option in filters.enchantments" :key="option" class="filter-chip" type="button" :aria-label="'Remove ' + option" @click="toggleEnchantment(option)">{{ option }} &times;</button>
-					<button v-if="filters.shulkers" class="filter-chip" type="button" aria-label="Remove Exclude shulkers filter" @click="filters.shulkers = false">Exclude shulkers &times;</button>
-					<button v-for="column in activeRangeColumns" :key="column.id" class="filter-chip" type="button" :aria-label="'Remove ' + column.label + ' filter'" :title="'Remove ' + column.label + ' filter'" @click="filters.ranges[column.id] = { min: '', max: '' }">{{ column.label }} <AuctionRangeValue :range="filters.ranges[column.id]" :format="column.range" /> &times;</button>
-					<button v-if="activeFilters" class="filter-clear" type="button" @click="clearFilters">Clear filters</button>
-					<button v-if="bookmarkQuery" class="filter-button bookmark-button" type="button" :aria-pressed="Boolean(currentBookmark)" @click="toggleBookmark">
-						<UiIcon name="bookmark" /><span v-if="currentBookmark">Bookmarked</span><span v-else>Bookmark view</span>
-					</button>
-				</div>
-				<div id="auction-item-types" class="filter-panel" popover @toggle="syncFilterPanel">
-					<input v-model="filters.typeSearch" type="search" aria-label="Find item types" placeholder="Find an item type">
-					<div class="filter-options">
-						<button class="filter-button" type="button" :aria-pressed="filters.itemType === null" @click="selectType(null)">All items</button>
-						<button v-for="type in visibleItemTypes" :key="type.id" class="filter-button" type="button" :aria-pressed="filters.itemType?.id === type.id" @click="selectType(type)">{{ type.name }} <small>{{ type.count }}</small></button>
+		<p v-if="searchHistory.failed" class="buy-empty buy-sync-error" role="status">Saved searches could not sync with the server.</p>
+		<div v-if="page !== null" class="buy-workspace">
+			<div class="buy-bar">
+				<div class="buy-filters" role="group" aria-label="Listing filters">
+					<div class="filter-toolbar">
+						<button class="filter-button" type="button" :aria-expanded="filters.panel === 'display'" aria-controls="auction-display-options" @click="openFilterPanel('display', 'auction-display-options', $event)"><UiIcon name="settings" /><span>Display options</span></button>
+						<button v-if="activeSortColumn" class="filter-chip" type="button" :aria-label="'Remove sorting by ' + activeSortColumn.label + ', ' + sortDirection(activeSortColumn)" title="Restore auction order" @click="filters.sort = 'slot'">
+							{{ activeSortColumn.label }} <span v-if="filters.sort === activeSortColumn.asc">&uarr;</span><span v-else>&darr;</span> &times;
+						</button>
+						<button v-if="filters.itemType" class="filter-chip" type="button" :aria-label="'Remove item type ' + filters.itemType.name" @click="filters.itemType = null">{{ filters.itemType.name }} &times;</button>
+						<button v-if="filters.quantity !== ''" class="filter-chip" type="button" :aria-label="'Remove quantity ' + filters.quantity" @click="filters.quantity = ''">Qty {{ filters.quantity }} &times;</button>
+						<button v-for="option in filters.enchantments" :key="option" class="filter-chip" type="button" :aria-label="'Remove ' + option" @click="toggleEnchantment(option)">{{ option }} &times;</button>
+						<button v-if="filters.shulkers" class="filter-chip" type="button" aria-label="Remove Exclude shulkers filter" @click="filters.shulkers = false">Exclude shulkers &times;</button>
+						<button v-for="column in activeRangeColumns" :key="column.id" class="filter-chip" type="button" :aria-label="'Remove ' + column.label + ' filter'" :title="'Remove ' + column.label + ' filter'" @click="filters.ranges[column.id] = { min: '', max: '' }">{{ column.label }} <AuctionRangeValue :range="filters.ranges[column.id]" :format="column.range" /> &times;</button>
+						<button v-if="activeFilters" class="filter-clear" type="button" @click="clearFilters">Clear filters</button>
+						<button v-if="bookmarkQuery" class="filter-button bookmark-button" type="button" :aria-pressed="Boolean(currentBookmark)" @click="toggleBookmark">
+							<UiIcon name="bookmark" /><span v-if="currentBookmark">Bookmarked</span><span v-else>Bookmark view</span>
+						</button>
 					</div>
-					<p v-if="!visibleItemTypes.length" class="buy-empty">No matching item types on this page.</p>
-				</div>
-				<div id="auction-enchantments" class="filter-panel" popover @toggle="syncFilterPanel">
-					<input v-model="filters.enchantmentSearch" type="search" aria-label="Find enchantments" placeholder="Find an enchantment">
-					<div class="filter-options">
-						<button v-for="option in visibleEnchantments" :key="option" class="filter-button" type="button" :aria-pressed="filters.enchantments.includes(option)" @click="toggleEnchantment(option)">{{ option }}</button>
+					<div id="auction-item-types" class="filter-panel" popover @toggle="syncFilterPanel">
+						<input v-model="filters.typeSearch" type="search" aria-label="Find item types" placeholder="Find an item type">
+						<div class="filter-options">
+							<button class="filter-button" type="button" :aria-pressed="filters.itemType === null" @click="selectType(null)">All items</button>
+							<button v-for="type in visibleItemTypes" :key="type.id" class="filter-button" type="button" :aria-pressed="filters.itemType?.id === type.id" @click="selectType(type)">{{ type.name }} <small>{{ type.count }}</small></button>
+						</div>
+						<p v-if="!visibleItemTypes.length" class="buy-empty">No matching item types on this page.</p>
 					</div>
-					<p v-if="visibleEnchantments.length" class="buy-empty">Listings must match every selected enchantment.</p>
-					<p v-else class="buy-empty">No matching enchantments on this page.</p>
-				</div>
-				<div id="auction-more-filters" class="filter-panel" popover @toggle="syncFilterPanel">
-					<div v-if="filters.panel === 'quantity'" class="filter-ranges">
-						<label>Stack size <input v-model.number="filters.quantity" class="buy-quantity" type="number" min="1" max="99" step="1" placeholder="Any"></label>
-						<label><input v-model="filters.shulkers" type="checkbox"> Exclude shulkers</label>
+					<div id="auction-enchantments" class="filter-panel" popover @toggle="syncFilterPanel">
+						<input v-model="filters.enchantmentSearch" type="search" aria-label="Find enchantments" placeholder="Find an enchantment">
+						<div class="filter-options">
+							<button v-for="option in visibleEnchantments" :key="option" class="filter-button" type="button" :aria-pressed="filters.enchantments.includes(option)" @click="toggleEnchantment(option)">{{ option }}</button>
+						</div>
+						<p v-if="visibleEnchantments.length" class="buy-empty">Listings must match every selected enchantment.</p>
+						<p v-else class="buy-empty">No matching enchantments on this page.</p>
 					</div>
-					<div v-else class="filter-ranges">
-						<fieldset v-for="column in rangeColumns" v-show="filters.panel === column.id" :key="column.id" class="buy-filter-group">
-							<legend>{{ column.range.label }}</legend>
-							<label>Min <input v-model.number="filters.ranges[column.id].min" class="buy-quantity" :aria-label="'Minimum ' + column.range.unit" type="number" min="0" :max="column.range.max" step="any" placeholder="Any"></label>
-							<label>Max <input v-model.number="filters.ranges[column.id].max" class="buy-quantity" :aria-label="'Maximum ' + column.range.unit" type="number" min="0" :max="column.range.max" step="any" placeholder="Any"></label>
-						</fieldset>
+					<div id="auction-more-filters" class="filter-panel" popover @toggle="syncFilterPanel">
+						<div v-if="filters.panel === 'quantity'" class="filter-ranges">
+							<label>Stack size <input v-model.number="filters.quantity" class="buy-quantity" type="number" min="1" max="99" step="1" placeholder="Any"></label>
+							<label class="filter-check"><input v-model="filters.shulkers" type="checkbox"> Exclude shulkers</label>
+						</div>
+						<div v-else class="filter-ranges">
+							<fieldset v-for="column in rangeColumns" v-show="filters.panel === column.id" :key="column.id" class="buy-filter-group">
+								<legend>{{ column.range.label }}</legend>
+								<div class="range-inputs">
+									<label>Min <input v-model.number="filters.ranges[column.id].min" class="buy-quantity" :aria-label="'Minimum ' + column.range.unit" type="number" min="0" :max="column.range.max" step="any" placeholder="Any"></label>
+									<label>Max <input v-model.number="filters.ranges[column.id].max" class="buy-quantity" :aria-label="'Maximum ' + column.range.unit" type="number" min="0" :max="column.range.max" step="any" placeholder="Any"></label>
+								</div>
+							</fieldset>
+						</div>
+					</div>
+					<div id="auction-display-options" class="filter-panel display-menu" popover @toggle="syncFilterPanel">
+						<div class="display-fields">
+							<label>Sort by
+								<select v-model="filters.sort" aria-label="Sort by">
+									<option value="slot">Auction order</option>
+									<optgroup v-for="column in columns" :key="column.id" :label="column.label">
+										<option :value="column.asc">{{ column.label }} &uarr;</option>
+										<option :value="column.desc">{{ column.label }} &darr;</option>
+									</optgroup>
+								</select>
+							</label>
+							<label>Filtered listings <select v-model="filters.visibility" aria-label="Filtered listings"><option value="hide">Hide</option><option value="dim">Dim</option></select></label>
+							<label>Durability display <select v-model="filters.durabilityDisplay" aria-label="Durability display" @change="saveDurabilityDisplay"><option value="percent">Percentage</option><option value="points">Remaining / max</option><option value="both">Both</option></select></label>
+						</div>
+						<label class="display-check"><input v-model="marketStats.enabled" type="checkbox" @change="saveMarketStats"> Show market stats</label>
 					</div>
 				</div>
-				<div id="auction-display-options" class="filter-panel display-menu" popover @toggle="syncFilterPanel">
-					<div class="display-fields">
-						<label>Sort by
-							<select v-model="filters.sort" aria-label="Sort by">
-								<option value="slot">Auction order</option>
-								<optgroup v-for="column in columns" :key="column.id" :label="column.label">
-									<option :value="column.asc">{{ column.label }} &uarr;</option>
-									<option :value="column.desc">{{ column.label }} &darr;</option>
-								</optgroup>
-							</select>
-						</label>
-						<label>Filtered listings <select v-model="filters.visibility" aria-label="Filtered listings"><option value="hide">Hide</option><option value="dim">Dim</option></select></label>
-						<label>Durability display <select v-model="filters.durabilityDisplay" aria-label="Durability display" @change="saveDurabilityDisplay"><option value="percent">Percentage</option><option value="points">Remaining / max</option><option value="both">Both</option></select></label>
+				<nav class="buy-pagination buy-pagination-top" aria-label="Auction pagination top">
+					<p class="page-status" role="status">Page {{ page }} &middot; {{ matchingCount }} of {{ listings.length }} match</p>
+					<div class="pager-group">
+						<button class="buy-btn buy-btn-pager" type="button" aria-label="Previous page" title="Previous page" :disabled="!canClick || !previous" @click="$emit('click-slot', previous)"><UiIcon name="chevron-left" /><span>Prev</span></button>
+						<button class="buy-btn buy-btn-pager" type="button" aria-label="Next page" title="Next page" :disabled="!canClick || !next" @click="$emit('click-slot', next)"><span>Next</span><UiIcon name="chevron-right" /></button>
 					</div>
-					<label class="display-check"><input v-model="marketStats.enabled" type="checkbox" @change="saveMarketStats"> Show market stats</label>
-				</div>
+				</nav>
 			</div>
-			<nav class="buy-pagination" aria-label="Auction pagination top">
-				<p role="status">Page {{ page }} &middot; {{ matchingCount }} of {{ listings.length }} match</p>
-				<button class="game-button" :disabled="!canClick || !previous" @click="$emit('click-slot', previous)">Previous page</button>
-				<button class="game-button" :disabled="!canClick || !next" @click="$emit('click-slot', next)">Next page</button>
-			</nav>
 			<div v-if="listings.length" class="buy-table-scroll" tabindex="0" aria-label="Scroll auction listings">
 				<table class="buy-table" role="table" aria-label="Auction listings">
 					<thead role="rowgroup">
 						<tr role="row">
-							<th v-for="column in visibleColumns" :key="column.id" scope="col" :aria-label="column.label" :aria-sort="sortDirection(column)">
+							<th v-for="column in visibleColumns" :key="column.id" scope="col" :aria-label="column.label" :aria-sort="sortDirection(column)" :class="'col-' + column.id">
 								<div class="column-controls">
 									<span class="column-label">{{ column.label }}</span>
 									<div class="column-buttons">
@@ -120,12 +139,12 @@
 								</div>
 							</th>
 							<th v-if="marketStats.enabled" scope="col" class="market-stats">Market median <small>For this quantity</small></th>
-							<th scope="col" aria-label="Action"></th>
+							<th scope="col" aria-label="Action" class="col-action"></th>
 						</tr>
 					</thead>
 					<tbody role="rowgroup">
 						<tr v-for="row in rows" :key="row.key" role="row" :class="{ dimmed: row.filtered }">
-							<td role="cell" class="buy-number"><button class="buy-cell-button" type="button" :aria-label="'Filter by quantity ' + row.quantity" :aria-pressed="filters.quantity === row.quantity" @click="filters.quantity = row.quantity">{{ row.quantity }}</button></td>
+							<td role="cell" class="buy-number buy-qty"><button class="buy-cell-button qty-pill" type="button" :aria-label="'Filter by quantity ' + row.quantity" :aria-pressed="filters.quantity === row.quantity" @click="filters.quantity = row.quantity">{{ row.quantity }}</button></td>
 							<th scope="row" role="rowheader" class="buy-item">
 								<button class="buy-item-label" type="button" :title="row.tooltip" @click="selectListingItem(row)">
 									<span class="item-slot buy-icon"><img v-if="icons[row.iconKey]" :src="icons[row.iconKey]" alt=""></span>
@@ -137,15 +156,15 @@
 								<span v-if="row.marketStats?.comparison < 0" class="price-comparison below-median" title="Below market median"><span aria-hidden="true">&darr;</span><span class="sr-only">Below market median</span></span>
 								<span v-else-if="row.marketStats?.comparison > 0" class="price-comparison above-median" title="Above market median"><span aria-hidden="true">&uarr;</span><span class="sr-only">Above market median</span></span>
 							</td>
-							<td v-if="showStackPricing" role="cell" class="buy-number"><span v-if="row.approximate">&asymp;</span>{{ money.format(row.unitPrice) }}</td>
-							<td v-if="showStackPricing" role="cell" class="buy-number"><template v-if="row.stackPrice !== null"><span v-if="row.approximate">&asymp;</span>{{ money.format(row.stackPrice) }} <small class="stack-size">({{ row.stackSize }})</small></template><span v-else>&mdash;</span></td>
-							<td v-if="showEnchantments" role="cell">
+							<td v-if="showStackPricing" role="cell" class="buy-number buy-secondary"><span v-if="row.approximate">&asymp;</span>{{ money.format(row.unitPrice) }}</td>
+							<td v-if="showStackPricing" role="cell" class="buy-number buy-secondary"><template v-if="row.stackPrice !== null"><span v-if="row.approximate">&asymp;</span>{{ money.format(row.stackPrice) }} <small class="stack-size">({{ row.stackSize }})</small></template><span v-else class="cell-dash">&mdash;</span></td>
+							<td v-if="showEnchantments" role="cell" class="buy-enchantments">
 								<template v-if="row.enchantments.length">
 									<template v-for="(enchantment, index) in row.enchantments" :key="enchantment">
-										<span v-if="index">, </span><button class="buy-cell-button" type="button" :aria-label="'Filter by ' + enchantment" :aria-pressed="filters.enchantments.includes(enchantment)" @click="toggleEnchantment(enchantment)">{{ enchantment }}</button>
+										<span v-if="index" class="ench-sep">, </span><button class="buy-cell-button ench-tag" type="button" :aria-label="'Filter by ' + enchantment" :aria-pressed="filters.enchantments.includes(enchantment)" @click="toggleEnchantment(enchantment)">{{ enchantment }}</button>
 									</template>
 								</template>
-								<span v-else>&mdash;</span>
+								<span v-else class="cell-dash">&mdash;</span>
 							</td>
 							<td v-if="showDurability" role="cell">
 								<div v-if="row.durability" class="durability">
@@ -154,27 +173,29 @@
 									<span v-else-if="filters.durabilityDisplay === 'points'">{{ row.durability.remaining }} / {{ row.durability.max }}</span>
 									<span v-else>{{ percent.format(row.durability.percent) }} <small class="durability-points">({{ row.durability.remaining }} / {{ row.durability.max }})</small></span>
 								</div>
-								<span v-else>&mdash;</span>
+								<span v-else class="cell-dash">&mdash;</span>
 							</td>
-							<td v-if="showSelfDestruct" role="cell"><span v-if="row.selfDestruct">{{ row.selfDestruct.label }}</span><span v-else>&mdash;</span></td>
+							<td v-if="showSelfDestruct" role="cell" class="buy-timer"><span v-if="row.selfDestruct" :class="{ urgent: row.selfDestruct.seconds < 10800 }">{{ row.selfDestruct.label }}</span><span v-else class="cell-dash">&mdash;</span></td>
 							<td v-if="marketStats.enabled" role="cell" class="market-stats">
 								<template v-if="row.marketStats">
 									<span>{{ money.format(row.marketStats.median) }}</span>
 									<small v-if="row.marketStats.change !== null" title="Median change from the previous scan" :class="{ rising: row.marketStats.change > 0, falling: row.marketStats.change < 0 }">{{ trend.format(row.marketStats.change) }}</small>
 								</template>
-								<span v-else-if="marketStats.loading">Loading</span>
-								<span v-else-if="marketStats.failed">Unavailable</span>
-								<span v-else>No history</span>
+								<span v-else-if="marketStats.loading" class="cell-dash">Loading</span>
+								<span v-else-if="marketStats.failed" class="cell-dash">Unavailable</span>
+								<span v-else class="cell-dash">No history</span>
 							</td>
-							<td role="cell" class="buy-action"><button class="game-button" :aria-label="'Buy ' + row.name" :disabled="!canClick" @click="$emit('click-slot', row.selection)">Buy</button></td>
+							<td role="cell" class="buy-action"><button class="buy-btn buy-btn-buy" :aria-label="'Buy ' + row.name" :disabled="!canClick" @click="$emit('click-slot', row.selection)">Buy</button></td>
 						</tr>
 					</tbody>
 				</table>
 			</div>
-			<nav v-if="rows.length" class="buy-pagination" aria-label="Auction pagination bottom">
-				<p>Page {{ page }}</p>
-				<button class="game-button" type="button" :disabled="!canClick || !previous" @click="$emit('click-slot', previous)">Previous page</button>
-				<button class="game-button" type="button" :disabled="!canClick || !next" @click="$emit('click-slot', next)">Next page</button>
+			<nav v-if="rows.length" class="buy-pagination buy-pagination-bottom" aria-label="Auction pagination bottom">
+				<p class="page-status">Page {{ page }}</p>
+				<div class="pager-group">
+					<button class="buy-btn buy-btn-pager" type="button" aria-label="Previous page" title="Previous page" :disabled="!canClick || !previous" @click="$emit('click-slot', previous)"><UiIcon name="chevron-left" /><span>Prev</span></button>
+					<button class="buy-btn buy-btn-pager" type="button" aria-label="Next page" title="Next page" :disabled="!canClick || !next" @click="$emit('click-slot', next)"><span>Next</span><UiIcon name="chevron-right" /></button>
+				</div>
 			</nav>
 			<section v-if="showPageSummary" class="page-summary" aria-labelledby="auction-page-summary">
 				<h2 id="auction-page-summary">This page has no listings that match your filters</h2>
@@ -192,11 +213,11 @@
 					</ul>
 				</div>
 				<div class="page-summary-actions">
-					<button class="filter-button" type="button" @click="clearFilters">Clear all filters</button>
-					<button class="game-button" type="button" :disabled="!canClick || !next" @click="$emit('click-slot', next)">Next page</button>
+					<button class="buy-btn buy-btn-ghost" type="button" @click="clearFilters">Clear all filters</button>
+					<button class="buy-btn buy-btn-primary" type="button" :disabled="!canClick || !next" @click="$emit('click-slot', next)">Next page</button>
 				</div>
 			</section>
-			<p v-if="!listings.length" class="buy-empty">No listings with a readable price on this page.</p>
+			<p v-if="!listings.length" class="buy-empty buy-workspace-empty">No listings with a readable price on this page.</p>
 		</div>
 	</section>
 </template>
@@ -381,8 +402,8 @@ function positionFilterPanel() {
 	const anchor = filterButton.getBoundingClientRect();
 	const { clientWidth, clientHeight } = filterButton.ownerDocument.documentElement;
 	const { offsetWidth, offsetHeight } = openPanel;
-	const left = Math.max(0, Math.min(anchor.left, clientWidth - offsetWidth));
-	const top = anchor.bottom + offsetHeight <= clientHeight ? anchor.bottom : Math.max(0, anchor.top - offsetHeight);
+	const left = Math.max(4, Math.min(anchor.left, clientWidth - offsetWidth - 4));
+	const top = anchor.bottom + 4 + offsetHeight <= clientHeight ? anchor.bottom + 4 : Math.max(4, anchor.top - offsetHeight - 4);
 	openPanel.style.left = left + 'px';
 	openPanel.style.top = top + 'px';
 }
@@ -638,150 +659,712 @@ const visibleColumns = computed(() => {
 </script>
 
 <style scoped>
-.buy-view, .buy-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); min-width: 0; }
-.buy-view { container-type: inline-size; }
-.buy-search, .buy-pagination { display: flex; align-items: end; flex-wrap: wrap; gap: var(--gap-sm) var(--gap); }
-.buy-search label { flex: 1 1 var(--market-field-width); display: grid; gap: var(--gap-xs); }
-.buy-search input { width: 100%; min-width: 0; }
-.buy-search .search-shortcut { min-height: var(--touch); }
-.saved-suggestions { display: grid; justify-self: center; gap: var(--gap); width: min(100%, var(--buy-suggestions-width)); font-size: var(--market-label-size); }
-.saved-group { display: grid; gap: var(--gap-xs); min-width: 0; }
-.saved-heading { display: flex; align-items: center; justify-content: center; gap: var(--gap-sm); }
-.saved-heading h2 { margin: 0; color: var(--muted); font-size: inherit; }
-.saved-more { min-height: var(--market-dense-icon); padding: 0 var(--gap-xs); color: var(--accent); }
-.saved-dialog { position: fixed; inset: 0; margin: auto; width: min(var(--buy-suggestions-width), calc(100% - 2 * var(--gap))); max-height: 80dvh; overflow-y: auto; color: var(--text); font-size: var(--market-label-size); }
-.saved-dialog[open] { display: grid; gap: var(--gap-sm); }
-.saved-dialog h2 { margin: 0; }
-.saved-dialog-actions { display: flex; align-items: center; gap: var(--gap-xs); }
-.saved-dialog::backdrop { background: var(--modal-backdrop); }
-.buy-table-scroll { min-width: 0; overflow-x: auto; overflow-y: hidden; }
-.buy-filters, .buy-pagination, .buy-table { font-size: var(--market-label-size); }
-.buy-filters { display: grid; gap: var(--gap-sm); min-width: 0; }
-.filter-toolbar, .filter-options, .filter-ranges { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-sm); }
-.buy-filters label { display: flex; align-items: center; gap: var(--gap-xs); }
-.buy-filters input[type='checkbox'] { width: 1em; height: 1em; min-height: 0; margin: 0; padding: 0; }
-.filter-button, .filter-chip, .filter-clear {
-	min-height: var(--dock-control);
-	padding: var(--gap-xs) var(--gap-sm);
-	border: 1px solid var(--line);
-	border-radius: var(--radius-sm);
-	background: var(--input);
-	color: var(--text);
-	text-align: left;
+.buy-view {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 16px;
+	min-width: 0;
+	container-type: inline-size;
 }
-.filter-button[aria-expanded='true'], .filter-button[aria-pressed='true'], .filter-chip {
-	color: var(--accent);
+.buy-view.is-live { gap: 8px; }
+
+/* Header & Search Bar */
+.buy-header {
+	display: grid;
+	gap: 10px;
+	width: min(100%, 660px);
+	justify-self: center;
+	padding-top: 8px;
+}
+.buy-view.is-live .buy-header {
+	width: 100%;
+	max-width: none;
+	justify-self: stretch;
+	padding-top: 0;
+	gap: 0;
+}
+.buy-title-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+}
+.buy-title-row h1 {
+	font-size: 18px;
+	color: var(--white);
+	letter-spacing: .01em;
+}
+.buy-subtitle {
+	font-size: var(--market-label-size);
+	color: var(--muted);
+}
+
+.buy-search {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.search-field {
+	position: relative;
+	display: flex;
+	align-items: center;
+	flex: 1 1 260px;
+	min-width: 0;
+	background: #101010;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 3px;
+}
+.search-field:focus-within {
 	border-color: var(--accent-dim);
 }
-.filter-button:hover, .filter-chip:hover, .filter-clear:hover { border-color: var(--muted); }
-.filter-button small { color: var(--muted); padding-inline-start: var(--gap-xs); }
-.filter-clear { background: transparent; color: var(--muted); }
+.search-icon {
+	position: absolute;
+	left: 10px;
+	width: 15px;
+	height: 15px;
+	color: var(--muted);
+	pointer-events: none;
+}
+.search-field input {
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: 36px;
+	padding: 6px 8px 6px 32px;
+	border: 0;
+	background: transparent;
+	color: var(--white);
+	font-size: 13px;
+}
+.search-field input:focus-visible { outline: none; }
+.buy-view.is-live .search-field input { min-height: 32px; font-size: 12.5px; }
+.search-submit {
+	flex: none;
+	min-height: 28px;
+	margin: 3px;
+	padding: 0 12px;
+}
+.buy-view.is-live .search-submit { min-height: 26px; padding: 0 10px; }
+
+.search-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	flex: none;
+}
+
+/* Flat Obsidian Utility Buttons */
+.buy-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-height: 32px;
+	padding: 4px 10px;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 3px;
+	background: #242424;
+	color: var(--text);
+	font-size: var(--market-label-size);
+	white-space: nowrap;
+}
+.buy-btn :deep(svg) { width: 14px; height: 14px; flex: none; }
+.buy-btn:hover:not(:disabled) {
+	background: #303030;
+	border-color: var(--muted);
+	color: var(--white);
+}
+.buy-btn-primary {
+	background: #2d2b18;
+	border-color: var(--accent-dim);
+	color: var(--accent);
+}
+.buy-btn-primary:hover:not(:disabled) {
+	background: #3d3a1e;
+	border-color: var(--accent);
+	color: var(--white);
+}
+.buy-btn-ghost {
+	background: transparent;
+	border-color: color-mix(in srgb, var(--line) 75%, transparent);
+	color: var(--muted);
+}
+.buy-btn-ghost:hover:not(:disabled) {
+	background: var(--market-hover);
+	border-color: var(--muted);
+	color: var(--white);
+}
+.buy-btn-danger {
+	background: #3a1a1a;
+	border-color: #7c3535;
+	color: #ffc8c8;
+}
+.buy-btn-danger:hover:not(:disabled) {
+	background: #5a2020;
+	border-color: var(--error);
+	color: var(--white);
+}
+.buy-btn-icon {
+	width: 30px;
+	min-height: 30px;
+	padding: 0;
+	background: transparent;
+	border-color: transparent;
+	color: var(--muted);
+}
+.buy-btn-icon:hover:not(:disabled) {
+	background: var(--market-hover);
+	border-color: transparent;
+	color: var(--white);
+}
+.buy-btn-pager {
+	min-height: 28px;
+	padding: 2px 8px;
+	font-size: 11px;
+	background: #202020;
+	border-color: color-mix(in srgb, var(--line) 80%, transparent);
+	color: var(--text);
+}
+.buy-btn-pager :deep(svg) { width: 13px; height: 13px; }
+.buy-btn-buy {
+	min-height: 30px;
+	padding: 2px 12px;
+	background: #203b23;
+	border-color: #3d6d42;
+	color: #d8f8db;
+	font-size: 12px;
+}
+.buy-btn-buy:hover:not(:disabled) {
+	background: #2c5430;
+	border-color: var(--online);
+	color: var(--white);
+}
+
+/* Saved Suggestions (Idle State) */
+.saved-suggestions {
+	display: grid;
+	justify-self: center;
+	gap: 18px;
+	width: min(100%, 660px);
+	font-size: var(--market-label-size);
+}
+.saved-group {
+	display: grid;
+	gap: 8px;
+	min-width: 0;
+}
+.saved-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding-bottom: 5px;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+}
+.saved-heading h2 {
+	margin: 0;
+	color: var(--muted);
+	font-size: 11.5px;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+}
+.saved-more {
+	min-height: 24px;
+	padding: 0 6px;
+	color: var(--accent);
+	font-size: 11.5px;
+	border-radius: 2px;
+}
+.saved-more:hover { background: var(--market-hover); }
+
+/* Saved Searches Dialog */
+.saved-dialog {
+	position: fixed;
+	inset: 0;
+	margin: auto;
+	padding: 0;
+	width: min(560px, calc(100% - 2 * var(--gap)));
+	max-height: 80dvh;
+	overflow: hidden;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: #151515;
+	color: var(--text);
+	box-shadow: var(--pip-shadow);
+	font-size: var(--market-label-size);
+}
+.saved-dialog[open] {
+	display: flex;
+	flex-direction: column;
+}
+.saved-dialog-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 10px 14px;
+	background: #1b1b1b;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	flex: none;
+}
+.saved-dialog-header h2 {
+	margin: 0;
+	font-size: 14px;
+	color: var(--white);
+}
+.saved-dialog-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.saved-dialog-body {
+	overflow-y: auto;
+	padding: 12px 14px;
+}
+.saved-dialog::backdrop { background: var(--modal-backdrop); }
+
+.buy-sync-error { justify-self: center; }
+
+/* Live Auction Workspace */
+.buy-workspace {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	min-width: 0;
+	background: #161616;
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	border-radius: 3px;
+}
+.buy-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px 14px;
+	padding: 8px 10px;
+	background: #1b1b1b;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.buy-filters, .buy-pagination, .buy-table { font-size: var(--market-label-size); }
+.buy-filters {
+	display: flex;
+	align-items: center;
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-y: visible;
+}
+.filter-toolbar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.filter-options, .filter-ranges {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.buy-filters label { display: flex; align-items: center; gap: 6px; }
+.buy-filters input[type='checkbox'] { width: 1em; height: 1em; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
+
+.filter-button, .filter-chip, .filter-clear {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-height: 28px;
+	padding: 2px 9px;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #202020;
+	color: var(--text);
+	font-size: 11.5px;
+	text-align: left;
+	white-space: nowrap;
+}
+.filter-button :deep(svg) { width: 13px; height: 13px; color: var(--muted); flex: none; }
+.filter-button[aria-expanded='true'],
+.filter-button[aria-pressed='true'],
+.filter-chip {
+	background: color-mix(in srgb, var(--accent) 11%, #1b1b1b);
+	color: var(--accent);
+	border-color: color-mix(in srgb, var(--accent-dim) 80%, transparent);
+}
+.filter-button[aria-expanded='true'] :deep(svg),
+.filter-button[aria-pressed='true'] :deep(svg) { color: var(--accent); }
+.filter-button:hover, .filter-chip:hover, .filter-clear:hover {
+	border-color: var(--muted);
+	color: var(--white);
+}
+.filter-chip:hover { color: var(--accent); border-color: var(--accent); }
+.filter-button small { color: var(--muted); padding-inline-start: 2px; }
+.filter-clear {
+	background: transparent;
+	border-color: transparent;
+	color: var(--muted);
+}
+.filter-clear:hover {
+	background: var(--market-hover);
+	border-color: transparent;
+}
+.bookmark-button { margin-inline-start: auto; }
+.bookmark-button :deep(svg) { width: 13px; height: 13px; }
+
+/* Popovers */
 .filter-panel {
 	display: grid;
-	gap: var(--gap-sm);
-	padding: var(--gap-sm);
+	gap: 8px;
+	padding: 10px;
 	min-width: 0;
 	border: 1px solid var(--line);
-	background: var(--input);
+	background: #151515;
 	color: var(--text);
+	box-shadow: var(--pip-shadow);
 }
 .filter-panel[popover] {
 	position: fixed;
 	inset: auto;
 	margin: 0;
 	width: max-content;
+	min-width: 210px;
 	max-width: calc(100vw - var(--gap));
-	max-height: min(50vh, var(--market-field-width));
+	max-height: min(50vh, 300px);
 	overflow: auto;
-	border-radius: var(--radius-sm);
+	border-radius: 3px;
 }
 .filter-panel[popover]:not(:popover-open) { display: none; }
-.filter-panel.display-menu { max-height: 60dvh; gap: var(--gap-sm); padding: var(--gap-sm); }
-.display-fields { display: grid; gap: var(--gap-xs); }
-.display-fields label { justify-content: space-between; gap: var(--gap); }
-.display-fields select { min-height: var(--dock-control); padding: var(--gap-xs); }
-.display-check { border-top: 1px solid var(--line); padding-block: var(--gap-sm) var(--gap-xs); }
-.bookmark-button { display: inline-flex; align-items: center; gap: var(--gap-xs); margin-inline-start: auto; }
-.bookmark-button svg { width: 1em; height: 1em; }
-.filter-panel input[type='search'] { width: 100%; }
-.buy-filter-group {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--gap-xs) var(--gap-sm);
-	min-width: 0;
-	padding: var(--gap-xs);
+.filter-panel.display-menu { max-height: 60dvh; gap: 10px; padding: 12px; min-width: 248px; }
+.display-fields { display: grid; gap: 8px; }
+.display-fields label { justify-content: space-between; gap: 12px; color: var(--muted); font-size: 11.5px; }
+.display-fields select {
+	min-height: 28px;
+	padding: 2px 6px;
 	border: 1px solid var(--line);
+	border-radius: 2px;
+	background: #0c0c0c;
+	color: var(--white);
+	font-size: 11.5px;
 }
-.buy-filter-group legend { color: var(--muted); }
-.buy-quantity { width: var(--tax-input-width); }
-.buy-pagination { align-items: center; }
-.buy-pagination p { margin-right: auto; }
-.page-summary { display: grid; justify-items: center; gap: var(--gap); padding: var(--gap-lg) var(--gap-sm); text-align: center; }
-.page-summary h2 { margin: 0; color: var(--accent); }
-.page-summary-preview { display: grid; gap: var(--gap-sm); min-width: 0; }
-.page-summary h3 { margin: 0; color: var(--muted); font-size: var(--market-label-size); }
-.page-summary-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap-sm); }
-.page-items { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap-sm); margin: 0; padding: 0; list-style: none; }
-.page-items li { display: flex; align-items: center; gap: var(--gap-xs); padding: var(--gap-xs) var(--gap-sm); background: var(--market-stripe); border-radius: var(--radius-sm); text-align: left; }
-.page-items .buy-icon { width: var(--market-dense-icon); height: var(--market-dense-icon); }
-.page-item-label { display: grid; min-width: 0; font-size: var(--market-label-size); overflow-wrap: anywhere; }
-.page-item-label small { color: var(--muted); }
-.buy-table { width: 100%; border-collapse: collapse; text-align: left; }
-.buy-table th, .buy-table td { padding: var(--buy-row-padding); vertical-align: middle; }
-.buy-table thead { background: var(--market-stripe); }
-.buy-table thead th { color: var(--muted); vertical-align: top; }
-.column-controls { display: grid; justify-items: start; }
-.column-label { white-space: nowrap; }
-.column-controls:hover { color: var(--text); }
-.column-buttons { display: flex; }
+.display-check {
+	border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	padding-top: 10px;
+	color: var(--text);
+	font-size: 12px;
+	cursor: pointer;
+}
+.filter-panel input[type='search'],
+.filter-panel input[type='number'] {
+	min-height: 30px;
+	padding: 4px 8px;
+	border: 1px solid var(--line);
+	border-radius: 2px;
+	background: #0c0c0c;
+	color: var(--white);
+	font-size: 12px;
+}
+.filter-panel input[type='search'] { width: 100%; }
+.filter-check { cursor: pointer; font-size: 12px; }
+.buy-filter-group {
+	display: grid;
+	gap: 6px;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.buy-filter-group legend {
+	padding: 0;
+	margin-bottom: 2px;
+	color: var(--muted);
+	font-size: 11px;
+	letter-spacing: .03em;
+}
+.range-inputs { display: flex; flex-wrap: wrap; gap: 8px; }
+.range-inputs label { color: var(--muted); font-size: 11.5px; }
+.buy-quantity { width: 88px; }
+
+/* Pagination */
+.buy-pagination {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.buy-pagination-top {
+	flex: none;
+	padding-left: 10px;
+	border-left: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.buy-pagination-bottom {
+	justify-content: space-between;
+	padding: 8px 10px;
+	background: #1b1b1b;
+	border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.page-status {
+	color: var(--muted);
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.pager-group {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+/* Auction Table */
+.buy-table-scroll {
+	min-width: 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+.buy-table {
+	width: 100%;
+	border-collapse: collapse;
+	text-align: left;
+}
+.buy-table th, .buy-table td {
+	padding: 5px 8px;
+	vertical-align: middle;
+}
+.buy-table th:first-child, .buy-table td:first-child { padding-inline-start: 10px; }
+.buy-table th:last-child, .buy-table td:last-child { padding-inline-end: 10px; }
+.buy-table thead {
+	background: #131313;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+}
+.buy-table thead th {
+	padding-block: 6px 5px;
+	color: var(--muted);
+	font-size: 11px;
+	font-weight: normal;
+	letter-spacing: .02em;
+	white-space: nowrap;
+	vertical-align: top;
+}
+.column-controls {
+	display: grid;
+	justify-items: start;
+	gap: 2px;
+}
+.column-label { white-space: nowrap; line-height: 1.2; }
+.column-controls:hover { color: var(--white); }
+.column-buttons {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	margin-inline-start: -3px;
+}
 .column-button {
 	display: grid;
 	place-items: center;
-	min-width: var(--market-dense-icon);
-	min-height: var(--market-dense-icon);
+	width: 18px;
+	height: 18px;
+	min-width: 18px;
+	min-height: 18px;
 	padding: 0;
 	border: 0;
-	border-radius: var(--radius-sm);
+	border-radius: 2px;
 	background: transparent;
 	color: inherit;
+	opacity: .45;
 	white-space: nowrap;
 }
-.column-button:hover, .column-button[aria-expanded='true'], .column-filter.active, th[aria-sort] .column-sort {
+.column-controls:hover .column-button,
+.column-button:focus-visible,
+.column-button[aria-expanded='true'],
+.column-filter.active,
+th[aria-sort] .column-sort { opacity: 1; }
+.column-button:hover,
+.column-button[aria-expanded='true'],
+.column-filter.active,
+th[aria-sort] .column-sort {
 	background: var(--market-hover);
 	color: var(--accent);
 }
-.sort-icon, .filter-icon { width: 1em; height: 1em; background: currentColor; }
-.sort-icon { clip-path: polygon(50% 10%, 80% 42%, 20% 42%, 50% 10%, 50% 90%, 20% 58%, 80% 58%, 50% 90%); }
-th[aria-sort='ascending'] .sort-icon { clip-path: polygon(50% 20%, 90% 75%, 10% 75%); }
-th[aria-sort='descending'] .sort-icon { clip-path: polygon(10% 25%, 90% 25%, 50% 80%); }
-.filter-icon { clip-path: polygon(5% 15%, 95% 15%, 62% 55%, 62% 80%, 38% 90%, 38% 55%); }
-.buy-table tbody tr { border-top: 1px solid var(--line); }
-.buy-table tbody tr:nth-child(even) { background: var(--market-stripe); }
-.buy-table tbody tr:hover, .buy-table tbody tr:has(:focus-visible) {
+.sort-icon, .filter-icon { width: 10px; height: 10px; background: currentColor; }
+.sort-icon { clip-path: polygon(50% 8%, 82% 40%, 18% 40%, 50% 8%, 50% 92%, 18% 60%, 82% 60%, 50% 92%); }
+th[aria-sort='ascending'] .sort-icon { clip-path: polygon(50% 20%, 90% 78%, 10% 78%); }
+th[aria-sort='descending'] .sort-icon { clip-path: polygon(10% 22%, 90% 22%, 50% 80%); }
+.filter-icon { clip-path: polygon(5% 15%, 95% 15%, 62% 55%, 62% 82%, 38% 92%, 38% 55%); }
+
+.buy-table tbody tr {
+	border-top: 1px solid rgb(255 255 255 / 6%);
+}
+.buy-table tbody tr:first-child { border-top: 0; }
+.buy-table tbody tr:nth-child(even) { background: rgb(255 255 255 / 2%); }
+.buy-table tbody tr:hover,
+.buy-table tbody tr:has(:focus-visible) {
 	background: var(--buy-row-hover);
 	outline: 1px solid var(--accent-dim);
 	outline-offset: -1px;
 }
-.buy-item-label, .buy-cell-button { padding: 0; border: 0; background: transparent; text-align: left; overflow-wrap: anywhere; }
-.buy-item-label { display: flex; align-items: center; gap: var(--gap-sm); }
-.buy-item-label:hover strong, .buy-item-label:focus-visible strong, .buy-cell-button:hover, .buy-cell-button:focus-visible, .buy-cell-button[aria-pressed='true'] { color: var(--accent); text-decoration: underline; }
-.buy-icon { width: var(--buy-icon-size); height: var(--buy-icon-size); flex: none; }
+.buy-table tbody tr.dimmed { opacity: var(--buy-dim-opacity); }
+
+.buy-item-label, .buy-cell-button {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	text-align: left;
+	overflow-wrap: anywhere;
+}
+.buy-qty { width: 1%; }
+.qty-pill {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 26px;
+	padding: 2px 6px;
+	border-radius: 2px;
+	background: rgb(255 255 255 / 5%);
+	color: var(--text);
+	font-size: 11.5px;
+	text-align: center;
+}
+.qty-pill:hover, .qty-pill:focus-visible, .qty-pill[aria-pressed='true'] {
+	background: color-mix(in srgb, var(--accent) 16%, transparent);
+	color: var(--accent);
+	text-decoration: none;
+}
+
+.buy-item { min-width: 150px; }
+.buy-item-label {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	color: var(--white);
+	overflow-wrap: break-word;
+	word-break: normal;
+}
+.buy-item-label strong { font-weight: normal; font-size: 12.5px; line-height: 1.25; }
+.buy-item-label:hover strong, .buy-item-label:focus-visible strong {
+	color: var(--accent);
+	text-decoration: underline;
+}
+.buy-icon {
+	width: var(--buy-icon-size);
+	height: var(--buy-icon-size);
+	flex: none;
+	border-radius: 2px;
+}
 .buy-icon img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
-.buy-price { color: var(--accent); font-weight: bold; }
-.price-comparison { margin-inline-start: var(--gap-xs); }
+
+.buy-price { color: var(--accent); font-weight: bold; font-size: 12.5px; }
+.price-comparison { margin-inline-start: 4px; font-weight: bold; }
 .below-median { color: var(--online); }
 .above-median { color: var(--error); }
 .buy-number { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.stack-size, .durability-points { display: block; }
-.buy-number small, .buy-empty { color: var(--muted); }
-.buy-table tbody tr.dimmed { opacity: var(--buy-dim-opacity); }
-.durability { display: grid; gap: var(--gap-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.durability meter { width: 100%; max-width: var(--buy-meter-width); min-width: 0; }
-.durability-points { color: var(--muted); }
+.buy-secondary { color: #cfcfcf; }
+.stack-size, .durability-points { display: block; font-size: 10.5px; color: var(--muted); }
+.cell-dash, .buy-empty { color: var(--muted); }
+.buy-workspace-empty { padding: 24px 12px; text-align: center; }
+
+.buy-enchantments { line-height: 1.5; }
+.ench-sep { color: var(--muted); }
+.ench-tag {
+	padding: 1px 4px;
+	border-radius: 2px;
+	color: #d8c8ff;
+}
+.ench-tag:hover, .ench-tag:focus-visible, .ench-tag[aria-pressed='true'] {
+	background: color-mix(in srgb, var(--accent) 16%, transparent);
+	color: var(--accent);
+	text-decoration: none;
+}
+
+.durability {
+	display: grid;
+	gap: 3px;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+	font-size: 11px;
+}
+.durability meter {
+	width: 72px;
+	height: 8px;
+	min-width: 0;
+}
+
+.buy-timer { white-space: nowrap; font-variant-numeric: tabular-nums; color: #d8d8d8; }
+.buy-timer .urgent { color: #f5b96b; }
+
 .market-stats { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.market-stats small { display: block; color: var(--muted); }
+.market-stats small { display: block; font-size: 10.5px; color: var(--muted); }
 .market-stats .rising { color: var(--online); }
 .market-stats .falling { color: var(--error); }
-.buy-action { text-align: right; }
-.buy-action .game-button { min-height: var(--buy-icon-size); padding: var(--buy-row-padding) var(--gap-sm); }
+.buy-action { text-align: right; width: 1%; }
+
+/* No-Match Summary */
+.page-summary {
+	display: grid;
+	justify-items: center;
+	gap: 14px;
+	margin-top: 4px;
+	padding: 24px 14px;
+	text-align: center;
+	border-top: 1px solid rgb(255 255 255 / 6%);
+}
+.page-summary h2 { margin: 0; font-size: 14px; color: var(--accent); }
+.page-summary-preview { display: grid; gap: 8px; min-width: 0; }
+.page-summary h3 { margin: 0; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.page-summary-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.page-items { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.page-items li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 10px 5px 6px;
+	background: #1f1f1f;
+	border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	border-radius: 3px;
+	text-align: left;
+}
+.page-items .buy-icon { width: 26px; height: 26px; }
+.page-item-label { display: grid; min-width: 0; font-size: 11.5px; overflow-wrap: anywhere; }
+.page-item-label strong { font-weight: normal; color: var(--white); }
+.page-item-label small { color: var(--muted); font-size: 10.5px; }
+
+/* Responsive Compaction */
+@container (max-width: 780px) {
+	.buy-pagination-top {
+		flex: 1 1 100%;
+		justify-content: space-between;
+		padding-left: 0;
+		padding-top: 6px;
+		border-left: 0;
+		border-top: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+	}
+}
+@container (max-width: 560px) {
+	.buy-header { padding-top: 4px; gap: 8px; }
+	.buy-title-row h1 { font-size: 16px; }
+	.buy-search { gap: 6px; }
+	.search-field { flex: 1 1 100%; }
+	.search-actions { width: 100%; flex-wrap: nowrap; gap: 4px; }
+	.search-actions .close-auction { margin-inline-start: auto; }
+	.buy-btn { min-height: 28px; padding: 3px 8px; font-size: 11px; }
+	.buy-bar { padding: 6px 8px; gap: 6px; }
+	.filter-toolbar { gap: 4px; }
+	.filter-button, .filter-chip, .filter-clear { min-height: 26px; padding: 2px 7px; font-size: 10.5px; gap: 4px; }
+	.buy-pagination-top { flex-wrap: nowrap; gap: 6px; }
+	.page-status { font-size: 10.5px; }
+	.buy-btn-pager { min-height: 26px; padding: 2px 6px; font-size: 10.5px; gap: 3px; }
+	.buy-pagination-bottom { padding: 6px 8px; }
+	.buy-table th, .buy-table td { padding: 4px 7px; }
+	.buy-table th:first-child, .buy-table td:first-child { padding-inline-start: 8px; }
+	.buy-table th:last-child, .buy-table td:last-child { padding-inline-end: 8px; }
+	.buy-item { min-width: 132px; }
+	.buy-item-label { gap: 7px; }
+	.buy-btn-buy { min-height: 28px; padding: 2px 10px; font-size: 11px; }
+}
+@container (max-width: 360px) {
+	.search-actions .buy-btn { padding: 2px 6px; gap: 3px; font-size: 10px; }
+	.search-actions .buy-btn :deep(svg) { width: 12px; height: 12px; }
+	.buy-btn-pager span { display: none; }
+	.buy-btn-pager { padding: 2px 6px; }
+}
 </style>

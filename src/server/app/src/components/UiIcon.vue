@@ -44,6 +44,10 @@
 		<template v-else-if="name === 'more'"><circle cx="6" cy="12" r="1.5" fill="currentColor" /><circle cx="12" cy="12" r="1.5" fill="currentColor" /><circle cx="18" cy="12" r="1.5" fill="currentColor" /></template>
 		<template v-else-if="name === 'menu'"><path d="M4 7h16M4 12h16M4 17h16" /></template>
 		<template v-else-if="name === 'controls'"><rect x="2" y="6" width="20" height="12" rx="4" /><path d="M6 12h4M8 10v4" /><circle cx="15.5" cy="13" r="1.1" fill="currentColor" stroke="none" /><circle cx="18" cy="11" r="1.1" fill="currentColor" stroke="none" /></template>
+		<template v-else-if="name === 'search'"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></template>
+		<template v-else-if="name === 'history'"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" /></template>
+		<template v-else-if="name === 'chevron-left'"><path d="m15 18-6-6 6-6" /></template>
+		<template v-else-if="name === 'chevron-right'"><path d="m9 6 6 6-6 6" /></template>
 	</svg>
 </template>
 <script setup>

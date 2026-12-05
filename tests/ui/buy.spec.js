@@ -143,7 +143,7 @@ test('Buy Auction filters live results and clicks the guarded native slot on the
 	await expect(pickaxe.locator('.buy-icon')).toHaveCSS('width', '42px');
 	await expect(pickaxe.locator('.buy-icon')).toHaveCSS('height', '42px');
 	await expect(pickaxe.locator('.buy-icon')).toHaveCSS('background-color', 'rgb(139, 139, 139)');
-	await expect(pickaxe.locator('.buy-price')).toHaveCSS('padding', '2px');
+	await expect(pickaxe.locator('.buy-price')).toHaveCSS('padding', '4px 7px');
 	await expect(pickaxe.locator('.buy-price')).toHaveText('$24M');
 	await expect(pickaxe.getByRole('cell').nth(3)).toHaveText('\u2014');
 	await pickaxe.getByRole('button', { name: 'Shard Pickaxe', exact: true }).click();
@@ -335,10 +335,6 @@ test('Buy Auction filters live results and clicks the guarded native slot on the
 	await bookmarksDialog.getByRole('button', { name: 'Close saved searches' }).click();
 	await bookmark.click();
 	await expect(page.getByRole('searchbox', { name: 'Item name' })).toHaveValue('deepslate');
-	const searchPanelSuggestions = page.locator('.buy-search + div').locator('.saved-suggestions');
-	await expect(searchPanelSuggestions.getByRole('heading')).toHaveText(['Recent searches', 'Bookmarked views']);
-	await expect(searchPanelSuggestions.locator('.saved-search-list.compact')).toHaveCount(2);
-	await expect(searchPanelSuggestions.getByRole('region', { name: 'Recent searches' }).getByRole('listitem')).toHaveCount(3);
 	await expect(recent).toHaveCount(0);
 	await expect(page.locator('.filter-toolbar > :last-child')).toHaveText('Bookmarked');
 	await displayOptions.click();

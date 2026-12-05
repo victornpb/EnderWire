@@ -26,12 +26,22 @@ const timeLeft = computed(() => {
 });
 </script>
 <style scoped>
-.countdown { display: inline-flex; align-items: center; gap: var(--gap-sm); font-size: var(--control-label-size); color: var(--accent); }
+.countdown { display: inline-flex; align-items: center; gap: 6px; font-size: var(--control-label-size); color: var(--accent); }
 .delay-icon { width: var(--delay-icon-size); height: var(--delay-icon-size); flex: none; transform: rotate(-90deg); fill: none; stroke-width: 5; }
-.delay-track { stroke: var(--line); }
-.delay-fill { stroke: currentColor; }
+.delay-track { stroke: color-mix(in srgb, var(--line) 80%, transparent); }
+.delay-fill { stroke: currentColor; stroke-linecap: round; }
 .delay-time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.compact-countdown { flex: none; justify-content: center; gap: var(--gap-xs); min-width: 8ch; padding: var(--gap-xs); background: var(--bg); border: 1px solid var(--line); font-size: var(--status-size); }
-.compact-countdown .delay-icon { width: var(--icon-size); height: var(--icon-size); }
-.compact-countdown .delay-time { color: var(--text); }
+.compact-countdown {
+	flex: none;
+	justify-content: center;
+	gap: 5px;
+	min-width: 8ch;
+	padding: 3px 8px;
+	background: #101010;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 55%, var(--line));
+	border-radius: 3px;
+	font-size: var(--status-size);
+}
+.compact-countdown .delay-icon { width: 16px; height: 16px; }
+.compact-countdown .delay-time { color: var(--white); }
 </style>

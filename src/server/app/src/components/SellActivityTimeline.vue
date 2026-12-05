@@ -157,16 +157,22 @@ onUpdated(syncScroll);
 onUnmounted(() => resize.disconnect());
 </script>
 <style scoped>
-.activity-scroll { max-block-size: var(--auction-timeline-height); overflow-y: auto; overscroll-behavior-y: contain; }
+.activity-scroll {
+	max-block-size: var(--auction-timeline-height);
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+	scrollbar-width: thin;
+	scrollbar-color: #3a3a3a transparent;
+}
 .activity-scroll.scrolled { mask-image: linear-gradient(to bottom, transparent, black var(--gap-sm)); }
 .activity-scroll:focus-visible { outline: var(--slot-edge) solid var(--accent); outline-offset: calc(-1 * var(--slot-edge)); }
-.activity-timeline { list-style: none; position: relative; margin: 0; padding: 0 0 0 calc(var(--cursor-size) + var(--gap)); color: var(--text); font-size: var(--status-size); line-height: 1.3; }
-.activity-timeline::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: calc(var(--gap-sm) + var(--cursor-size) / 2); border-inline-start: var(--slot-edge) solid var(--line); }
+.activity-timeline { list-style: none; position: relative; margin: 0; padding: 0 0 0 calc(var(--cursor-size) + var(--gap)); color: var(--text); font-size: var(--status-size); line-height: 1.35; }
+.activity-timeline::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: calc(var(--gap-sm) + var(--cursor-size) / 2); border-inline-start: var(--slot-edge) solid color-mix(in srgb, var(--line) 75%, transparent); }
 .activity-timeline li { --step-color: var(--text); color: var(--step-color); display: flex; flex-wrap: wrap; align-content: center; align-items: center; column-gap: var(--gap-sm); position: relative; min-height: var(--auction-step-height); overflow-wrap: anywhere; }
 .activity-timeline li::before, .step-spinner, .step-hourglass { --marker-size: var(--auction-step-size); position: absolute; inset-inline-start: calc(var(--gap-sm) - var(--gap) - (var(--cursor-size) + var(--marker-size) - var(--slot-edge)) / 2); top: 50%; transform: translateY(-50%); inline-size: var(--marker-size); block-size: var(--marker-size); border-radius: 50%; }
-.activity-timeline li:not(.working)::before { content: ''; border: var(--slot-edge) solid currentColor; background: radial-gradient(circle, currentColor 25%, var(--dark-panel) 30%); }
-.activity-timeline :is(.queued, .skipped)::before { background: var(--dark-panel); }
-.step-spinner, .step-hourglass { --marker-size: var(--auction-spinner-size); background: var(--dark-panel); }
+.activity-timeline li:not(.working)::before { content: ''; border: var(--slot-edge) solid currentColor; background: radial-gradient(circle, currentColor 25%, #151515 30%); }
+.activity-timeline :is(.queued, .skipped)::before { background: #151515; }
+.step-spinner, .step-hourglass { --marker-size: var(--auction-spinner-size); background: #151515; }
 .step-spinner { fill: none; stroke: currentColor; stroke-width: var(--slot-edge); animation: activity-spin .8s linear infinite; }
 .spinner-track { opacity: .25; }
 .activity-timeline :is(.purchase, .run-complete) { --step-color: var(--online); }

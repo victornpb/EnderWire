@@ -1,17 +1,17 @@
 <template>
 	<section class="sell-view" aria-label="Auto sell">
 		<h1 class="sr-only">Auto Sell</h1>
-		<div id="sell-help" class="info-popover sell-help" popover role="note" aria-label="How auto sell works"><p>Each directive matches the item type, name and tooltip. Matching partial stacks are combined before listing. When a directive fills its allocation, it waits for a matching listing to sell. Auto sell runs on the Node server and continues when you refresh or close this page.</p></div>
+		<div id="sell-help" class="sell-popover sell-help" popover role="note" aria-label="How auto sell works"><div class="sell-popover-body"><p>Each directive matches the item type, name and tooltip. Matching partial stacks are combined before listing. When a directive fills its allocation, it waits for a matching listing to sell. Auto sell runs on the Node server and continues when you refresh or close this page.</p></div></div>
 		<div class="sell-layout">
-			<section class="dark-panel auction-panel sell-controls" aria-label="Tracked auction slots">
+			<section class="auction-panel sell-controls" aria-label="Tracked auction slots">
 				<div v-if="!supported" class="message-bar">Load bridge API v1 to combine and sell matching stacks.</div>
 				<div id="sell-auction-body" class="auction-body">
 					<details class="auction-activity" open>
 						<summary class="auction-column-header">
 							<h3>Auto Sell Activity <span v-if="run.running" class="run-badge online">Live</span><span v-else class="run-badge muted">Idle</span></h3>
-							<button v-if="run.running" class="game-button stop-button header-stop" type="button" aria-pressed="true" @click.stop="$emit('stop')">Stop</button>
-							<button v-else-if="resumeDraft" class="game-button resume-button header-run-action" type="button" :disabled="!available || !timingValid || editor.open" title="Continue with the previous totals" @click.stop="$emit('resume')">Resume</button>
-							<button v-else class="game-button resume-button header-run-action" type="button" aria-pressed="false" :disabled="!canStart || editor.open" @click.stop="$emit('start')">Start</button>
+							<button v-if="run.running" class="sell-btn sell-btn-danger header-stop" type="button" aria-pressed="true" @click.stop="$emit('stop')">Stop</button>
+							<button v-else-if="resumeDraft" class="sell-btn sell-btn-positive header-run-action" type="button" :disabled="!available || !timingValid || editor.open" title="Continue with the previous totals" @click.stop="$emit('resume')">Resume</button>
+							<button v-else class="sell-btn sell-btn-positive header-run-action" type="button" aria-pressed="false" :disabled="!canStart || editor.open" @click.stop="$emit('start')">Start</button>
 							<UiIcon name="expand" />
 						</summary>
 						<div class="auction-content">
@@ -106,7 +106,7 @@
 						</div>
 					</details>
 				</div>
-				<ul v-if="auctionRows.length" id="sell-tracked-listings" class="info-popover auction-listings" popover aria-label="Tracked listings">
+				<ul v-if="auctionRows.length" id="sell-tracked-listings" class="sell-popover auction-listings" popover aria-label="Tracked listings">
 					<li v-for="row in auctionRows" :key="row.key">
 						<strong>{{ row.count }} {{ row.name }}</strong>
 						<span v-if="row.slots > 1" class="muted">{{ row.slots }} listings</span>
@@ -114,16 +114,16 @@
 					</li>
 				</ul>
 			</section>
-			<div class="game-panel sell-inventory" :class="{ collapsed: !panel.inventoryOpen }">
+			<div class="sell-inventory" :class="{ collapsed: !panel.inventoryOpen }">
 				<button type="button" class="text-button inventory-toggle" aria-label="Inventory preview" :aria-expanded="panel.inventoryOpen" aria-controls="sell-inventory-preview" @click="toggleInventory">
-					<span>Inventory</span><UiIcon name="expand" />
+					<span v-if="!panel.inventoryOpen">Inventory</span><UiIcon name="expand" />
 				</button>
 				<div id="sell-inventory-preview" class="inventory-preview">
 					<section v-if="container" class="sell-container" aria-label="Open container">
 						<h2>{{ container.title }}</h2>
 						<SlotGrid v-if="containerSlots.length" :items="containerSlots" :icons="icons" label="Container slots" layout disabled :tooltips="false" />
 						<div v-if="container.buttons.length" class="sell-menu-buttons">
-							<button v-for="button in container.buttons" :key="button.id" type="button" class="game-button" disabled>{{ button.label }}</button>
+							<button v-for="button in container.buttons" :key="button.id" type="button" class="sell-btn sell-btn-sm" disabled>{{ button.label }}</button>
 						</div>
 					</section>
 					<div class="player-inventory" :class="{ 'game-closed': !inventoryOpen }">
@@ -161,7 +161,7 @@
 					<div v-show="panel.directivesOpen" id="sell-directives-content" class="auction-content">
 						<p v-if="!cards.length" class="muted">No sell directives yet. Add an item to configure its price and auction slots.</p>
 						<div class="directive-grid">
-							<article v-for="{ item, stats, matching, active, icon, overCapacity } in cards" :key="item.id" class="dark-panel directive-card" :class="{ inactive: !item.enabled, active, waiting: run.running && item.enabled && stats?.phase === 'waiting' }" :aria-current="active ? 'true' : undefined">
+							<article v-for="{ item, stats, matching, active, icon, overCapacity } in cards" :key="item.id" class="directive-card" :class="{ inactive: !item.enabled, active, waiting: run.running && item.enabled && stats?.phase === 'waiting' }" :aria-current="active ? 'true' : undefined">
 								<header class="directive-header-row">
 									<div class="sell-target directive-target">
 										<div class="directive-item-icon">
@@ -209,21 +209,23 @@
 								</template>
 								<footer class="directive-actions">
 									<template v-if="panel.deleteDirectiveId === item.id">
-										<button type="button" class="text-button compact-button" @click="panel.deleteDirectiveId = null">Cancel</button>
-										<button type="button" class="game-button compact-button directive-confirm-delete" :aria-label="'Confirm delete ' + item.selection.name" :disabled="!canEditDirective(item) || editor.open" @click="deleteDirective(item.id)">Delete</button>
+										<button type="button" class="sell-btn sell-btn-sm" @click="panel.deleteDirectiveId = null">Cancel</button>
+										<button type="button" class="sell-btn sell-btn-sm sell-btn-danger directive-confirm-delete" :aria-label="'Confirm delete ' + item.selection.name" :disabled="!canEditDirective(item) || editor.open" @click="deleteDirective(item.id)">Delete</button>
 									</template>
 									<template v-else>
-										<button type="button" class="text-button compact-button directive-delete" :aria-label="'Delete ' + item.selection.name" :disabled="!canEditDirective(item) || editor.open" @click="panel.deleteDirectiveId = item.id">Delete</button>
-										<button type="button" class="text-button compact-button" :aria-label="'Edit ' + item.selection.name" :disabled="!canEditDirective(item)" @click="openEditor(item)">Edit</button>
-										<label class="directive-switch" :title="overCapacity ? 'Free auction slots before enabling this directive.' : undefined"><span v-if="item.enabled">Enabled</span><span v-else>Disabled</span><input type="checkbox" role="switch" :aria-label="'Enable ' + item.selection.name" :checked="item.enabled" :disabled="run.starting || (run.refreshingAuction && !run.running) || editor.open || overCapacity" @change="toggle(item, $event)"></label>
+										<button type="button" class="sell-btn sell-btn-sm sell-btn-ghost directive-delete" :aria-label="'Delete ' + item.selection.name" :disabled="!canEditDirective(item) || editor.open" @click="panel.deleteDirectiveId = item.id">Delete</button>
+										<button type="button" class="sell-btn sell-btn-sm" :aria-label="'Edit ' + item.selection.name" :disabled="!canEditDirective(item)" @click="openEditor(item)">Edit</button>
+										<label class="directive-switch" :title="overCapacity ? 'Free auction slots before enabling this directive.' : undefined"><span v-if="item.enabled">Enabled</span><span v-else>Disabled</span><input class="sell-toggle" type="checkbox" role="switch" :aria-label="'Enable ' + item.selection.name" :checked="item.enabled" :disabled="run.starting || (run.refreshingAuction && !run.running) || editor.open || overCapacity" @change="toggle(item, $event)"></label>
 									</template>
 								</footer>
-								<div :id="'directive-stats-' + item.id" class="info-popover directive-stats" popover>
-									<dl>
-										<dt>Stacks listed</dt><dd>{{ stats?.listed ?? 0 }}</dd>
-										<dt>Slots collected</dt><dd>{{ stats?.slotsCollected ?? 0 }}</dd>
-										<dt>Total sold</dt><dd>{{ money(stats?.soldAmount ?? 0) }}</dd>
-									</dl>
+								<div :id="'directive-stats-' + item.id" class="sell-popover directive-stats" popover>
+									<div class="sell-popover-body">
+										<dl>
+											<dt>Stacks listed</dt><dd>{{ stats?.listed ?? 0 }}</dd>
+											<dt>Slots collected</dt><dd>{{ stats?.slotsCollected ?? 0 }}</dd>
+											<dt>Total sold</dt><dd>{{ money(stats?.soldAmount ?? 0) }}</dd>
+										</dl>
+									</div>
 								</div>
 							</article>
 							<button type="button" class="text-button directive-add" :disabled="locked" :title="locked ? 'Stop auto sell or wait for the auction refresh to finish.' : undefined" @click="openEditor()">Add item to sell</button>
@@ -250,11 +252,11 @@
 							</div>
 							<label class="setting-row">
 								<span>Allow directives to use spare slots</span>
-								<input type="checkbox" :checked="config.settings.borrow" :disabled="locked || editor.open" @change="updateSettings('borrow', $event.target.checked)">
+								<input class="sell-toggle" type="checkbox" :checked="config.settings.borrow" :disabled="locked || editor.open" @change="updateSettings('borrow', $event.target.checked)">
 							</label>
 							<label class="setting-row">
 								<span>Check Your Items before each listing round</span>
-								<input type="checkbox" :checked="config.settings.inspect" :disabled="locked || editor.open" @change="updateSettings('inspect', $event.target.checked)">
+								<input class="sell-toggle" type="checkbox" :checked="config.settings.inspect" :disabled="locked || editor.open" @change="updateSettings('inspect', $event.target.checked)">
 							</label>
 							<div class="setting-row hotbar-setting">
 								<label for="sell-hotbar-mode">Hotbar</label>
@@ -287,90 +289,99 @@
 				</details>
 			</div>
 		</div>
-		<dialog ref="editor-dialog" class="dark-panel sell-setup" aria-labelledby="sell-editor-title" @close="editor.open = false">
-			<h2 v-if="editor.id" id="sell-editor-title">Edit sell directive</h2>
-			<h2 v-else id="sell-editor-title">Add sell directive</h2>
-			<section v-if="!selected" class="game-panel sell-picker" aria-label="Pick an item">
-				<h3>Pick an item</h3>
-				<SlotGrid :items="backpack" :icons="icons" label="Sell backpack" :disabled="editorLocked" :selected="selectedSlot" local-tooltip @select="select" />
-				<div class="sell-hotbar"><SlotGrid :items="hotbar" :icons="icons" label="Sell hotbar" :disabled="editorLocked" :selected="selectedSlot" hotbar local-tooltip @select="select" /></div>
-			</section>
-			<form class="sell-form" @submit.prevent="saveDirective">
-				<div class="sale-fields">
-					<label for="sell-stack">Stack</label>
-					<input id="sell-stack" type="number" min="1" :max="selected?.maxStackSize || 64" step="1" :disabled="editorLocked" :value="form.stackSize" @input="update('stackSize', $event.target.valueAsNumber)">
-					<label for="sell-price">Price <span>$</span></label>
-					<input id="sell-price" :value="form.price" placeholder="45k" autocomplete="off" :disabled="editorLocked" @input="update('price', $event.target.value)">
-					<fieldset class="price-basis" :disabled="editorLocked">
-						<legend class="sr-only">Price basis</legend>
-						<label><input type="radio" name="price-basis" :checked="form.basis === 'before'" @change="update('basis', 'before')">Before tax</label>
-						<label><input type="radio" name="price-basis" :checked="form.basis === 'after'" @change="update('basis', 'after')">After tax</label>
-					</fieldset>
-					<label for="sell-tax">Tax</label>
-					<div class="tax-input"><input id="sell-tax" type="number" min="0" max="100" step="0.1" :value="form.tax" :disabled="editorLocked" @input="update('tax', $event.target.valueAsNumber)"><span>%</span></div>
-				</div>
-				<div class="sell-summary">
-					<div class="target-picker">
-						<div class="sell-target" :title="selected ? 'Hover to change sell target' : undefined">
-							<template v-if="selected">
-								<img v-if="editorIcon" :src="editorIcon" alt="">
-								<UiIcon v-else name="inventory" />
-								<div class="target-details">
-									<strong :title="selected.name">{{ form.stackSize }} {{ selected.name }}</strong>
-									<p>{{ matchingCount }} matching stacks</p>
+		<dialog ref="editor-dialog" class="sell-setup" aria-labelledby="sell-editor-title" @close="editor.open = false">
+			<header class="sell-modal-header">
+				<h2 v-if="editor.id" id="sell-editor-title">Edit sell directive</h2>
+				<h2 v-else id="sell-editor-title">Add sell directive</h2>
+				<button type="button" class="sell-btn sell-btn-icon" aria-label="Close" @click="editorDialog.close()"><UiIcon name="close" /></button>
+			</header>
+			<form class="sell-form-shell" @submit.prevent="saveDirective">
+				<div class="sell-modal-body">
+					<section v-if="!selected" class="sell-picker" aria-label="Pick an item">
+						<h3>Pick an item</h3>
+						<SlotGrid :items="backpack" :icons="icons" label="Sell backpack" :disabled="editorLocked" :selected="selectedSlot" local-tooltip @select="select" />
+						<div class="sell-hotbar"><SlotGrid :items="hotbar" :icons="icons" label="Sell hotbar" :disabled="editorLocked" :selected="selectedSlot" hotbar local-tooltip @select="select" /></div>
+					</section>
+					<div class="sell-form">
+						<div class="sale-fields">
+							<label for="sell-stack">Stack</label>
+							<input id="sell-stack" type="number" min="1" :max="selected?.maxStackSize || 64" step="1" :disabled="editorLocked" :value="form.stackSize" @input="update('stackSize', $event.target.valueAsNumber)">
+							<label for="sell-price">Price <span>$</span></label>
+							<input id="sell-price" :value="form.price" placeholder="45k" autocomplete="off" :disabled="editorLocked" @input="update('price', $event.target.value)">
+							<fieldset class="price-basis" :disabled="editorLocked">
+								<legend class="sr-only">Price basis</legend>
+								<label :class="{ active: form.basis === 'before' }"><input type="radio" name="price-basis" :checked="form.basis === 'before'" @change="update('basis', 'before')">Before tax</label>
+								<label :class="{ active: form.basis === 'after' }"><input type="radio" name="price-basis" :checked="form.basis === 'after'" @change="update('basis', 'after')">After tax</label>
+							</fieldset>
+							<label for="sell-tax">Tax</label>
+							<div class="tax-input"><input id="sell-tax" type="number" min="0" max="100" step="0.1" :value="form.tax" :disabled="editorLocked" @input="update('tax', $event.target.valueAsNumber)"><span>%</span></div>
+						</div>
+						<div class="sell-summary">
+							<div class="target-picker">
+								<div class="sell-target" :title="selected ? 'Hover to change sell target' : undefined">
+									<template v-if="selected">
+										<img v-if="editorIcon" :src="editorIcon" alt="">
+										<UiIcon v-else name="inventory" />
+										<div class="target-details">
+											<strong :title="selected.name">{{ form.stackSize }} {{ selected.name }}</strong>
+											<p>{{ matchingCount }} matching stacks</p>
+										</div>
+										<button type="button" class="text-button clear-target" aria-label="Clear sell target" title="Clear sell target" :disabled="editorLocked" @click="select(null)"><UiIcon name="close" /></button>
+									</template>
+									<p v-else>Select an item from the inventory above.</p>
 								</div>
-								<button type="button" class="text-button clear-target" aria-label="Clear sell target" title="Clear sell target" :disabled="editorLocked" @click="select(null)"><UiIcon name="close" /></button>
-							</template>
-							<p v-else>Select an item from the inventory above.</p>
+								<div v-if="selected" class="target-picker-tooltip" aria-label="Change sell target">
+									<h3>Change item</h3>
+									<SlotGrid :items="backpack" :icons="icons" label="Sell backpack" :disabled="editorLocked" :selected="selectedSlot" local-tooltip @select="select" />
+									<div class="sell-hotbar"><SlotGrid :items="hotbar" :icons="icons" label="Sell hotbar" :disabled="editorLocked" :selected="selectedSlot" hotbar local-tooltip @select="select" /></div>
+								</div>
+							</div>
+							<dl v-if="pricing.value" class="price-summary"><dt>Listed price</dt><dd>{{ money(pricing.value.listed) }}</dd><dt class="tax">Tax</dt><dd class="tax">+{{ money(pricing.value.tax) }}</dd><dt class="final">Final price</dt><dd class="final">{{ money(pricing.value.final) }}</dd></dl>
+							<p v-else class="error" role="alert">{{ pricing.error }}</p>
+							<div class="command-preview"><template v-if="pricing.value && selected">Command per stack: <code>/ah sell {{ formatAuctionPrice(pricing.value.listed) }}</code></template></div>
 						</div>
-						<div v-if="selected" class="target-picker-tooltip" aria-label="Change sell target">
-							<h3>Change item</h3>
-							<SlotGrid :items="backpack" :icons="icons" label="Sell backpack" :disabled="editorLocked" :selected="selectedSlot" local-tooltip @select="select" />
-							<div class="sell-hotbar"><SlotGrid :items="hotbar" :icons="icons" label="Sell hotbar" :disabled="editorLocked" :selected="selectedSlot" hotbar local-tooltip @select="select" /></div>
+						<div class="sell-options">
+							<section class="sell-section listing-options">
+								<div class="section-copy">
+									<h2>Listing controls</h2>
+									<p class="muted">Reserve auction space and choose when a slot can be reused.</p>
+								</div>
+								<div class="listing-fields">
+									<label for="sell-slots" title="How many auction slots this directive may use at once.">Auction slots</label>
+									<input id="sell-slots" type="number" min="1" :max="maxEditorSlots" step="1" :value="editor.slots" :disabled="editorLocked" required @input="updateAllocation($event.target.valueAsNumber)">
+									<label for="sell-relist" title="Wait until this many of this directive's auction slots are free before listing more.">Relist when free</label>
+									<select id="sell-relist" v-model="editor.relistThreshold" :disabled="editorLocked">
+										<option :value="null">Half ({{ defaultRelistThreshold(editorSlots) }})</option>
+										<option v-for="slots in editorSlots" :key="slots" :value="slots">{{ slots }}</option>
+									</select>
+								</div>
+							</section>
+							<section class="sell-section order-options">
+								<div class="section-copy">
+									<h2>Order collection</h2>
+									<p class="muted">Keep selling when matching items are delivered to your orders.</p>
+								</div>
+								<label class="auto-collect"><span>Collect delivered orders when sellable inventory runs out</span><input class="sell-toggle" type="checkbox" :checked="form.autoCollect" :disabled="editorLocked" @change="update('autoCollect', $event.target.checked)"></label>
+								<label v-if="form.autoCollect" class="collect-limit"><span>Auto collect</span>
+									<select :value="form.collectStackLimit" :disabled="editorLocked" @change="update('collectStackLimit', Number($event.target.value))">
+										<option v-for="slots in collectionSlotOptions" :key="slots" :value="slots">
+											<template v-if="slots === 0">Fill inventory</template>
+											<template v-else>{{ slots }} Slots</template>
+										</option>
+									</select>
+								</label>
+							</section>
 						</div>
+						<p v-if="duplicate" class="error sell-section">A directive already sells this item.</p>
 					</div>
-					<dl v-if="pricing.value" class="price-summary"><dt>Listed price</dt><dd>{{ money(pricing.value.listed) }}</dd><dt class="tax">Tax</dt><dd class="tax">+{{ money(pricing.value.tax) }}</dd><dt class="final">Final price</dt><dd class="final">{{ money(pricing.value.final) }}</dd></dl>
-					<p v-else class="error" role="alert">{{ pricing.error }}</p>
-					<div class="command-preview"><template v-if="pricing.value && selected">Command per stack: <code>/ah sell {{ formatAuctionPrice(pricing.value.listed) }}</code></template></div>
 				</div>
-				<div class="sell-options">
-					<section class="sell-section listing-options">
-						<div class="section-copy">
-							<h2>Listing controls</h2>
-							<p class="muted">Reserve auction space and choose when a slot can be reused.</p>
-						</div>
-						<div class="listing-fields">
-							<label for="sell-slots" title="How many auction slots this directive may use at once.">Auction slots</label>
-							<input id="sell-slots" type="number" min="1" :max="maxEditorSlots" step="1" :value="editor.slots" :disabled="editorLocked" required @input="updateAllocation($event.target.valueAsNumber)">
-							<label for="sell-relist" title="Wait until this many of this directive's auction slots are free before listing more.">Relist when free</label>
-							<select id="sell-relist" v-model="editor.relistThreshold" :disabled="editorLocked">
-								<option :value="null">Half ({{ defaultRelistThreshold(editorSlots) }})</option>
-								<option v-for="slots in editorSlots" :key="slots" :value="slots">{{ slots }}</option>
-							</select>
-						</div>
-					</section>
-					<section class="sell-section order-options">
-						<div class="section-copy">
-							<h2>Order collection</h2>
-							<p class="muted">Keep selling when matching items are delivered to your orders.</p>
-						</div>
-						<label class="auto-collect"><input type="checkbox" :checked="form.autoCollect" :disabled="editorLocked" @change="update('autoCollect', $event.target.checked)">Collect delivered orders when sellable inventory runs out</label>
-						<label v-if="form.autoCollect" class="collect-limit">Auto collect
-							<select :value="form.collectStackLimit" :disabled="editorLocked" @change="update('collectStackLimit', Number($event.target.value))">
-								<option v-for="slots in collectionSlotOptions" :key="slots" :value="slots">
-									<template v-if="slots === 0">Fill inventory</template>
-									<template v-else>{{ slots }} Slots</template>
-								</option>
-							</select>
-						</label>
-					</section>
-				</div>
-				<div class="directive-actions sell-section">
+				<footer class="sell-modal-footer">
 					<p v-if="!editor.id && !editor.enabled" class="slot-note warning-note">This directive will be saved disabled because all auction slots are currently in use.</p>
-					<button type="button" class="game-button" @click="editorDialog.close()">Cancel</button>
-					<button type="submit" class="game-button" :disabled="!canSave">Save directive</button>
-				</div>
-				<p v-if="duplicate" class="error sell-section">A directive already sells this item.</p>
+					<div class="sell-modal-actions">
+						<button type="button" class="sell-btn" @click="editorDialog.close()">Cancel</button>
+						<button type="submit" class="sell-btn sell-btn-accent" :disabled="!canSave">Save directive</button>
+					</div>
+				</footer>
 			</form>
 		</dialog>
 	</section>
@@ -572,96 +583,241 @@ function toggle(item, event) {
 }
 </script>
 <style scoped>
-.directive-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--sell-card-width)), 1fr)); gap: var(--gap-sm); }
-.directive-card { display: flex; flex-direction: column; gap: var(--gap-sm); min-width: 0; padding: var(--gap-sm) var(--gap); }
-.directive-card > .directive-actions { gap: var(--gap-xs); margin-top: auto; border-top: 1px solid var(--line); padding-top: var(--gap-xs); }
-.directive-delete { color: var(--muted); }
-.directive-details { display: flex; justify-content: space-between; align-items: center; gap: var(--gap-sm); }
-.directive-stats { position-area: top span-right; position-try-fallbacks: flip-block, flip-inline; }
-.directive-stats dl { display: grid; grid-template-columns: 1fr auto; gap: var(--gap-xs) var(--gap); margin: 0; }
-.directive-delete:hover:not(:disabled) { color: var(--error); }
-.directive-confirm-delete { background: var(--danger); }
-.directive-card.active { box-shadow: inset 0 0 0 var(--slot-edge) var(--accent); }
-.directive-card.waiting { box-shadow: inset 0 0 0 var(--slot-edge) var(--accent-dim); }
-.directive-card.inactive { background: var(--bg); }
-.directive-card.inactive .directive-target, .directive-card.inactive .directive-totals > :not(.over-capacity), .directive-card.inactive .directive-price { opacity: var(--sell-disabled-opacity); }
-.directive-header-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--gap-sm); }
-.directive-card .directive-target { min-width: 0; border: 0; background: none; min-height: 0; padding: 0; }
-.directive-item-icon { position: relative; display: grid; flex: none; }
-.directive-stack-size { position: absolute; inset-inline-end: 0; inset-block-end: 0; color: var(--text); text-shadow: var(--count-shadow); font-size: var(--status-size); font-variant-numeric: tabular-nums; line-height: 1; }
-.directive-target h3 { white-space: normal; overflow-wrap: anywhere; }
-.directive-switch { display: flex; align-items: center; gap: var(--gap-xs); min-height: var(--touch); margin-inline-start: auto; font-size: var(--control-label-size); }
-.directive-switch input { appearance: none; position: relative; inline-size: var(--touch); block-size: var(--gap-lg); min-height: 0; flex: none; margin: 0; padding: 0; border: var(--slot-edge) solid var(--dark-border); background: var(--input); box-shadow: inset 0 var(--slot-edge) var(--button-shadow); cursor: pointer; }
-.directive-switch input::before { content: ''; position: absolute; inset-block-start: 50%; inset-inline-start: var(--gap-xs); inline-size: var(--gap); block-size: var(--gap); background: var(--button); box-shadow: inset var(--slot-edge) var(--slot-edge) var(--button-light), inset calc(-1 * var(--slot-edge)) calc(-1 * var(--slot-edge)) var(--button-shadow); transform: translateY(-50%); }
-.directive-switch input:checked { border-color: var(--online); }
-.directive-switch input:checked::before { inset-inline-start: auto; inset-inline-end: var(--gap-xs); background: var(--online); }
-.directive-switch input:disabled { opacity: var(--sell-disabled-opacity); cursor: default; }
-.directive-switch input:focus-visible { outline: var(--slot-edge) solid var(--accent); outline-offset: var(--radius-sm); }
-.directive-target .directive-matching { font-size: var(--status-size); white-space: normal; }
-.directive-matching strong { color: var(--text); }
-.directive-price { display: grid; text-align: end; color: var(--muted); font-size: var(--control-label-size); white-space: nowrap; }
-.directive-price strong { font-size: var(--gap-lg); font-variant-numeric: tabular-nums; line-height: 1; }
-.directive-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-sm); }
-.directive-status { font-size: var(--control-label-size); }
-.sale-pending { color: var(--accent); }
-.directive-completed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-sm); }
-.sell-view .auction-panel { container-type: inline-size; display: grid; gap: var(--panel-gap); min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+/* Flat Obsidian Buttons & Controls */
+.sell-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-height: 30px;
+	padding: 4px 12px;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 3px;
+	background: #242424;
+	color: var(--text);
+	font-size: 12px;
+	white-space: nowrap;
+}
+.sell-btn:hover:not(:disabled) {
+	background: #303030;
+	border-color: var(--muted);
+	color: var(--white);
+}
+.sell-btn-sm {
+	min-height: 26px;
+	padding: 2px 9px;
+	font-size: 11px;
+}
+.sell-btn-positive {
+	background: #203b23;
+	border-color: #3d6d42;
+	color: #d8f8db;
+}
+.sell-btn-positive:hover:not(:disabled) {
+	background: #2c5430;
+	border-color: var(--online);
+	color: var(--white);
+}
+.sell-btn-accent {
+	background: #2d2b18;
+	border-color: var(--accent-dim);
+	color: var(--accent);
+}
+.sell-btn-accent:hover:not(:disabled) {
+	background: #3d3a1e;
+	border-color: var(--accent);
+	color: var(--white);
+}
+.sell-btn-danger {
+	background: #431c1c;
+	border-color: #853838;
+	color: #ffd2d2;
+}
+.sell-btn-danger:hover:not(:disabled) {
+	background: var(--danger);
+	border-color: var(--error);
+	color: var(--white);
+}
+.sell-btn-ghost {
+	background: transparent;
+	border-color: transparent;
+	color: var(--muted);
+}
+.sell-btn-ghost:hover:not(:disabled) {
+	background: var(--market-hover);
+	border-color: transparent;
+	color: var(--white);
+}
+.sell-btn-icon {
+	width: 28px;
+	height: 28px;
+	min-height: 28px;
+	padding: 0;
+	background: transparent;
+	border-color: transparent;
+	color: var(--muted);
+}
+.sell-btn-icon :deep(svg) { width: 15px; height: 15px; }
+.sell-btn-icon:hover:not(:disabled) {
+	background: var(--market-hover);
+	border-color: transparent;
+	color: var(--white);
+}
+
+/* Toggle Switch */
+.sell-toggle {
+	appearance: none;
+	-webkit-appearance: none;
+	position: relative;
+	flex: none;
+	width: 32px;
+	height: 18px;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+	border-radius: 999px;
+	background: #242424;
+	cursor: pointer;
+	vertical-align: middle;
+}
+.sell-toggle::after {
+	content: '';
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 12px;
+	height: 12px;
+	border-radius: 50%;
+	background: var(--muted);
+}
+.sell-toggle:checked {
+	background: color-mix(in srgb, var(--accent) 22%, #1d1d12);
+	border-color: var(--accent-dim);
+}
+.sell-toggle:checked::after {
+	left: 16px;
+	background: var(--accent);
+}
+.directive-switch .sell-toggle:checked {
+	background: color-mix(in srgb, var(--online) 22%, #132214);
+	border-color: #3d6d42;
+}
+.directive-switch .sell-toggle:checked::after {
+	background: var(--online);
+}
+.sell-toggle:disabled { opacity: var(--sell-disabled-opacity); cursor: default; }
+
+/* WebKit-Safe Solid Popovers */
+.sell-popover {
+	display: block;
+	margin: 0;
+	padding: 0;
+	max-width: min(320px, calc(100vw - 16px));
+	height: auto;
+	max-height: 60dvh;
+	overflow-y: auto;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: #151515;
+	color: var(--text);
+	box-shadow: var(--pip-shadow);
+	font-size: 12px;
+}
+.sell-popover:not(:popover-open) { display: none; }
+.sell-popover-body { padding: 10px 12px; }
+.sell-help p { line-height: 1.5; color: var(--text); }
+.sell-help p + p { margin-top: var(--gap-sm); }
+@supports (top: anchor(bottom)) {
+	.sell-help {
+		position-anchor: --sell-help;
+		inset: auto;
+		top: anchor(bottom);
+		right: anchor(right);
+		margin-top: 6px;
+		position-try-fallbacks: flip-inline, flip-block;
+	}
+}
+
+/* Main Workspace Layout */
+.sell-view { container: sell-view / inline-size; width: 100%; }
+.sell-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--panel-gap); max-width: var(--sell-content-width); margin-inline: auto; }
+.sell-panels { container-type: inline-size; display: grid; gap: var(--panel-gap); min-width: 0; }
+@container sell-view (min-width: 900px) {
+	.sell-layout {
+		grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+		grid-template-rows: auto 1fr;
+		grid-template-areas: 'auction inventory' 'panels inventory';
+		align-items: start;
+		max-width: calc(var(--sell-content-width) + var(--sell-inventory-width) + var(--panel-gap));
+	}
+	.auction-panel { grid-area: auction; }
+	.sell-panels { grid-area: panels; }
+	.sell-inventory { grid-area: inventory; align-self: start; }
+}
+
+/* Top Cards: Activity & Auction Slots */
+.sell-view .auction-panel { container-type: inline-size; display: grid; gap: var(--panel-gap); min-width: 0; padding: 0; border: 0; background: transparent; }
 .auction-body { display: grid; align-items: start; gap: var(--panel-gap); }
-.auction-slots, .auction-activity, .directive-list, .sell-settings { min-width: 0; border: 1px solid var(--line); background: var(--dark-panel); }
-.auction-column-header { display: flex; align-items: center; gap: var(--gap-sm); min-height: var(--touch); padding: var(--gap-sm); color: var(--muted); font-size: var(--status-size); list-style: none; cursor: pointer; }
+.auction-slots, .auction-activity, .directive-list, .sell-settings {
+	min-width: 0;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+	background: #151515;
+	overflow: hidden;
+}
+.auction-column-header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: var(--touch);
+	padding: 6px 10px;
+	background: #1a1a1a;
+	color: var(--muted);
+	font-size: var(--status-size);
+	list-style: none;
+	cursor: pointer;
+}
 .auction-column-header::-webkit-details-marker { display: none; }
-.auction-column-header h3 { display: flex; align-items: center; gap: var(--gap-sm); margin: 0 auto 0 0; color: var(--text); font-size: var(--control-label-size); }
-.auction-column-header h3 svg { color: var(--accent); }
-.auction-column-header .run-badge { padding: 2px var(--gap-xs); border: 1px solid currentColor; border-radius: var(--radius-sm); font: var(--font-small); }
+.auction-column-header h3 {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	margin: 0 auto 0 0;
+	color: var(--white);
+	font-size: 13px;
+	font-weight: normal;
+}
+.auction-column-header h3 :deep(svg) { width: 15px; height: 15px; color: var(--accent); }
+.auction-column-header .run-badge {
+	padding: 1px 6px;
+	border: 1px solid color-mix(in srgb, currentColor 55%, transparent);
+	border-radius: 999px;
+	background: color-mix(in srgb, currentColor 10%, transparent);
+	font: var(--font-small);
+	text-transform: uppercase;
+	letter-spacing: .04em;
+}
 .auction-column-header .online { color: var(--online); }
-.auction-column-header .header-stop, .auction-column-header .header-run-action { min-width: 5rem; min-height: var(--auction-control-size); padding: var(--gap-xs) var(--gap-sm); font-size: var(--nav-size); }
-.auction-column-header > svg { flex: none; color: var(--muted); transition: transform .15s ease; }
-details:not([open]) > .auction-column-header > svg { transform: rotate(-90deg); }
-.auction-content { display: flex; flex-direction: column; gap: var(--gap-sm); border-top: 1px solid var(--line); padding: var(--gap-sm); }
+.auction-column-header .header-stop,
+.auction-column-header .header-run-action {
+	min-width: 4.5rem;
+	min-height: 28px;
+	padding: 2px 12px;
+	font-size: 11.5px;
+}
+.auction-column-header > :deep(svg) { width: 15px; height: 15px; flex: none; color: var(--muted); transition: transform .15s ease; }
+details:not([open]) > .auction-column-header > :deep(svg) { transform: rotate(-90deg); }
+.auction-content {
+	display: flex;
+	flex-direction: column;
+	gap: var(--gap-sm);
+	border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	padding: var(--gap-sm);
+}
 details:not([open]) > .auction-content { display: none; }
 details:not([open])::details-content { display: none; }
-.auction-run-actions { display: flex; align-items: center; gap: var(--gap-xs); margin-inline-start: auto; }
-.auction-run-actions .game-button, .auction-refresh { min-height: var(--auction-control-size); padding: var(--gap-xs); font-size: var(--nav-size); }
-.auction-grid { display: grid; grid-template-columns: repeat(6, minmax(0, var(--auction-slot-size))); align-content: start; gap: var(--gap-xs); max-block-size: var(--auction-timeline-height); overflow-y: auto; overscroll-behavior-y: contain; list-style: none; padding: 0; margin: 0; }
-.auction-tile { position: relative; display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: help; }
-.auction-tile:focus-visible { outline: var(--slot-edge) solid var(--accent); outline-offset: var(--slot-edge); z-index: 4; }
-.auction-tooltip { position: fixed; z-index: var(--tooltip-layer); display: grid; gap: var(--gap-xs); min-inline-size: 9rem; max-inline-size: min(220px, 60vw); padding: var(--gap-sm); border: 1px solid var(--tooltip-border); background: var(--tooltip); box-shadow: var(--tooltip-shadow); color: var(--text); font-size: var(--status-size); line-height: 1.25; text-align: start; text-shadow: var(--count-shadow); white-space: normal; pointer-events: none; transform: translateX(-50%); }
-.auction-tooltip strong { display: block; color: var(--white); font-size: var(--status-size); }
-.auction-tooltip > span:not(.auction-tooltip-sold) { display: grid; grid-template-columns: 1fr auto; gap: var(--gap-md); }
-.auction-tooltip b { color: var(--muted); font-weight: normal; }
-.auction-tooltip-muted { color: var(--muted); }
-.auction-tooltip-sold { color: var(--danger); }
-.auction-tile.occupied { border-color: var(--accent); background: var(--bg); }
-.auction-tile.sold { border-color: var(--danger); }
-.auction-tile img { inline-size: var(--auction-slot-icon-size); block-size: var(--auction-slot-icon-size); max-inline-size: 100%; object-fit: contain; image-rendering: pixelated; filter: brightness(var(--auction-item-brightness)); }
-.auction-tile svg { color: var(--accent); }
-.auction-sold-badge { position: absolute; inset-block-start: 0; inset-inline-end: 0; inline-size: var(--auction-step-status-size); block-size: var(--auction-step-status-size); background: var(--danger); clip-path: polygon(100% 0, 0 0, 100% 100%); pointer-events: none; z-index: 3; }
-.auction-stack-count { position: absolute; inset: auto var(--gap-xs) var(--radius-sm) auto; font: var(--font-small); font-weight: bold; text-shadow: var(--count-shadow); }
-.auction-tile.available, .auction-tile.unavailable { background: var(--dark-border); }
-.auction-tile.available { color: var(--online); border-color: currentColor; border-style: solid; background: var(--dark-border); }
-.auction-tile.available.spare { color: var(--auction-spare-color); border-style: dotted; background: transparent; }
-.auction-tile.available::after, .auction-tile.unavailable::after { content: ''; background: var(--line); block-size: var(--slot-edge); inline-size: var(--gap-xs); border-radius: var(--radius-sm); }
-.auction-tile.available::after { background: currentColor; }
-.auction-tile.available.spare::after { display: none; }
-.auction-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-xs); min-height: var(--auction-footer-height); margin-top: auto; border-top: 1px solid var(--line); padding-top: var(--gap-xs); }
-.auction-counts { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap-xs); color: var(--muted); font-size: var(--status-size); min-height: 0; padding: var(--gap-xs); text-align: start; }
-.auction-primary-counts { display: flex; flex-wrap: wrap; gap: var(--gap-xs) var(--gap-sm); }
-.auction-allocation { font-size: var(--status-size); }
-.auction-counts strong { color: var(--text); font-variant-numeric: tabular-nums; }
-.auction-uncertain, .auction-uncertain strong { color: var(--danger); }
-.auction-listed-count { color: var(--accent) !important; }
-.auction-available-count { color: var(--online) !important; }
-.auction-refresh { margin-inline-start: auto; border: 1px solid var(--line); }
-.auction-empty { padding-block: var(--gap-sm); font-size: var(--control-label-size); }
-.auction-listings { list-style: none; }
-.auction-listings li { display: flex; flex-wrap: wrap; gap: var(--gap-xs) var(--gap-sm); padding-block: var(--gap-xs); overflow-wrap: anywhere; }
-.auction-listings li + li { border-top: 1px solid var(--line); }
-.auction-price { color: var(--price-listed); }
-.current-directive { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-sm); align-content: start; }
-.current-directive .sell-target { max-width: 100%; min-height: 0; border: 0; background: none; }
-.sell-target img { image-rendering: pixelated; }
-.sell-target svg { padding: var(--gap-xs); color: var(--muted); }
-.current-directive .target-details > * { white-space: normal; overflow-wrap: anywhere; }
+
 @container (min-width: 600px) {
 	.auction-body { grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); }
 	.auction-body > details[open] { align-self: stretch; }
@@ -669,114 +825,632 @@ details:not([open])::details-content { display: none; }
 	.auction-body > details[open] .auction-content { flex: 1; }
 	.auction-column-header { block-size: var(--touch); }
 }
-.settings-list { font-size: var(--control-label-size); }
-.setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--gap-xs) var(--gap-sm); min-height: var(--touch); padding-block: var(--gap-sm); }
-.setting-row + .setting-row { border-top: 1px solid var(--line); }
-.setting-row input[type="number"] { inline-size: var(--tax-input-width); }
-.setting-row input[type="checkbox"] { inline-size: auto; min-height: 0; margin: 0; }
-.setting-note { font-size: var(--status-size); }
-.setting-error { grid-column: 1 / -1; }
-.hotbar-setting { display: flex; flex-wrap: wrap; justify-content: space-between; }
-.hotbar-setting select { inline-size: auto; max-inline-size: 100%; }
-.auto-collect { display: flex; align-items: center; gap: var(--gap-sm); }
-.auto-collect input { width: auto; min-height: 0; }
-.sell-section { grid-column: 1 / -1; display: grid; gap: var(--gap-sm); border-top: 1px solid var(--line); padding-top: var(--gap-sm); }
-.sell-section.directive-actions { display: flex; justify-content: flex-end; }
-.sell-section h2 { margin: 0; font-size: var(--control-label-size); }
-.collect-limit { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-sm); }
-.sell-view { container: sell-view / inline-size; width: 100%; }
-.sell-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--panel-gap); max-width: var(--sell-content-width); margin-inline: auto; }
-.sell-panels { container-type: inline-size; display: grid; gap: var(--panel-gap); min-width: 0; }
-@container sell-view (min-width: 900px) {
-	.sell-layout { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: 'auction inventory' 'panels inventory'; align-items: start; max-width: calc(var(--sell-content-width) + var(--sell-inventory-width) + var(--panel-gap)); }
-	.auction-panel { grid-area: auction; }
-	.sell-panels { grid-area: panels; }
-	.sell-inventory { grid-area: inventory; align-self: start; }
-}
-.sell-setup { position: fixed; inset: 0; margin: auto; width: min(var(--sell-editor-width), calc(100% - 2 * var(--gap))); max-height: calc(100dvh - 2 * var(--gap)); overflow-y: auto; color: var(--text); container-type: inline-size; }
-.sell-setup[open] { display: grid; gap: var(--gap); }
-.sell-setup::backdrop { background: var(--modal-backdrop); }
-.sell-picker { width: min(100%, var(--sell-inventory-width)); justify-self: center; padding: var(--gap-sm); }
-.sell-picker h3 { margin-bottom: var(--gap-sm); }
-.sell-container { display: grid; gap: var(--gap-sm); margin-bottom: var(--gap-sm); }
-.sell-menu-buttons { display: flex; flex-wrap: wrap; gap: var(--gap-xs); }
 
-.sell-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
-.sale-fields { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--gap-sm); }
-.sale-fields > label { display: flex; gap: var(--gap-sm); }
-.price-basis { grid-column: 2; }
-.sell-summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-sm); min-width: 0; }
-.sell-options { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
-.sell-options > .sell-section { grid-column: auto; min-width: 0; }
-.listing-options { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); align-items: start; }
-.section-copy { display: grid; gap: var(--gap-xs); }
-.section-copy p { margin: 0; font-size: var(--control-label-size); }
-.warning-note { max-width: 28ch; margin: 0 auto 0 0; color: var(--price-tax); font-size: var(--status-size); text-align: start; }
-.listing-fields { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--gap-sm); }
-.listing-fields label { display: flex; gap: var(--gap-sm); }
-.listing-fields input[type="number"] { max-width: var(--tax-input-width); }
-.listing-fields label[title] { cursor: help; }
-.order-options { align-content: start; }
-fieldset { display: flex; flex-wrap: wrap; gap: var(--gap); border: 0; padding: 0; margin: 0; font-size: var(--control-label-size); }
-fieldset label { display: flex; align-items: center; gap: var(--gap-xs); }
-fieldset input { width: auto; min-height: 0; }
-.tax-input { display: flex; align-items: center; gap: var(--gap-sm); }
-.tax-input input { max-width: var(--tax-input-width); }
-.price-summary { display: grid; grid-template-columns: 1fr auto; gap: var(--gap-sm); margin: 0; color: var(--price-listed); }
-dd { text-align: right; margin: 0; }
-.tax { color: var(--price-tax); }
-.final { color: var(--price-final); font-weight: bold; padding-top: var(--gap-sm); border-top: 1px solid var(--line); }
-.target-picker { position: relative; min-width: 0; }
-.target-picker-tooltip { display: none; position: absolute; z-index: 2; inset-block-start: 100%; inset-inline: 0; min-width: min(100%, var(--sell-inventory-width)); padding: var(--gap-sm); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--dark-panel); box-shadow: var(--tooltip-shadow); }
-.target-picker:hover .target-picker-tooltip, .target-picker:focus-within .target-picker-tooltip { display: grid; gap: var(--gap-sm); }
-.target-picker-tooltip h3 { margin: 0; font-size: var(--control-label-size); }
-.sell-target { display: flex; gap: var(--gap-sm); align-items: center; min-height: calc(max(var(--touch), 2lh) + 2 * (var(--gap-sm) + var(--slot-edge))); padding: var(--gap-sm); border: var(--slot-edge) solid var(--line); background: var(--dark-panel); }
-.sell-target img, .sell-target svg { width: var(--cursor-size); height: var(--cursor-size); flex: none; }
-.target-details { min-width: 0; }
-.target-details > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.clear-target { flex: none; margin-inline-start: auto; padding-inline: var(--gap-xs); }
-.clear-target svg { width: var(--icon-size); height: var(--icon-size); padding: 0; }
-.sell-target p, .command-preview { font-size: var(--control-label-size); color: var(--muted); }
-.command-preview { min-block-size: 1lh; margin-top: var(--gap-sm); opacity: .65; }
-.command-preview code { color: var(--muted); }
-.sell-status { flex-wrap: wrap; font-size: var(--control-label-size); }
+.current-directive { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-sm); align-content: start; }
+.current-directive .sell-target { max-width: 100%; min-height: 0; border: 0; padding: 2px 0; background: none; }
+.current-directive .target-details > * { white-space: normal; overflow-wrap: anywhere; }
+
+.auction-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--gap-xs);
+	min-height: var(--auction-footer-height);
+	margin-top: auto;
+	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+	padding-top: var(--gap-xs);
+}
+.sell-status { flex-wrap: wrap; font-size: 12px; }
 .sell-phase { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--accent); }
-.sale-wait { display: flex; align-items: center; gap: var(--gap-xs); }
-.directive-totals { display: grid; grid-template-columns: auto auto; gap: 0 var(--gap-sm); margin: 0; color: var(--muted); font-size: var(--status-size); }
-.directive-totals dd { color: var(--text); font-variant-numeric: tabular-nums; text-align: start; white-space: nowrap; }
-.directive-totals .over-capacity { color: var(--error); white-space: normal; }
-.sell-inventory { --inventory-toggle-space: calc(var(--touch) + var(--gap-xs)); position: relative; width: min(100%, var(--sell-inventory-width)); max-width: 100%; justify-self: center; padding: var(--gap-sm); overflow: hidden; }
-.inventory-toggle { position: absolute; inset-block-start: var(--gap-sm); inset-inline-end: var(--gap-sm); z-index: 2; min-width: var(--touch); min-height: var(--cursor-size); padding: 0 var(--gap-xs); }
-.sell-inventory.collapsed { padding-block: var(--radius-sm); }
-.collapsed .inventory-toggle { position: static; width: 100%; min-height: var(--gap-lg); justify-content: space-between; padding-inline: var(--gap-xs); }
-.inventory-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+.sell-phase strong { font-weight: normal; }
+.sale-wait { display: flex; align-items: center; gap: 5px; }
+.sale-wait :deep(svg) { width: 14px; height: 14px; }
+
+/* Auction Slots Grid */
+.auction-grid {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, var(--auction-slot-size)));
+	align-content: start;
+	gap: var(--gap-xs);
+	max-block-size: var(--auction-timeline-height);
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+	list-style: none;
+	padding: 0;
+	margin: 0;
+}
+.auction-tile {
+	position: relative;
+	display: grid;
+	place-items: center;
+	aspect-ratio: 1;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 3px;
+	cursor: help;
+}
+.auction-tile:focus-visible { outline: var(--slot-edge) solid var(--accent); outline-offset: var(--slot-edge); z-index: 4; }
+.auction-tile.occupied { border-color: var(--accent); background: #232320; }
+.auction-tile.sold { border-color: var(--danger); background: #261616; }
+.auction-tile img { inline-size: var(--auction-slot-icon-size); block-size: var(--auction-slot-icon-size); max-inline-size: 100%; object-fit: contain; image-rendering: pixelated; filter: brightness(var(--auction-item-brightness)); }
+.auction-tile :deep(svg) { color: var(--accent); }
+.auction-sold-badge { position: absolute; inset-block-start: 0; inset-inline-end: 0; inline-size: var(--auction-step-status-size); block-size: var(--auction-step-status-size); background: var(--danger); clip-path: polygon(100% 0, 0 0, 100% 100%); pointer-events: none; z-index: 3; }
+.auction-stack-count { position: absolute; inset: auto 3px 2px auto; font: var(--font-small); font-weight: bold; text-shadow: var(--count-shadow); }
+.auction-tile.available, .auction-tile.unavailable { background: #0e0e0e; }
+.auction-tile.available { color: var(--online); border-color: currentColor; border-style: solid; background: #101810; }
+.auction-tile.available.spare { color: var(--auction-spare-color); border-style: dotted; background: transparent; }
+.auction-tile.available::after, .auction-tile.unavailable::after { content: ''; background: var(--line); block-size: var(--slot-edge); inline-size: var(--gap-xs); border-radius: var(--radius-sm); }
+.auction-tile.available::after { background: currentColor; }
+.auction-tile.available.spare::after { display: none; }
+
+.auction-tooltip {
+	position: fixed;
+	z-index: var(--tooltip-layer);
+	display: grid;
+	gap: var(--gap-xs);
+	min-inline-size: 9rem;
+	max-inline-size: min(220px, 60vw);
+	padding: 8px 10px;
+	border: 1px solid var(--tooltip-border);
+	border-radius: 3px;
+	background: var(--tooltip);
+	box-shadow: var(--tooltip-shadow);
+	color: var(--text);
+	font-size: var(--status-size);
+	line-height: 1.3;
+	text-align: start;
+	text-shadow: var(--count-shadow);
+	white-space: normal;
+	pointer-events: none;
+	transform: translateX(-50%);
+}
+.auction-tooltip strong { display: block; color: var(--white); font-size: var(--status-size); }
+.auction-tooltip > span:not(.auction-tooltip-sold) { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
+.auction-tooltip b { color: var(--muted); font-weight: normal; }
+.auction-tooltip-muted { color: var(--muted); }
+.auction-tooltip-sold { color: var(--danger); }
+
+.auction-counts {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	color: var(--muted);
+	font-size: var(--status-size);
+	min-height: 0;
+	padding: 2px 4px;
+	border-radius: 3px;
+	text-align: start;
+}
+button.auction-counts:hover { background: var(--market-hover); color: var(--text); }
+.auction-primary-counts { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.auction-allocation { font-size: var(--status-size); }
+.auction-counts strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.auction-uncertain, .auction-uncertain strong { color: var(--danger); }
+.auction-listed-count { color: var(--accent) !important; }
+.auction-available-count { color: var(--online) !important; }
+.auction-refresh {
+	margin-inline-start: auto;
+	width: 28px;
+	height: 28px;
+	min-height: 28px;
+	padding: 0;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 3px;
+	background: #202020;
+	color: var(--muted);
+}
+.auction-refresh :deep(svg) { width: 15px; height: 15px; }
+.auction-refresh:hover:not(:disabled) { background: #2c2c2c; border-color: var(--muted); color: var(--white); }
+.auction-empty { padding-block: 8px; font-size: 12px; }
+.auction-listings { list-style: none; padding: 8px 12px; }
+.auction-listings li { display: flex; flex-wrap: wrap; gap: 4px 10px; padding-block: 5px; overflow-wrap: anywhere; }
+.auction-listings li + li { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.auction-price { color: var(--price-listed); }
+
+/* Dark Obsidian Live Inventory Preview */
+.sell-inventory {
+	--board: transparent;
+	--slot-bg: #272727;
+	--slot-hover: #363636;
+	--slot-shadow: inset 1px 1px #141414, inset -1px -1px #363636;
+	--slot-label: #7a7a7a;
+	--slot-radius: 2px;
+	--equipped-bg: #1c3a42;
+	--equipped-border: #7ce2f5;
+	--equipped-ring: inset 0 0 0 2px var(--equipped-border);
+	--inventory-toggle-space: calc(var(--touch) + var(--gap-xs));
+	position: relative;
+	width: min(100%, var(--sell-inventory-width));
+	max-width: 100%;
+	justify-self: center;
+	padding: 10px;
+	background: #181818;
+	color: var(--text);
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 4px;
+	overflow: hidden;
+}
+.sell-inventory :deep(.slots) { gap: 2px; }
+.inventory-toggle {
+	position: absolute;
+	inset-block-start: 6px;
+	inset-inline-end: 6px;
+	z-index: 2;
+	min-width: 28px;
+	min-height: 28px;
+	padding: 0 6px;
+	border-radius: 3px;
+	color: var(--muted);
+	font-size: 12px;
+}
+.inventory-toggle:hover { background: var(--market-hover); color: var(--white); }
+.inventory-toggle :deep(svg) { width: 15px; height: 15px; transition: transform .15s ease; }
+.sell-inventory.collapsed { padding: 3px 8px; }
+.collapsed .inventory-toggle {
+	position: static;
+	width: 100%;
+	min-height: 24px;
+	justify-content: space-between;
+	padding-inline: 2px;
+	color: var(--text);
+}
+.inventory-toggle[aria-expanded='true'] :deep(svg) { transform: rotate(180deg); }
 .collapsed .inventory-preview { display: none; }
-.inventory-preview > .inventory-heading:first-child, .sell-container > h2 { padding-inline-end: var(--inventory-toggle-space); }
+.inventory-preview > .inventory-heading:first-child,
+.sell-container > h2 { padding-inline-end: var(--inventory-toggle-space); }
 .player-inventory.game-closed { opacity: .45; filter: saturate(.45); }
+.sell-container { display: grid; gap: 6px; margin-bottom: 10px; }
+.sell-container > h2,
+.inventory-heading > h2 {
+	font-size: 11px;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
 .sell-container > h2 { min-width: 0; overflow-wrap: anywhere; display: flex; align-items: center; min-height: var(--cursor-size); }
-.directive-grid .directive-add { display: grid; place-items: center; min-height: var(--touch); padding: var(--gap); border: 1px dashed var(--line); border-radius: var(--radius-sm); }
-.directive-header { cursor: default; }
-.directive-header h3 { margin-inline-end: 0; }
-.directive-header > span { margin-inline-start: auto; }
-.directive-header .info-button, .directive-toggle { inline-size: var(--auction-control-size); block-size: var(--auction-control-size); flex: none; padding: 0; }
-.directive-toggle[aria-expanded='false'] svg { transform: rotate(-90deg); }
-.sell-delay-link { font-size: var(--status-size); }
-.directive-disabled-note { color: var(--muted); font-size: var(--control-label-size); text-align: end; }
-.sell-info { anchor-name: --sell-help; }
-.sell-help p + p { margin-top: var(--gap-sm); }
-@supports (top: anchor(bottom)) { .sell-help { position-anchor: --sell-help; inset: auto; top: anchor(bottom); right: anchor(right); margin-top: var(--gap-xs); } }
-.inventory-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-sm); min-height: var(--cursor-size); margin-bottom: var(--gap-sm); }
+.sell-menu-buttons { display: flex; flex-wrap: wrap; gap: 5px; }
+.inventory-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--cursor-size); margin-bottom: 6px; }
 .carried-stack { flex: none; position: relative; display: flex; align-items: flex-end; padding-inline-start: var(--gap-sm); color: var(--white); }
 .held-item { container-type: inline-size; position: relative; display: grid; place-items: center; width: var(--cursor-size); height: var(--cursor-size); }
 .held-item img { width: var(--slot-icon-size); height: var(--slot-icon-size); object-fit: contain; }
 .stack-count { position: absolute; inset-inline-end: 0; bottom: 0; font: var(--font-count); font-size: var(--slot-count-size); text-shadow: var(--count-shadow); }
 .stack-pointer { position: absolute; inset-inline-start: 0; bottom: 0; z-index: 1; filter: drop-shadow(var(--count-shadow)); }
-.sell-hotbar { margin-top: var(--gap-sm); }
-@container (max-width: 700px) { .sell-options { grid-template-columns: minmax(0, 1fr); } }
-@container (max-width: 540px) {
+.sell-hotbar { margin-top: 8px; }
+
+/* Sell Directives Section & Cards */
+.directive-header { cursor: default; }
+.directive-header h3 { margin-inline-end: 0; }
+.directive-header > span { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.directive-header .info-button,
+.directive-toggle {
+	inline-size: 26px;
+	block-size: 26px;
+	min-height: 26px;
+	flex: none;
+	padding: 0;
+	border-radius: 3px;
+}
+.directive-header .info-button:hover,
+.directive-toggle:hover { background: var(--market-hover); color: var(--white); }
+.directive-toggle[aria-expanded='false'] :deep(svg) { transform: rotate(-90deg); }
+.sell-info { anchor-name: --sell-help; }
+
+.directive-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--sell-card-width)), 1fr)); gap: 8px; }
+.directive-card {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+	padding: 10px 12px;
+	background: #1b1b1b;
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	border-radius: 4px;
+}
+.directive-card.active {
+	border-color: var(--accent);
+	box-shadow: inset 0 0 0 1px var(--accent);
+}
+.directive-card.waiting {
+	border-color: var(--accent-dim);
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-dim) 65%, transparent);
+}
+.directive-card.inactive {
+	background: #131313;
+	border-color: color-mix(in srgb, var(--line) 55%, transparent);
+}
+.directive-card.inactive .directive-target,
+.directive-card.inactive .directive-totals > :not(.over-capacity),
+.directive-card.inactive .directive-price { opacity: var(--sell-disabled-opacity); }
+
+.directive-header-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.directive-card .directive-target { min-width: 0; border: 0; background: none; min-height: 0; padding: 0; }
+.directive-item-icon {
+	position: relative;
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 38px;
+	height: 38px;
+	border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	border-radius: 3px;
+	background: #242424;
+	box-shadow: inset 0 1px 3px rgb(0 0 0 / 45%);
+}
+.directive-item-icon img { width: 30px; height: 30px; object-fit: contain; image-rendering: pixelated; }
+.directive-item-icon :deep(svg) { width: 22px; height: 22px; padding: 0; color: var(--muted); }
+.directive-stack-size {
+	position: absolute;
+	inset-inline-end: 2px;
+	inset-block-end: 1px;
+	color: var(--white);
+	text-shadow: 1px 1px #000, -1px 0 #000, 0 -1px #000;
+	font-size: 10px;
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+}
+.directive-target h3 { font-size: 13px; color: var(--white); white-space: normal; overflow-wrap: anywhere; }
+.directive-target .directive-matching { font-size: 11px; white-space: normal; color: var(--muted); }
+.directive-matching strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.directive-price { display: grid; text-align: end; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.directive-price strong { font-size: 19px; font-weight: normal; font-variant-numeric: tabular-nums; line-height: 1.1; }
+
+.directive-details { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.directive-totals { display: grid; grid-template-columns: auto auto; gap: 1px 10px; margin: 0; color: var(--muted); font-size: 11px; }
+.directive-totals dd { color: var(--text); font-variant-numeric: tabular-nums; text-align: start; white-space: nowrap; }
+.directive-totals .over-capacity { color: var(--error); white-space: normal; }
+.directive-stats-button {
+	min-height: 24px;
+	padding: 2px 8px;
+	border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	border-radius: 3px;
+	background: #151515;
+	color: var(--muted);
+	font-size: 11px;
+}
+.directive-stats-button:hover { background: #262626; border-color: var(--muted); color: var(--white); }
+.directive-stats { position-area: top span-right; position-try-fallbacks: flip-block, flip-inline; }
+.directive-stats dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; margin: 0; }
+.directive-stats dt { color: var(--muted); }
+.directive-stats dd { color: var(--white); font-variant-numeric: tabular-nums; }
+
+.directive-status { font-size: 11.5px; }
+.sale-pending { color: var(--accent); }
+.directive-completed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.directive-completed .state-pill { padding: 1px 6px; border-radius: 999px; font-size: 10px; }
+
+.directive-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.directive-card > .directive-actions {
+	margin-top: auto;
+	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+	padding-top: 8px;
+}
+.directive-delete:hover:not(:disabled) { color: var(--error); background: color-mix(in srgb, var(--danger) 18%, transparent); }
+.directive-switch {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-height: 26px;
+	margin-inline-start: auto;
+	font-size: 11.5px;
+	color: var(--muted);
+	cursor: pointer;
+	user-select: none;
+}
+.directive-switch:has(input:checked) { color: var(--text); }
+
+.directive-grid .directive-add {
+	display: grid;
+	place-items: center;
+	min-height: 44px;
+	padding: 12px;
+	border: 1px dashed color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 4px;
+	background: #131313;
+	color: var(--muted);
+	font-size: 12px;
+}
+.directive-grid .directive-add:hover:not(:disabled) {
+	border-color: var(--accent-dim);
+	background: #1b1a14;
+	color: var(--accent);
+}
+.directive-disabled-note { color: var(--muted); font-size: 11.5px; text-align: end; }
+
+/* Sell Settings Accordion */
+.settings-list { font-size: 12px; }
+.setting-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 4px 12px;
+	min-height: 36px;
+	padding-block: 7px;
+}
+.setting-row + .setting-row { border-top: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
+.setting-row label { cursor: pointer; }
+.setting-row input[type="number"],
+.setting-row select {
+	min-height: 30px;
+	padding: 4px 8px;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #0c0c0c;
+	color: var(--white);
+	font-size: 12px;
+}
+.setting-row input[type="number"] { inline-size: 88px; font-variant-numeric: tabular-nums; }
+.setting-row select {
+	appearance: none;
+	-webkit-appearance: none;
+	padding-inline-end: 24px;
+	background: #0c0c0c url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23b5b5b5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 7px center / 10px 10px;
+	cursor: pointer;
+}
+.setting-row select option { background: #151515; color: var(--text); }
+.setting-note { font-size: 11px; }
+.setting-error { grid-column: 1 / -1; font-size: 11.5px; }
+.hotbar-setting { display: flex; flex-wrap: wrap; justify-content: space-between; }
+.hotbar-setting select { inline-size: auto; max-inline-size: 100%; }
+.sell-delay-link {
+	min-height: 26px;
+	padding: 2px 6px;
+	border-radius: 3px;
+	font-size: 11.5px;
+	color: var(--accent);
+}
+.sell-delay-link:hover { background: var(--market-hover); }
+
+/* Add / Edit Sell Directive Modal */
+.sell-setup {
+	position: fixed;
+	inset: 0;
+	margin: auto;
+	padding: 0;
+	width: min(var(--sell-editor-width), calc(100% - 16px));
+	height: fit-content;
+	max-height: min(88dvh, calc(100dvh - 16px));
+	overflow: hidden;
+	overscroll-behavior: contain;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: #151515;
+	color: var(--text);
+	box-shadow: var(--pip-shadow);
+	container-type: inline-size;
+}
+.sell-setup[open] {
+	display: flex;
+	flex-direction: column;
+}
+.sell-setup::backdrop { background: var(--modal-backdrop); touch-action: none; }
+.sell-modal-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 10px 12px;
+	background: #1b1b1b;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	flex: none;
+}
+.sell-modal-header h2 { margin: 0; font-size: 14px; color: var(--white); font-weight: normal; }
+.sell-form-shell {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-height: 0;
+}
+.sell-modal-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
+	padding: 12px;
+	display: grid;
+	gap: 14px;
+}
+.sell-modal-footer {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 10px 12px;
+	background: #1b1b1b;
+	border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	flex: none;
+}
+.sell-modal-actions { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+
+/* Dark Obsidian Item Picker inside Modal */
+.sell-picker,
+.target-picker-tooltip {
+	--board: transparent;
+	--slot-bg: #272727;
+	--slot-hover: #363636;
+	--slot-shadow: inset 1px 1px #141414, inset -1px -1px #363636;
+	--slot-label: #7a7a7a;
+	--slot-radius: 2px;
+	--equipped-bg: #1c3a42;
+	--equipped-border: #7ce2f5;
+	--equipped-ring: inset 0 0 0 2px var(--equipped-border);
+	background: #1a1a1a;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 4px;
+	padding: 10px;
+}
+.sell-picker :deep(.slots),
+.target-picker-tooltip :deep(.slots) { gap: 2px; }
+.sell-picker { width: min(100%, var(--sell-inventory-width)); justify-self: center; }
+.sell-picker h3,
+.target-picker-tooltip h3 {
+	margin: 0 0 8px;
+	font-size: 11px;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
+
+/* Modal Form Controls */
+.sell-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; font-size: 12px; }
+.sell-form input[type="number"],
+.sell-form input:not([type]),
+.sell-form select {
+	min-height: 32px;
+	padding: 4px 8px;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #0c0c0c;
+	color: var(--white);
+	font-size: 12px;
+}
+.sell-form select {
+	appearance: none;
+	-webkit-appearance: none;
+	padding-inline-end: 24px;
+	background: #0c0c0c url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23b5b5b5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 7px center / 10px 10px;
+	cursor: pointer;
+}
+.sell-form select option { background: #151515; color: var(--text); }
+.sale-fields { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.sale-fields > label { display: flex; gap: 4px; color: var(--muted); }
+.price-basis {
+	grid-column: 2;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	overflow: hidden;
+	background: #0c0c0c;
+	padding: 0;
+	margin: 0;
+	gap: 0;
+}
+.price-basis label {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-height: 28px;
+	padding: 2px 6px;
+	color: var(--muted);
+	font-size: 11px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+.price-basis label + label { border-left: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.price-basis label.active {
+	background: color-mix(in srgb, var(--accent) 16%, #1b1b1b);
+	color: var(--accent);
+}
+.price-basis input[type="radio"] {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	min-height: 0;
+	opacity: 0;
+	margin: 0;
+	cursor: pointer;
+}
+.tax-input { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.tax-input input { max-width: 88px; }
+
+.sell-summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.target-picker { position: relative; min-width: 0; }
+.target-picker-tooltip {
+	display: none;
+	position: absolute;
+	z-index: 3;
+	inset-block-start: calc(100% + 4px);
+	inset-inline: 0;
+	min-width: min(100%, var(--sell-inventory-width));
+	box-shadow: var(--pip-shadow);
+}
+.target-picker:hover .target-picker-tooltip,
+.target-picker:focus-within .target-picker-tooltip { display: grid; gap: 6px; }
+
+.sell-target {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	min-height: 54px;
+	padding: 8px 10px;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 3px;
+	background: #101010;
+}
+.sell-target img, .sell-target svg { width: 34px; height: 34px; flex: none; image-rendering: pixelated; }
+.sell-target svg { padding: 4px; color: var(--muted); }
+.target-details { min-width: 0; }
+.target-details > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.target-details strong { font-weight: normal; color: var(--white); }
+.clear-target { flex: none; margin-inline-start: auto; width: 26px; height: 26px; min-height: 26px; padding: 0; border-radius: 3px; color: var(--muted); }
+.clear-target:hover { background: var(--market-hover); color: var(--white); }
+.clear-target svg { width: 15px; height: 15px; padding: 0; }
+.sell-target p, .command-preview { font-size: 11.5px; color: var(--muted); }
+
+.price-summary {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	gap: 4px 10px;
+	margin: 0;
+	padding: 8px 10px;
+	border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	border-radius: 3px;
+	background: #101010;
+	color: var(--price-listed);
+	font-size: 12px;
+}
+dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; }
+.tax { color: var(--price-tax); }
+.final { color: var(--price-final); font-weight: bold; padding-top: 5px; border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.command-preview { min-block-size: 1lh; font-size: 11px; color: var(--muted); }
+.command-preview code { padding: 1px 5px; border-radius: 2px; background: #1e1e1e; color: var(--text); font-family: inherit; }
+
+.sell-options { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.sell-section {
+	grid-column: 1 / -1;
+	display: grid;
+	gap: 8px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+	padding-top: 10px;
+}
+.sell-options > .sell-section { grid-column: auto; min-width: 0; align-content: start; }
+.sell-section h2 { margin: 0; font-size: 12.5px; color: var(--white); font-weight: normal; }
+.listing-options { grid-template-columns: minmax(0, 1fr); }
+.section-copy { display: grid; gap: 2px; }
+.section-copy p { margin: 0; font-size: 11px; line-height: 1.4; }
+.listing-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.listing-fields label { color: var(--muted); font-size: 11.5px; }
+.listing-fields label[title] { cursor: help; }
+.listing-fields input[type="number"] { width: 88px; font-variant-numeric: tabular-nums; }
+.order-options { align-content: start; }
+.auto-collect {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	color: var(--text);
+	font-size: 11.5px;
+	line-height: 1.35;
+	cursor: pointer;
+}
+.collect-limit {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	color: var(--muted);
+	font-size: 11.5px;
+}
+.warning-note { max-width: 34ch; margin: 0 auto 0 0; color: var(--price-tax); font-size: 11px; text-align: start; }
+
+@container (max-width: 560px) {
 	.sell-form { grid-template-columns: minmax(0, 1fr); }
-	.listing-options { grid-template-columns: minmax(0, 1fr); }
-	.sell-section.directive-actions { display: grid; grid-template-columns: auto auto; justify-content: end; }
-	.warning-note { grid-column: 1 / -1; max-width: none; margin: 0; }
+	.sell-options { grid-template-columns: minmax(0, 1fr); }
+	.warning-note { max-width: none; margin: 0; }
 }
 </style>

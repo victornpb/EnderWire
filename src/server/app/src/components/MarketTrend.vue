@@ -179,8 +179,9 @@ import { computed, reactive, watch, onMounted, onUnmounted, useTemplateRef } fro
 const props = defineProps({
 	observations: { type: Array, default: () => [] },
 	priceBasis: { type: String, default: 'item' },
+	selectedQuantity: { type: [Number, String], default: null },
 });
-const emit = defineEmits(['quantity']);
+const emit = defineEmits(['quantity', 'active-quantity']);
 
 const local = reactive({
 	width: 820,
@@ -242,10 +243,17 @@ const isExtraQuantity = computed(() =>
 	typeof local.quantity === 'number' && extraStackOptions.value.some(o => o.quantity === local.quantity)
 );
 
-// Default to the stack size with the most recorded listings so prices aren't muddied across sizes.
-watch(allStackOptions, opts => {
-	if (!opts.length) { local.quantity = 'all'; return; }
-	if (local.quantity === null || (local.quantity !== 'all' && !opts.some(o => o.quantity === local.quantity))) {
+// Sync with URL-selected quantity when provided, otherwise default to the most common stack size.
+watch([allStackOptions, () => props.selectedQuantity], ([opts, wanted]) => {
+	if (!opts.length) {
+		local.quantity = wanted ?? 'all';
+		return;
+	}
+	if (wanted === 'all') {
+		local.quantity = 'all';
+	} else if (typeof wanted === 'number' && opts.some(o => o.quantity === wanted)) {
+		local.quantity = wanted;
+	} else if (local.quantity === null || (local.quantity !== 'all' && !opts.some(o => o.quantity === local.quantity))) {
 		const dominant = [...opts].sort((a, b) => b.count - a.count || b.quantity - a.quantity)[0];
 		local.quantity = dominant.quantity;
 	}
@@ -253,12 +261,13 @@ watch(allStackOptions, opts => {
 	local.pinned = null;
 }, { immediate: true });
 
-watch(() => local.quantity, value => emit('quantity', value), { immediate: true });
+watch(() => local.quantity, value => emit('active-quantity', value), { immediate: true });
 
 function selectQuantity(q) {
 	local.quantity = q;
 	local.hover = null;
 	local.pinned = null;
+	emit('quantity', q);
 }
 
 const unitLabel = computed(() => {

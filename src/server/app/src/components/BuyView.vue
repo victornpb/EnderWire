@@ -17,7 +17,7 @@
 					<button v-if="page === null && !searchHistory.entries.length" class="buy-btn buy-btn-ghost search-shortcut" type="button" @click="showSavedSearches('recent')"><UiIcon name="history" /><span>Recent searches</span></button>
 					<button v-if="page !== null" class="buy-btn buy-btn-ghost search-shortcut" type="button" aria-label="Show all recent searches" title="Recent searches" @click="showSavedSearches('recent')"><UiIcon name="history" /><span>Recent</span></button>
 					<button v-if="page === null && activeFilters" class="buy-btn buy-btn-ghost filter-clear" type="button" title="Clear filters" @click="clearFilters">Clear</button>
-					<button v-if="page !== null" class="buy-btn buy-btn-danger close-auction" type="button" :disabled="!enabled" @click="$emit('close')"><UiIcon name="close" /><span>Close auction</span></button>
+					<button v-if="page !== null" class="buy-btn buy-btn-danger close-auction" type="button" :disabled="!enabled" @click="closeAuction"><UiIcon name="close" /><span>Close auction</span></button>
 				</div>
 			</form>
 			<p v-if="page === null && !savedSearchGroups.length" class="buy-empty">Search for an item to open the live auction.</p>
@@ -76,6 +76,7 @@
 						<button v-if="filters.shulkers" class="filter-chip" type="button" aria-label="Remove Exclude shulkers filter" @click="filters.shulkers = false">Exclude shulkers &times;</button>
 						<button v-for="column in activeRangeColumns" :key="column.id" class="filter-chip" type="button" :aria-label="'Remove ' + column.label + ' filter'" :title="'Remove ' + column.label + ' filter'" @click="filters.ranges[column.id] = { min: '', max: '' }">{{ column.label }} <AuctionRangeValue :range="filters.ranges[column.id]" :format="column.range" /> &times;</button>
 						<button v-if="activeFilters" class="filter-clear" type="button" title="Clear filters" @click="clearFilters">Clear</button>
+						<button v-if="marketToolbarTarget" class="filter-button market-link-btn" type="button" :title="marketToolbarTitle" @click="openToolbarInMarket"><UiIcon name="market" /><span>Market</span></button>
 						<button v-if="bookmarkQuery" class="filter-button bookmark-button" type="button" :aria-label="currentBookmark ? 'Bookmarked' : 'Bookmark view'" :title="currentBookmark ? 'Remove bookmark' : 'Bookmark view'" :aria-pressed="Boolean(currentBookmark)" @click="toggleBookmark">
 							<UiIcon :name="currentBookmark ? 'bookmark-filled' : 'bookmark-plus'" />
 						</button>
@@ -250,7 +251,7 @@
 								<span v-else-if="marketStats.failed" class="cell-dash">Unavailable</span>
 								<span v-else class="cell-dash">No history</span>
 							</td>
-							<td role="cell" class="buy-action"><button class="buy-btn buy-btn-buy" :aria-label="'Buy ' + row.name" :disabled="!canClick" @click="$emit('click-slot', row.selection)">Buy</button></td>
+							<td role="cell" class="buy-action"><div class="row-actions"><button class="buy-btn buy-btn-market" type="button" :aria-label="'View ' + row.name + ' in Market'" :title="'View ' + row.name + ' (x' + row.quantity + ') in Market'" @click="openRowInMarket(row)"><UiIcon name="market" /></button><button class="buy-btn buy-btn-buy" :aria-label="'Buy ' + row.name" :disabled="!canClick" @click="$emit('click-slot', row.selection)">Buy</button></div></td>
 						</tr>
 					</tbody>
 				</table>
@@ -294,8 +295,8 @@ import AuctionRangeValue from './AuctionRangeValue.vue';
 import AuctionSavedSearchList from './AuctionSavedSearchList.vue';
 import UiIcon from './UiIcon.vue';
 
-const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, enabled: Boolean, loadMarketStats: { type: Function, required: true }, loadMarketIcon: { type: Function, required: true }, requestHistory: { type: Function, required: true } });
-const emit = defineEmits(['search', 'click-slot', 'close']);
+const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, enabled: Boolean, route: { type: Object, default: () => ({ query: '', search: '', version: 0 }) }, loadMarketStats: { type: Function, required: true }, loadMarketIcon: { type: Function, required: true }, requestHistory: { type: Function, required: true } });
+const emit = defineEmits(['search', 'click-slot', 'close', 'sync-route', 'open-market']);
 
 const durabilityKey = `${__APP_SLUG_NAME__}:auction-durability-display`;
 const marketStatsKey = `${__APP_SLUG_NAME__}:auction-show-market-stats`;
@@ -496,6 +497,7 @@ function closeFilterPanel() {
 	openPanel = null;
 	filterButton = null;
 	filters.panel = '';
+	flushBuyRouteSync();
 }
 function trackTriggerDismiss(event) {
 	dismissedButton = openPanel?.matches(':popover-open') && filterButton && event.target instanceof Node && filterButton.contains(event.target)
@@ -539,6 +541,7 @@ onMounted(() => {
 	void loadRecentSearches();
 });
 onUnmounted(() => {
+	clearTimeout(routeSyncTimer);
 	iconRequests.abort();
 	window.removeEventListener('pointerdown', trackTriggerDismiss, true);
 	window.removeEventListener('scroll', positionFilterPanel, true);
@@ -595,8 +598,111 @@ function toggleEnchantment(option) {
 function clearFilters() {
 	Object.assign(filters, { itemType: null, enchantments: [], shulkers: false, quantity: '', ranges: emptyRanges() });
 }
+const rangeParamKeys = {
+	price: ['priceMin', 'priceMax'],
+	unitPrice: ['unitMin', 'unitMax'],
+	stackPrice: ['stackMin', 'stackMax'],
+	durability: ['durMin', 'durMax'],
+	selfDestruct: ['sdMin', 'sdMax']
+};
+const validSorts = new Set(['slot', ...columns.flatMap(column => [column.asc, column.desc])]);
+let hydratingRoute = false;
+let routeLoadedQuery = '';
+let routeSyncTimer;
+
+function flushBuyRouteSync() {
+	clearTimeout(routeSyncTimer);
+	routeSyncTimer = undefined;
+	if (hydratingRoute) return;
+	const activeQuery = searchHistory.activeQuery || routeLoadedQuery;
+	const qs = buildBuySearchParams();
+	if (!activeQuery && !qs) {
+		emit('sync-route', { query: '', search: '', push: false });
+		return;
+	}
+	emit('sync-route', { query: activeQuery, search: qs, push: false });
+}
+
+function buildBuySearchParams() {
+	const params = new URLSearchParams();
+	if (filters.sort && filters.sort !== 'slot') params.set('sort', filters.sort);
+	if (filters.itemType?.id) {
+		const slug = filters.itemType.id.replace(/^minecraft:/, '');
+		params.set('type', slug);
+		const defaultName = slug.replaceAll('_', ' ').toLowerCase();
+		if (filters.itemType.name && filters.itemType.name.trim().toLowerCase() !== defaultName) {
+			params.set('typeName', filters.itemType.name.trim());
+		}
+	}
+	if (filters.quantity !== '' && Number.isInteger(Number(filters.quantity))) params.set('qty', String(filters.quantity));
+	if (filters.shulkers) params.set('shulkers', 'exclude');
+	for (const ench of filters.enchantments) params.append('ench', ench);
+	if (filters.visibility === 'dim') params.set('vis', 'dim');
+	for (const column of rangeColumns) {
+		const [minKey, maxKey] = rangeParamKeys[column.id];
+		const range = filters.ranges[column.id];
+		if (Number.isFinite(range.min)) params.set(minKey, String(range.min));
+		if (Number.isFinite(range.max)) params.set(maxKey, String(range.max));
+	}
+	return params.toString();
+}
+
+function parseFiniteParam(params, key) {
+	const raw = params.get(key);
+	if (raw === null || raw.trim() === '') return '';
+	const value = Number(raw);
+	return Number.isFinite(value) && value >= 0 ? value : '';
+}
+
+function applyBuyRoute(route) {
+	if (!route) return;
+	const params = new URLSearchParams(route.search || '');
+	const query = String(route.query || '').trim();
+	hydratingRoute = true;
+	try {
+		routeLoadedQuery = query;
+		filters.query = query;
+		if (query) searchHistory.activeQuery = query;
+		else searchHistory.activeQuery = '';
+		const sort = params.get('sort');
+		filters.sort = sort && validSorts.has(sort) ? sort : 'slot';
+		const typeSlug = params.get('type');
+		if (typeSlug) {
+			const id = typeSlug.includes(':') ? typeSlug : `minecraft:${typeSlug}`;
+			const fallbackName = id.replace(/^minecraft:/, '').replaceAll('_', ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+			filters.itemType = { id, name: params.get('typeName') || fallbackName };
+		} else {
+			filters.itemType = null;
+		}
+		const qtyRaw = params.get('qty');
+		const qtyNum = qtyRaw && /^\d+$/.test(qtyRaw) ? Number(qtyRaw) : NaN;
+		filters.quantity = Number.isInteger(qtyNum) && qtyNum >= 1 && qtyNum <= 99 ? qtyNum : '';
+		filters.shulkers = params.get('shulkers') === 'exclude';
+		filters.enchantments = [...new Set(params.getAll('ench').map(e => e.trim()).filter(Boolean))];
+		filters.visibility = params.get('vis') === 'dim' ? 'dim' : 'hide';
+		const nextRanges = emptyRanges();
+		for (const column of rangeColumns) {
+			const [minKey, maxKey] = rangeParamKeys[column.id];
+			nextRanges[column.id] = {
+				min: parseFiniteParam(params, minKey),
+				max: parseFiniteParam(params, maxKey)
+			};
+		}
+		filters.ranges = nextRanges;
+	} finally {
+		hydratingRoute = false;
+	}
+}
+
+watch(() => props.route?.version, () => {
+	if (props.route?.version) applyBuyRoute(props.route);
+}, { immediate: true });
+
 function submitSearch() {
-	if (page.value === null) clearFilters();
+	const nextQuery = filters.query.trim();
+	if (page.value === null && (!routeLoadedQuery || nextQuery.toLowerCase() !== routeLoadedQuery.toLowerCase())) {
+		clearFilters();
+	}
 	search();
 }
 function search() {
@@ -605,10 +711,56 @@ function search() {
 	closeFilterPanel();
 	filters.typeSearch = '';
 	filters.enchantmentSearch = '';
+	routeLoadedQuery = query;
 	searchHistory.activeQuery = query;
 	searchHistory.trackRecent = true;
 	saveRecentSearch(query, searchSettings.value);
+	clearTimeout(routeSyncTimer);
+	routeSyncTimer = undefined;
+	emit('sync-route', { query, search: buildBuySearchParams(), push: true });
 	emit('search', query);
+}
+function closeAuction() {
+	clearTimeout(routeSyncTimer);
+	routeSyncTimer = undefined;
+	routeLoadedQuery = '';
+	searchHistory.activeQuery = '';
+	emit('sync-route', { query: '', search: '', push: true });
+	emit('close');
+}
+const marketToolbarTarget = computed(() => {
+	const qty = filters.quantity !== '' && Number.isInteger(Number(filters.quantity)) ? Number(filters.quantity) : null;
+	if (filters.itemType?.id) {
+		return { itemId: filters.itemType.id, name: filters.itemType.name, variant: null, quantity: qty };
+	}
+	const query = bookmarkQuery.value;
+	if (!query) return null;
+	const exactMatch = listings.value.find(row => marketMatches(row, { query, stackSize: null, details: '' }));
+	if (exactMatch) {
+		return { itemId: exactMatch.itemId, name: exactMatch.name, variant: null, quantity: qty };
+	}
+	return { search: query };
+});
+const marketToolbarTitle = computed(() => {
+	const target = marketToolbarTarget.value;
+	if (!target) return '';
+	if (target.itemId) return `View ${target.name}${target.quantity ? ' (x' + target.quantity + ')' : ''} in Market`;
+	return `Search "${target.search}" in Market`;
+});
+function openToolbarInMarket() {
+	if (!marketToolbarTarget.value) return;
+	emit('open-market', marketToolbarTarget.value);
+}
+function openRowInMarket(row) {
+	const hasExtraDetails = Array.isArray(row.details) && row.details.length > 0;
+	const slug = row.itemId.replace(/^minecraft:/, '').toLowerCase();
+	const customName = row.name.trim().toLowerCase().replaceAll(' ', '_') !== slug;
+	emit('open-market', {
+		itemId: row.itemId,
+		name: row.name,
+		variant: hasExtraDetails || customName ? marketVariantKey(row) : null,
+		quantity: row.quantity
+	});
 }
 function repeatSearch(entry) {
 	if (savedSearchDialog.value.open) savedSearchDialog.value.close();
@@ -696,6 +848,12 @@ const recentSearchIcon = computed(() => {
 watch([searchSettings, recentSearchIcon], ([settings, icon]) => {
 	if (page.value !== null && searchHistory.trackRecent) saveRecentSearch(searchHistory.activeQuery, settings, icon);
 });
+watch(searchSettings, () => {
+	if (hydratingRoute) return;
+	clearTimeout(routeSyncTimer);
+	if (filters.panel) return;
+	routeSyncTimer = setTimeout(flushBuyRouteSync, 80);
+}, { deep: true });
 
 const needsMarketStats = computed(() => marketStats.indicators || displayPrefs.showMarketMedian);
 const statsRequest = computed(() => {
@@ -988,6 +1146,25 @@ const visibleColumns = computed(() => {
 	border-color: var(--online);
 	color: var(--white);
 }
+.row-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+.buy-btn-market {
+	min-height: 30px;
+	width: 28px;
+	padding: 0;
+	background: #141414;
+	border-color: color-mix(in srgb, var(--line) 80%, transparent);
+	color: var(--muted);
+}
+.buy-btn-market :deep(svg) { width: 14px; height: 14px; }
+.buy-btn-market:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--accent) 14%, #181818);
+	border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+	color: var(--accent);
+}
 
 /* Saved Suggestions (Idle State) */
 .saved-suggestions {
@@ -1221,12 +1398,21 @@ const visibleColumns = computed(() => {
 	background: var(--market-hover);
 	border-color: transparent;
 }
+.market-link-btn {
+	margin-inline-start: auto;
+	color: var(--text);
+}
+.market-link-btn:hover {
+	border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+	color: var(--accent);
+}
 .bookmark-button {
 	margin-inline-start: auto;
 	width: 28px;
 	padding: 0;
 	justify-content: center;
 }
+.market-link-btn + .bookmark-button { margin-inline-start: 0; }
 .bookmark-button :deep(svg) { width: 15px; height: 15px; }
 
 /* Popovers */

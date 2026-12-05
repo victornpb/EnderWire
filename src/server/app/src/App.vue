@@ -142,9 +142,9 @@
 							</button>
 						</nav>
 					</div>
-					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" />
+					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :route="ui.buyRoute" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" @sync-route="syncBuyUrl" @open-market="openBuyItemInMarket" />
 					<SellView v-else-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" @refresh-auction="refreshSellAuction" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-control-panel="changeTab('control-panel')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
-					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :view="ui.market.view" :capture="ui.market.run.capture" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" />
+					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :view="ui.market.view" :capture="ui.market.run.capture" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :last-item="ui.market.lastItem" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @close="closeMarketItem" @open-buy="openMarketItemInBuy" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
 				<template v-else-if="boardView">
@@ -305,13 +305,13 @@ import ControlView from './components/ControlView.vue';
 import TooltipLines from './components/TooltipLines.vue';
 import { isDonutSmp } from '../../shared/donutsmp.js';
 import BuyView from './components/BuyView.vue';
-import { auctionPage, auctionSearchText } from '../../shared/market.js';
+import { auctionEnchantments, auctionPage, auctionSearchText } from '../../shared/market.js';
 import { expectValue } from '../../shared/bridge.js';
 import MarketView from './components/MarketView.vue';
 import OrdersView from './components/OrdersView.vue';
 import SellView from './components/SellView.vue';
 import SellTimingSettings from './components/SellTimingSettings.vue';
-import { marketPeriodBounds } from '../../shared/market-period.js';
+import { marketPeriods, marketPeriodBounds } from '../../shared/market-period.js';
 import { defaultSellTiming, restoreSellTiming } from '../../shared/sell-timing.js';
 import { defaultSellRunLimit } from '../../shared/sell-run-limit.js';
 import { defaultAuctionSlots, defaultSellForm, restoreSellConfig, sameAuctionItem } from '../../shared/auction.js';
@@ -410,7 +410,23 @@ let chatSession;
 ui.sell = { timing: { ...defaultSellTiming }, countdown: null, countdownUntil: 0, id: null, version: -1, starting: false, running: false, phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '' };
 ui.sellConfig = { directives: [], settings: { ...defaultAuctionSlots, runLimit: { ...defaultSellRunLimit } }, settingsOpen: false };
 ui.orders = { selected: null, run: { id: null, version: -1, phase: 'idle', running: false, collected: 0, collectionReason: '', countdown: null, countdownUntil: 0 } };
-ui.market = { form: { query: '', pages: 3, stackSize: null, details: '', auctionSort: 'lowest-price' }, run: { id: null, version: -1, phase: 'idle', running: false, page: 0, observed: 0, results: [], countdown: null, form: {} }, history: [], distributions: [], historyMode: false, historyLoading: false, historyTruncated: false, catalog: { items: [], total: 0 }, catalogLoading: false, watchlistRun: { running: false, index: 0, total: 0, current: '' }, view: { catalogSearch: '', librarySort: 'recent', libraryPriceBasis: 'item', libraryCategory: 'all', watchlist: [], hideFilledShulkers: true, hideEnchanted: false, libraryPageSize: 50, compareSize: 64, distributionScope: 'all', distributionQuantity: 1, distributionBuyQuantity: 64, distributionSellQuantity: 1, distributionRange: 'typical', distributionAxis: 'units', distributionScale: 'auto', distributionGrouping: 'exact', distributionPlot: 'scatter', distributionPriceBasis: 'item', distributionPriceFrom: 0, distributionPriceTo: 100, distributionTrimPercentile: 0, period: 'all', from: '', to: '', fee: 2, grouped: true, onlyDeals: false, pageSize: 50, variant: null }, sortBy: 'unit-price', direction: 'asc' };
+ui.buyRoute = { query: '', search: '', version: 0 };
+let buyUrlState = { query: '', search: '' };
+function buyUrlForState() {
+	const url = new URL(location.href);
+	url.pathname = buyUrlState.query ? `/donutsmp/buy/${encodeURIComponent(buyUrlState.query)}` : '/donutsmp/buy';
+	url.search = buyUrlState.search ? `?${buyUrlState.search}` : '';
+	return url;
+}
+function syncBuyUrl({ query = '', search = '', push = false } = {}) {
+	buyUrlState = { query: String(query || '').trim(), search: String(search || '') };
+	if (ui.tab !== 'donutsmp' || ui.donutTab !== 'buy' || !ui.remote) return;
+	const url = buyUrlForState();
+	if (url.pathname === location.pathname && url.search === location.search) return;
+	if (push) history.pushState(null, '', url);
+	else history.replaceState(null, '', url);
+}
+ui.market = { form: { query: '', pages: 3, stackSize: null, details: '', auctionSort: 'lowest-price' }, run: { id: null, version: -1, phase: 'idle', running: false, page: 0, observed: 0, results: [], countdown: null, form: {} }, history: [], distributions: [], historyMode: false, historyLoading: false, historyTruncated: false, lastItem: null, catalog: { items: [], total: 0 }, catalogLoading: false, watchlistRun: { running: false, index: 0, total: 0, current: '' }, view: { catalogSearch: '', librarySort: 'active', libraryPriceBasis: 'item', libraryCategory: 'all', watchlist: [], hideFilledShulkers: true, hideEnchanted: false, libraryPageSize: 50, compareSize: 64, distributionScope: 'all', distributionQuantity: 1, distributionBuyQuantity: 64, distributionSellQuantity: 1, distributionRange: 'typical', distributionAxis: 'units', distributionScale: 'auto', distributionGrouping: 'exact', distributionPlot: 'scatter', distributionPriceBasis: 'item', distributionPriceFrom: 0, distributionPriceTo: 100, distributionTrimPercentile: 0, heatmapQuantity: null, period: 'all', from: '', to: '', fee: 2, grouped: true, onlyDeals: false, pageSize: 50, variant: null }, sortBy: 'unit-price', direction: 'asc' };
 const marketDraftKey = __APP_SLUG_NAME__ + ':market-draft';
 let hasMarketDraft = false;
 try { const saved = JSON.parse(localStorage.getItem(marketDraftKey)); if (saved?.form) { Object.assign(ui.market, { form: saved.form, sortBy: saved.sortBy, direction: saved.direction }); if (saved.view) Object.assign(ui.market.view, saved.view); hasMarketDraft = true; } } catch { }
@@ -427,9 +443,113 @@ function editMarketView(key, value) {
 	if (key === 'distributionTrimPercentile' && (!Number.isInteger(value) || value < 0 || value > 49)) return;
 	if (key === 'distributionPriceBasis' && !['item', 'stack'].includes(value)) return;
 	if (key === 'libraryPriceBasis' && !['item', 'stack'].includes(value)) return;
+	if (key === 'heatmapQuantity' && value !== null && value !== 'all' && (!Number.isInteger(value) || value < 1 || value > 99)) return;
 	ui.market.view[key] = value; editMarket('view', { ...ui.market.view });
 	if (['period', 'from', 'to'].includes(key)) { ui.market.distributions = []; if (ui.market.historyMode) void loadMarketHistory(); else void loadMarketCatalog(); }
 	if (key === 'variant' && ui.market.historyMode) void loadMarketHistory();
+	if (['period', 'from', 'to', 'libraryPriceBasis', 'distributionPriceBasis', 'catalogSearch', 'libraryCategory', 'librarySort', 'heatmapQuantity', 'distributionPlot', 'distributionScope', 'distributionScale', 'variant'].includes(key)) {
+		syncMarketUrl();
+	}
+}
+function variantNeedsParam(variant) {
+	if (!variant) return false;
+	try {
+		const [itemId, name, details] = JSON.parse(variant);
+		if (Array.isArray(details) && details.length > 0) return true;
+		const slug = String(itemId || '').replace(/^minecraft:/, '').toLowerCase();
+		const normName = String(name || '').trim().toLowerCase().replaceAll(' ', '_');
+		return Boolean(slug && normName && slug !== normName);
+	} catch { return true; }
+}
+function marketUrlForState() {
+	const url = new URL(location.href);
+	const view = ui.market.view;
+	const params = new URLSearchParams();
+	if (ui.market.historyMode && ui.market.form.query) {
+		const slug = ui.market.form.query.replace(/^minecraft:/, '');
+		url.pathname = `/donutsmp/market/${encodeURIComponent(slug)}`;
+		if (variantNeedsParam(view.variant)) params.set('variant', view.variant);
+		if (view.period && view.period !== 'all') params.set('period', view.period);
+		if (view.period === 'custom') {
+			if (view.from) params.set('from', view.from);
+			if (view.to) params.set('to', view.to);
+		}
+		if (view.distributionPriceBasis === 'stack') params.set('basis', 'stack');
+		if (view.heatmapQuantity !== null && view.heatmapQuantity !== undefined) params.set('qty', String(view.heatmapQuantity));
+		if (view.distributionPlot === 'candles') params.set('plot', 'candles');
+		if (view.distributionScope === 'latest') params.set('scope', 'latest');
+		if (view.distributionScale && view.distributionScale !== 'auto') params.set('scale', view.distributionScale);
+	} else {
+		url.pathname = '/donutsmp/market';
+		if (view.catalogSearch.trim()) params.set('q', view.catalogSearch.trim());
+		if (view.libraryCategory && view.libraryCategory !== 'all') params.set('cat', view.libraryCategory);
+		const normalizedSort = view.librarySort === 'increase' ? 'rise' : view.librarySort === 'discount' ? 'drop' : view.librarySort === 'observations' ? 'active' : view.librarySort;
+		if (normalizedSort && normalizedSort !== 'active') params.set('sort', normalizedSort);
+		if (view.period && view.period !== 'all') params.set('period', view.period);
+		if (view.period === 'custom') {
+			if (view.from) params.set('from', view.from);
+			if (view.to) params.set('to', view.to);
+		}
+		if (view.libraryPriceBasis === 'stack') params.set('basis', 'stack');
+	}
+	const qs = params.toString();
+	url.search = qs ? `?${qs}` : '';
+	return url;
+}
+function syncMarketUrl({ push = false } = {}) {
+	if (ui.tab !== 'donutsmp' || ui.donutTab !== 'market' || !ui.remote) return;
+	const url = marketUrlForState();
+	if (url.pathname === location.pathname && url.search === location.search) return;
+	if (push) history.pushState(null, '', url);
+	else history.replaceState(null, '', url);
+}
+function applyMarketRoute(route) {
+	const params = route.params || new URLSearchParams();
+	const periodParam = params.get('period');
+	const period = periodParam && marketPeriods.some(p => p.id === periodParam) ? periodParam : 'all';
+	const basis = params.get('basis') === 'stack' ? 'stack' : 'item';
+	const cat = ['all', 'tools', 'armor', 'blocks', 'other'].includes(params.get('cat')) ? params.get('cat') : 'all';
+	const sort = ['active', 'recent', 'drop', 'rise', 'name'].includes(params.get('sort')) ? params.get('sort') : 'active';
+	const plot = params.get('plot') === 'candles' ? 'candles' : 'scatter';
+	const scope = params.get('scope') === 'latest' ? 'latest' : 'all';
+	const scale = ['auto', 'linear', 'log'].includes(params.get('scale')) ? params.get('scale') : 'auto';
+	const rawQty = params.get('qty');
+	let heatmapQuantity = null;
+	if (rawQty === 'all') heatmapQuantity = 'all';
+	else if (rawQty && /^\d+$/.test(rawQty)) {
+		const n = Number(rawQty);
+		if (n >= 1 && n <= 99) heatmapQuantity = n;
+	}
+	const nextView = {
+		...ui.market.view,
+		period,
+		from: period === 'custom' ? (params.get('from') || '') : '',
+		to: period === 'custom' ? (params.get('to') || '') : '',
+		libraryPriceBasis: basis,
+		distributionPriceBasis: basis,
+		heatmapQuantity,
+		distributionPlot: plot,
+		distributionScope: scope,
+		distributionScale: scale,
+	};
+	if (!route.marketItem) {
+		nextView.catalogSearch = params.get('q') || '';
+		nextView.libraryCategory = cat;
+		nextView.librarySort = sort;
+		nextView.variant = null;
+		ui.market.historyMode = false;
+		editMarket('view', nextView);
+		void loadMarketCatalog();
+		return;
+	}
+	const itemId = route.marketItem.includes(':') ? route.marketItem : `minecraft:${route.marketItem}`;
+	const variant = params.get('variant') || null;
+	nextView.variant = variant;
+	ui.market.form = { ...ui.market.form, query: itemId, details: '', stackSize: null };
+	ui.market.lastItem = { itemId, name: itemId.replace(/^minecraft:/, '').replaceAll('_', ' '), variant };
+	ui.market.historyMode = true;
+	editMarket('view', nextView);
+	void loadMarketHistory();
 }
 let catalogRequest = 0; let historyRequest = 0; let watchlistGeneration = 0; let marketJobWaiter;
 async function loadMarketCatalog() {
@@ -443,9 +563,61 @@ async function loadMarketCatalog() {
 	finally { if (request === catalogRequest) ui.market.catalogLoading = false; }
 }
 async function browseMarketItem(item) {
+	ui.market.lastItem = { itemId: item.itemId, name: item.name, variant: item.variant };
 	editMarket('form', { ...ui.market.form, query: item.itemId, details: '', stackSize: null });
-	ui.market.view.variant = item.variant; editMarket('view', { ...ui.market.view });
+	ui.market.view.variant = item.variant;
+	ui.market.view.heatmapQuantity = null;
+	editMarket('view', { ...ui.market.view });
+	ui.market.historyMode = true;
+	syncMarketUrl({ push: true });
 	await loadMarketHistory();
+}
+function closeMarketItem() {
+	ui.market.historyMode = false;
+	ui.market.view.variant = null;
+	ui.market.view.heatmapQuantity = null;
+	editMarket('view', { ...ui.market.view });
+	syncMarketUrl({ push: true });
+	void loadMarketCatalog();
+}
+function openMarketItemInBuy({ name, itemId, quantity, details = [] }) {
+	const query = String(name || itemId || '').trim();
+	if (!query) return;
+	const params = new URLSearchParams();
+	params.set('sort', quantity ? 'price-asc' : 'unitPrice-asc');
+	if (itemId) {
+		const slug = itemId.replace(/^minecraft:/, '');
+		params.set('type', slug);
+		if (name && name.trim().toLowerCase() !== slug.replaceAll('_', ' ').toLowerCase()) {
+			params.set('typeName', name.trim());
+		}
+	}
+	if (Number.isInteger(quantity) && quantity >= 1 && quantity <= 99) params.set('qty', String(quantity));
+	for (const ench of auctionEnchantments(details)) params.append('ench', ench);
+	buyUrlState = { query, search: params.toString() };
+	changeTab('donutsmp', { donutTab: 'buy' });
+	if (canAct.value) void searchAuction(query);
+}
+function openBuyItemInMarket({ itemId = '', name = '', variant = null, quantity = null, search = '' } = {}) {
+	if (itemId) {
+		const cleanName = name || itemId.replace(/^minecraft:/, '').replaceAll('_', ' ');
+		ui.market.lastItem = { itemId, name: cleanName, variant };
+		editMarket('form', { ...ui.market.form, query: itemId, details: '', stackSize: null });
+		ui.market.view.variant = variant || null;
+		ui.market.view.heatmapQuantity = Number.isInteger(quantity) && quantity >= 1 && quantity <= 99 ? quantity : null;
+		editMarket('view', { ...ui.market.view });
+		ui.market.historyMode = true;
+		changeTab('donutsmp', { donutTab: 'market' });
+		void loadMarketHistory();
+		return;
+	}
+	ui.market.historyMode = false;
+	ui.market.view.variant = null;
+	ui.market.view.heatmapQuantity = null;
+	ui.market.view.catalogSearch = String(search || '').trim();
+	editMarket('view', { ...ui.market.view });
+	changeTab('donutsmp', { donutTab: 'market' });
+	void loadMarketCatalog();
 }
 function waitForMarketJob(id) {
 	if (ui.market.run.id === id && !ui.market.run.running) return Promise.resolve({ ...ui.market.run });
@@ -584,9 +756,25 @@ async function openStreamingFromPip() {
 }
 function readTabRoute() {
 	const path = location.pathname.replace(/\/$/, '');
-	const [tab, donutTab = 'sell'] = path.slice(1).split('/');
-	if (tab === 'donutsmp' && (path === '/donutsmp' || path === `/donutsmp/${donutTab}`) && donutTabs.some(view => view.id === donutTab)) return { tab, donutTab };
-	if (tab !== 'donutsmp' && path === `/${tab}` && tabs.some(view => view.id === tab)) return { tab };
+	const segments = path.slice(1).split('/').filter(Boolean);
+	const [tab, donutTab = 'sell', subSlug] = segments;
+	if (tab === 'donutsmp') {
+		if (segments.length <= 2 && donutTabs.some(view => view.id === donutTab)) {
+			return { tab, donutTab, marketItem: null, buyQuery: '', params: new URLSearchParams(location.search) };
+		}
+		if (segments.length === 3 && donutTab === 'market' && subSlug) {
+			let marketItem = '';
+			try { marketItem = decodeURIComponent(subSlug); } catch { return null; }
+			if (marketItem) return { tab, donutTab: 'market', marketItem, buyQuery: '', params: new URLSearchParams(location.search) };
+		}
+		if (segments.length === 3 && donutTab === 'buy' && subSlug) {
+			let buyQuery = '';
+			try { buyQuery = decodeURIComponent(subSlug); } catch { return null; }
+			if (buyQuery) return { tab, donutTab: 'buy', marketItem: null, buyQuery, params: new URLSearchParams(location.search) };
+		}
+		return null;
+	}
+	if (segments.length === 1 && tabs.some(view => view.id === tab)) return { tab };
 	return null;
 }
 function restoreTab() {
@@ -597,6 +785,12 @@ function restoreTab() {
 		return;
 	}
 	changeTab(route?.tab ?? 'inventory', { donutTab: route?.donutTab, fromHistory: true });
+	if (route?.tab === 'donutsmp' && route?.donutTab === 'market') applyMarketRoute(route);
+	if (route?.tab === 'donutsmp' && route?.donutTab === 'buy') {
+		const search = route.params ? route.params.toString() : '';
+		buyUrlState = { query: route.buyQuery || '', search };
+		ui.buyRoute = { query: route.buyQuery || '', search, version: ui.buyRoute.version + 1 };
+	}
 }
 function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory = false } = {}) {
 	// The first game snapshot and job updates must leave explicit URLs available for restoration after login.
@@ -614,10 +808,20 @@ function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory
 	ui.confirmDrop = false;
 	cancelStopConfirm();
 	if (fromHistory) return;
-	const url = new URL(location.href);
-	const path = tab === 'donutsmp' ? `/donutsmp/${donutTab}` : `/${tab}`;
-	if (url.pathname === path || (url.pathname === '/' && tab === 'inventory')) return;
-	url.pathname = path;
+	if (tab === 'donutsmp' && donutTab === 'buy' && (buyUrlState.query || buyUrlState.search)) {
+		ui.buyRoute = { ...buyUrlState, version: ui.buyRoute.version + 1 };
+	}
+	const url = tab === 'donutsmp' && donutTab === 'market'
+		? marketUrlForState()
+		: tab === 'donutsmp' && donutTab === 'buy'
+			? buyUrlForState()
+			: (() => {
+				const next = new URL(location.href);
+				next.pathname = tab === 'donutsmp' ? `/donutsmp/${donutTab}` : `/${tab}`;
+				next.search = '';
+				return next;
+			})();
+	if ((url.pathname === location.pathname && url.search === location.search) || (location.pathname === '/' && !location.search && tab === 'inventory')) return;
 	if (automatic) history.replaceState(null, '', url);
 	else history.pushState(null, '', url);
 }

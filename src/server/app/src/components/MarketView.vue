@@ -117,8 +117,8 @@
 						<UiIcon name="refresh" />
 					</button>
 
-					<button v-if="hasDetailData" class="mkt-btn mkt-btn-sm mkt-btn-primary" type="button" @click="local.view = 'detail'">
-						<span>{{ activeProfile ? activeProfile.name : 'Return to item' }}</span>
+					<button v-if="lastItem" class="mkt-btn mkt-btn-sm mkt-btn-primary" type="button" @click="browse(lastItem)">
+						<span>{{ lastItem.name }}</span>
 						<UiIcon name="chevron-right" />
 					</button>
 				</div>
@@ -218,6 +218,10 @@
 					</div>
 				</div>
 				<div class="card-header-actions">
+					<button v-if="activeItemName" class="mkt-btn mkt-btn-sm mkt-btn-primary" type="button" :title="openBuyTitle" @click="openInBuy">
+						<UiIcon name="buy" />
+						<span>Open in Buy<template v-if="typeof local.heatmapQty === 'number'"> (x{{ local.heatmapQty }})</template></span>
+					</button>
 					<div class="seg-mini" role="group" aria-label="Price basis">
 						<button type="button" class="seg-mini-btn" :class="{ active: view.distributionPriceBasis === 'item' }" :aria-pressed="view.distributionPriceBasis === 'item'" @click="setBasis('item')">/ item</button>
 						<button type="button" class="seg-mini-btn" :class="{ active: view.distributionPriceBasis === 'stack' }" :aria-pressed="view.distributionPriceBasis === 'stack'" @click="setBasis('stack')">/ stack</button>
@@ -262,7 +266,9 @@
 				<MarketTrend
 					:observations="itemObservations"
 					:price-basis="view.distributionPriceBasis"
-					@quantity="local.heatmapQty = $event"
+					:selected-quantity="view.heatmapQuantity"
+					@quantity="setting('heatmapQuantity', $event)"
+					@active-quantity="local.heatmapQty = $event"
 				/>
 
 				<MarketDistribution
@@ -281,7 +287,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, watch, onMounted, onUnmounted } from 'vue';
+import { computed, reactive, onMounted, onUnmounted } from 'vue';
 import { marketPeriods, marketPeriodBounds } from '../../../shared/market-period.js';
 import { summarizeMarket } from '../../../shared/market-analysis.js';
 import MarketDistribution from './MarketDistribution.vue';
@@ -297,11 +303,11 @@ const props = defineProps({
 	view: { type: Object, required: true },
 	catalog: { type: Object, required: true },
 	catalogLoading: Boolean,
+	lastItem: { type: Object, default: null },
 });
 
-const emit = defineEmits(['setting', 'catalog', 'browse']);
+const emit = defineEmits(['setting', 'catalog', 'browse', 'close', 'open-buy']);
 const local = reactive({
-	view: props.historyMode ? 'detail' : 'library',
 	libraryPage: 0,
 	selectedProfileVariant: '',
 	heatmapQty: null,
@@ -315,15 +321,10 @@ const quickPeriods = [
 ];
 
 let searchTimer;
-onMounted(() => emit('catalog'));
+onMounted(() => { if (!props.historyMode) emit('catalog'); });
 onUnmounted(() => clearTimeout(searchTimer));
 
-const hasDetailData = computed(() => Boolean(props.historyMode && (props.distributions.length > 0 || props.history.length > 0)));
-const detailOpen = computed(() => local.view === 'detail');
-
-watch(() => props.historyMode, active => {
-	if (active) local.view = 'detail';
-});
+const detailOpen = computed(() => props.historyMode);
 
 function scrollTop() { document.querySelector('.app-body')?.scrollTo({ top: 0, behavior: 'instant' }); }
 function setting(key, value) { local.libraryPage = 0; emit('setting', key, value); }
@@ -340,13 +341,11 @@ function onSearchInput(value) {
 }
 function browse(item) {
 	local.selectedProfileVariant = item.variant;
-	local.view = 'detail';
 	emit('browse', item);
 	scrollTop();
 }
 function backToLibrary() {
-	local.view = 'library';
-	emit('catalog');
+	emit('close');
 	scrollTop();
 }
 
@@ -372,7 +371,21 @@ const activeProfile = computed(() => {
 const activeVariant = computed(() => props.view.variant || activeProfile.value?.variant || null);
 const activeCatalogItem = computed(() => (activeVariant.value ? library.value.get(activeVariant.value) : null) || null);
 const activeItemId = computed(() => activeProfile.value?.itemId || activeCatalogItem.value?.itemId || '');
+const activeItemName = computed(() => activeProfile.value?.name || activeCatalogItem.value?.name || '');
 const activeItemIcon = computed(() => activeCatalogItem.value?.iconUrl || props.history.find(r => r.variant === activeVariant.value && r.iconUrl)?.iconUrl || '');
+const openBuyTitle = computed(() => {
+	const qty = typeof local.heatmapQty === 'number' ? ` (x${local.heatmapQty})` : '';
+	return `Open ${activeItemName.value}${qty} on Buy Auction`;
+});
+function openInBuy() {
+	if (!activeItemName.value) return;
+	emit('open-buy', {
+		name: activeItemName.value,
+		itemId: activeItemId.value,
+		quantity: typeof local.heatmapQty === 'number' ? local.heatmapQty : null,
+		details: activeProfile.value?.details || activeCatalogItem.value?.details || [],
+	});
+}
 
 const itemObservations = computed(() =>
 	props.history.filter(row =>

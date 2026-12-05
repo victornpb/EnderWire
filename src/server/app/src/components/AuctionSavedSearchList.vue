@@ -21,7 +21,7 @@
 					</span>
 				</span>
 			</button>
-			<button v-if="bookmarkable" class="text-button saved-action" type="button" :aria-label="'Bookmark recent search for ' + entry.query" :title="'Bookmark recent search for ' + entry.query" @click="$emit('bookmark', entry)"><UiIcon name="bookmark" /></button>
+			<button v-if="bookmarkable" class="text-button saved-action" type="button" :aria-label="'Bookmark recent search for ' + entry.query" :title="'Bookmark recent search for ' + entry.query" @click="$emit('bookmark', entry)"><UiIcon name="bookmark-plus" /></button>
 			<button v-if="reorderable" class="text-button saved-action edit-bookmark" type="button" :aria-label="'Edit label for ' + displayName(entry)" title="Edit bookmark label" @click="startEdit(entry, $event)"><UiIcon name="edit" /></button>
 			<button class="text-button saved-action recent-remove" type="button" :aria-label="group.removeLabel + displayName(entry)" :title="group.removeLabel + displayName(entry)" @click="$emit('remove', entry)"><UiIcon name="close" /></button>
 			<form v-if="editor.id === entry.id" class="bookmark-label-editor" @submit.prevent="finishEdit($event, true)" @keydown.esc.stop.prevent="finishEdit($event, false)">

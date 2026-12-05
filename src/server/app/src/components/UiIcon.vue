@@ -29,6 +29,8 @@
 		<template v-else-if="name === 'orders'"><path d="M5 4h14v18H5ZM9 2h6v4H9ZM8 10h8M8 14h8M8 18h5" /></template>
 		<template v-else-if="name === 'buy'"><path d="M5 8h14l2 13H3L5 8Zm4 0V6a3 3 0 0 1 6 0v2" /></template>
 		<template v-else-if="name === 'bookmark'"><path d="M6 3h12v18l-6-4-6 4V3Z" /></template>
+		<template v-else-if="name === 'bookmark-filled'"><path d="M6 3h12v18l-6-4-6 4V3Z" fill="currentColor" /></template>
+		<template v-else-if="name === 'bookmark-plus'"><path d="M18 11v10l-6-4-6 4V5a2 2 0 0 1 2-2h5" /><path d="M17 3v6M14 6h6" /></template>
 		<template v-else-if="name === 'edit'"><path d="m14 6 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15l-1 5Z" /></template>
 		<template v-else-if="name === 'grip'"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3" /></template>
 		<template v-else-if="name === 'sell'"><path d="M3 4h8l10 10-7 7L3 10Z" /><circle cx="7" cy="8" r="1" /></template>

@@ -1009,6 +1009,7 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: var(--font); }
+body:has(dialog[open]) { overflow: hidden; overscroll-behavior: none; }
 button, input, select, textarea { font: inherit; color: inherit; border-radius: 0; }
 button { cursor: pointer; }
 [data-tap-mode='inspect'] .tile { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24'%3E%3Cpath d='M9 2h6v7h7v6h-7v7H9v-7H2V9h7Z' fill='white' stroke='black' stroke-width='2'/%3E%3C/svg%3E") 12 12, crosshair; }
@@ -1077,6 +1078,7 @@ img { image-rendering: pixelated; }
 .control-shell button { touch-action: manipulation; }
 .control-shell .compact-session { touch-action: pan-y pinch-zoom; overscroll-behavior: contain; }
 .app-body { grid-area: body; position: relative; width: 100%; max-width: var(--max-width); margin-inline: auto; min-height: 0; min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: var(--gap-sm); container-type: inline-size; }
+.app-body:has(dialog[open]) { overflow: hidden; overscroll-behavior: none; }
 .app-body.chat-page, .app-body.world-page { display: flex; flex-direction: column; max-width: none; overflow: hidden; scrollbar-gutter: auto; }
 .chat-page > .topbar, .chat-page > .toolbar, .chat-page > .message-bar { flex: none; }
 .app-body.world-page { overflow: auto; touch-action: manipulation; }

@@ -1,35 +1,241 @@
 <template>
-	<div ref="chat-log" class="chat-log" :class="{ compact }" role="log" aria-label="Minecraft chat" aria-live="polite" tabindex="0" @scroll="trackScroll">
-		<p v-if="!filters.chat && !filters.event" class="muted">Select a stream to show history.</p><p v-else-if="!visibleMessages.length" class="muted">No entries in the selected streams.</p>
-		<div v-for="message in visibleMessages" :key="message.id" class="message" :class="[message.kind, message.stream]"><time>{{ time(message.time) }}</time><span v-if="message.stream === 'event'" class="source">Log</span><ChatMessage :message="message" /></div>
+	<div class="chat-log-shell" :class="{ compact }">
+		<div ref="chat-log" class="chat-log" :class="{ compact }" role="log" aria-label="Minecraft chat" aria-live="polite" tabindex="0" @scroll="trackScroll">
+			<p v-if="!filters.chat && !filters.event" class="chat-empty muted">Select a stream to show history.</p>
+			<p v-else-if="!visibleMessages.length" class="chat-empty muted">No entries in the selected streams.</p>
+			<div v-for="message in visibleMessages" :key="message.id" class="message" :class="[message.kind, message.stream]">
+				<time>{{ time(message.time) }}</time>
+				<span class="message-body"><span v-if="message.stream === 'event'" class="source">Log</span><ChatMessage :message="message" /></span>
+			</div>
+		</div>
+		<button v-if="showJump" class="jump-latest" type="button" @click="jumpToLatest">
+			<UiIcon name="expand" />
+			<span>Latest</span>
+		</button>
 	</div>
 </template>
 <script setup>
-import { computed, onBeforeUpdate, onMounted, onUnmounted, onUpdated, useTemplateRef } from 'vue';
+import { computed, onBeforeUpdate, onMounted, onUnmounted, onUpdated, ref, useTemplateRef } from 'vue';
 import ChatMessage from './ChatMessage.vue';
+import UiIcon from './UiIcon.vue';
 const props = defineProps({ filters: { type: Object, required: true }, messages: { type: Array, required: true }, compact: Boolean });
 const visibleMessages = computed(() => props.messages.filter(message => props.filters[message.stream]));
 const log = useTemplateRef('chat-log');
+const showJump = ref(false);
 let following = true;
 let observer;
-function trackScroll() { const element = log.value; following = element.scrollTop + element.clientHeight >= element.scrollHeight - 40; }
+let lastWidth = 0;
+let lastHeight = 0;
+function syncJump() {
+	const element = log.value;
+	if (!element) return;
+	const distance = element.scrollHeight - (element.scrollTop + element.clientHeight);
+	showJump.value = !following && distance > 80;
+}
+function trackScroll() {
+	const element = log.value;
+	if (!element) return;
+	if (element.clientWidth !== lastWidth || element.clientHeight !== lastHeight) {
+		lastWidth = element.clientWidth;
+		lastHeight = element.clientHeight;
+		if (following) {
+			element.scrollTop = element.scrollHeight;
+			showJump.value = false;
+			return;
+		}
+	}
+	following = element.scrollTop + element.clientHeight >= element.scrollHeight - 40;
+	syncJump();
+}
+function jumpToLatest() {
+	const element = log.value;
+	if (!element) return;
+	following = true;
+	showJump.value = false;
+	element.scrollTop = element.scrollHeight;
+}
 onMounted(() => {
+	lastWidth = log.value.clientWidth;
+	lastHeight = log.value.clientHeight;
 	log.value.scrollTop = log.value.scrollHeight;
-	observer = new ResizeObserver(() => { if (following) log.value.scrollTop = log.value.scrollHeight; });
+	observer = new ResizeObserver(() => {
+		const element = log.value;
+		if (!element) return;
+		lastWidth = element.clientWidth;
+		lastHeight = element.clientHeight;
+		if (following) {
+			element.scrollTop = element.scrollHeight;
+			showJump.value = false;
+		} else {
+			syncJump();
+		}
+	});
 	observer.observe(log.value);
 });
 onBeforeUpdate(trackScroll);
-onUpdated(() => { if (following) log.value.scrollTop = log.value.scrollHeight; });
+onUpdated(() => {
+	if (following) {
+		log.value.scrollTop = log.value.scrollHeight;
+		showJump.value = false;
+	} else {
+		syncJump();
+	}
+});
 onUnmounted(() => observer?.disconnect());
 function time(value) { return new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
 </script>
 <style scoped>
-.message.event { color: var(--muted); }
-.message.event.error { color: var(--error); }
-.message.event.warning { color: var(--accent); }
-.source { border: 1px solid var(--line); padding-inline: var(--gap-xs); margin-right: var(--gap-sm); font-size: var(--status-size); }
-.chat-log { height: var(--chat-height); overflow-y: auto; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: var(--gap-sm); padding: var(--gap-sm) 0; font-size: var(--chat-log-size); }
-.chat-log.compact { height: var(--compact-chat-height); font-size: var(--chat-preview-size); }
-.message { white-space: pre-wrap; text-shadow: 1px 1px #000; }
-.message time { color: var(--muted); font-size: 10px; margin-right: var(--gap-sm); }
+.chat-log-shell {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	container-type: inline-size;
+}
+.chat-log {
+	flex: 1;
+	min-height: 0;
+	height: var(--chat-height);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	overflow-wrap: anywhere;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding: 8px 10px;
+	font-size: var(--chat-log-size);
+	line-height: 1.45;
+	scrollbar-width: thin;
+	scrollbar-color: #3a3a3a transparent;
+}
+.chat-log.compact {
+	height: var(--compact-chat-height);
+	gap: 2px;
+	padding: 5px 8px;
+	font-size: var(--chat-preview-size);
+	line-height: 1.38;
+}
+.chat-empty {
+	margin: auto;
+	padding: 16px 12px;
+	text-align: center;
+	font-size: 12px;
+}
+.message {
+	padding: 2px 6px;
+	border-radius: 3px;
+	white-space: pre-wrap;
+	text-shadow: 1px 1px #000;
+}
+.message:hover {
+	background: rgb(255 255 255 / 3.5%);
+}
+.compact .message {
+	padding: 1px 4px;
+}
+.message.event {
+	color: var(--muted);
+	border-left: 2px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 0 3px 3px 0;
+	padding-left: 7px;
+}
+.message.event.error {
+	color: var(--error);
+	border-left-color: color-mix(in srgb, var(--error) 65%, transparent);
+}
+.message.event.warning {
+	color: var(--accent);
+	border-left-color: color-mix(in srgb, var(--accent-dim) 80%, transparent);
+}
+.message time {
+	color: #7c7c7c;
+	font-size: 10px;
+	font-variant-numeric: tabular-nums;
+	margin-right: 7px;
+	white-space: nowrap;
+	user-select: none;
+}
+.compact .message time {
+	font-size: 9.5px;
+	margin-right: 6px;
+}
+.source {
+	display: inline-block;
+	vertical-align: 1px;
+	padding: 0 5px;
+	margin-right: 6px;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 2px;
+	background: #202020;
+	color: var(--muted);
+	font-size: 9.5px;
+	line-height: 1.35;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+	text-shadow: none;
+}
+.message.event.error .source {
+	border-color: color-mix(in srgb, var(--error) 50%, transparent);
+	color: var(--error);
+	background: #261414;
+}
+.message.event.warning .source {
+	border-color: color-mix(in srgb, var(--accent-dim) 70%, transparent);
+	color: var(--accent);
+	background: #242112;
+}
+.jump-latest {
+	position: absolute;
+	left: 50%;
+	bottom: 8px;
+	transform: translateX(-50%);
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-height: 24px;
+	padding: 2px 10px;
+	border: 1px solid var(--accent-dim);
+	border-radius: 999px;
+	background: #1a1a14;
+	color: var(--accent);
+	font-size: 11px;
+	box-shadow: 0 4px 12px rgb(0 0 0 / 55%);
+}
+.jump-latest :deep(svg) { width: 12px; height: 12px; }
+.jump-latest:hover {
+	background: #272517;
+	border-color: var(--accent);
+	color: var(--white);
+}
+.compact .jump-latest {
+	left: auto;
+	right: 8px;
+	bottom: 5px;
+	transform: none;
+	min-height: 22px;
+	padding: 1px 8px;
+	font-size: 10.5px;
+}
+
+@container (min-width: 560px) {
+	.chat-log:not(.compact) {
+		padding: 10px 14px;
+		gap: 2px;
+	}
+	.chat-log:not(.compact) .message {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		align-items: baseline;
+		column-gap: 10px;
+		padding: 3px 8px;
+	}
+	.chat-log:not(.compact) .message.event {
+		padding-left: 8px;
+	}
+	.chat-log:not(.compact) .message time {
+		margin-right: 0;
+	}
+}
 </style>

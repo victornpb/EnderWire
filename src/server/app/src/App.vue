@@ -180,7 +180,23 @@
 					</div>
 					<p class="board-help"><span v-if="ui.mode === 'interact'">Interact: left/right click, drag stacks, Shift-click, and double-click. Hover a slot and press 1-9 to swap, or Q to drop (Ctrl+Q for a stack).</span><span v-else-if="ui.mode === 'inspect'">Select an item to inspect it. Double-click for a left click; right-click for a right click.</span><span v-else-if="ui.mode === 'left'">Left-click mode: select a source, then a destination to move items.</span><span v-else-if="ui.mode === 'right'">Right-click mode: split a stack or place one item.</span><span v-else>Shift-click mode: transfer a stack between inventories.</span></p>
 				</template>
-				<section v-else-if="ui.tab === 'chat'" class="dark-panel chat-view"><div class="panel-heading"><h1>Live chat</h1><span>Latest 200 entries</span><ChatFilters :filters="ui.chatFilters" @filter="setChatFilter" /></div><ChatLog :messages="ui.journal.entries" :filters="ui.chatFilters" /><form class="composer" @submit.prevent="sendMessage"><label class="sr-only" for="chat-text">Message or slash command</label><input id="chat-text" v-model="ui.message" maxlength="256" placeholder="Message or /command" :disabled="!canAct" autocomplete="off"><button class="game-button" :disabled="!canAct || !ui.message.trim()">Send</button></form></section>
+				<section v-else-if="ui.tab === 'chat'" class="chat-view">
+					<header class="chat-view-header">
+						<div class="chat-view-title">
+							<h1>Live chat</h1>
+							<span class="chat-view-meta">Latest 200 entries</span>
+						</div>
+						<ChatFilters :filters="ui.chatFilters" @filter="setChatFilter" />
+					</header>
+					<ChatLog :messages="ui.journal.entries" :filters="ui.chatFilters" />
+					<form class="composer chat-page-composer" @submit.prevent="sendMessage">
+						<div class="chat-composer-field">
+							<label class="sr-only" for="chat-text">Message or slash command</label>
+							<input id="chat-text" v-model="ui.message" maxlength="256" placeholder="Message or /command" :disabled="!canAct" autocomplete="off">
+							<button class="chat-composer-send" :disabled="!canAct || !ui.message.trim()">Send</button>
+						</div>
+					</form>
+				</section>
 				<section v-show="ui.tab === 'control-panel'" class="dark-panel control-panel" aria-labelledby="control-panel-title">
 					<div class="panel-heading"><h1 id="control-panel-title">Control Panel</h1></div>
 					<p v-if="ui.guest">Guest access is read-only.</p>
@@ -1079,13 +1095,13 @@ img { image-rendering: pixelated; }
 .app-shell.chat-collapsed { grid-template-rows: minmax(0, 1fr) auto 0; }
 .app-shell.dock-right { grid-template-areas: 'body chat' 'hud chat'; grid-template-columns: minmax(0, 1fr) clamp(var(--dock-min-width), var(--chat-side), 60vw); grid-template-rows: minmax(0, 1fr) auto; }
 .app-shell.dock-right.chat-collapsed { grid-template-columns: minmax(0, 1fr) 0; }
-.chat-dock { grid-area: chat; position: relative; display: flex; min-width: 0; min-height: 0; background: var(--dark-panel); }
+.chat-dock { grid-area: chat; position: relative; display: flex; min-width: 0; min-height: 0; background: #141414; }
 .chat-dock.with-pip { padding-top: var(--dock-grip); }
-.chat-dock.with-pip :deep(.dock-chat) { padding-top: var(--gap-xs); }
+.chat-dock.with-pip :deep(.dock-chat) { padding-top: 0; border-right: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
 .pip-dock { position: relative; flex: none; width: min(var(--pip-width), 40%, max(25%, 100% - var(--dock-min-width))); }
 .dock-right .chat-dock { flex-direction: column; }
 .dock-right .chat-dock.with-pip { padding-top: 0; padding-left: var(--dock-grip); }
-.dock-right .chat-dock.with-pip :deep(.dock-chat) { padding-left: calc(var(--gap-sm) - var(--dock-grip)); }
+.dock-right .chat-dock.with-pip :deep(.dock-chat) { padding-left: 0; border-right: 0; border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
 .dock-right .pip-dock { order: -1; width: 100%; aspect-ratio: 16 / 9; max-height: 50%; }
 .control-shell button, .control-shell .compact-session, .control-shell :deep(.world-controls) {
 	-webkit-user-select: none;
@@ -1101,9 +1117,9 @@ img { image-rendering: pixelated; }
 .app-body.world-page { overflow: auto; touch-action: manipulation; }
 .world-page .workspace, .chat-page .workspace { flex: 1; min-height: 0; width: 100%; align-items: stretch; }
 .chat-page .main-view { min-height: 0; }
-.chat-page .chat-view { flex: 1; min-height: 0; gap: var(--gap-sm); }
+.chat-page .chat-view { flex: 1; min-height: 0; gap: 0; }
 .chat-view :deep(.chat-log) { flex: 1; min-height: 0; height: auto; }
-.chat-view > .panel-heading, .chat-view > .composer { flex: none; }
+.chat-view > .chat-view-header, .chat-view > .composer { flex: none; }
 .body-overlay { grid-area: body; position: relative; min-width: 0; min-height: 0; pointer-events: none; z-index: var(--status-layer); }
 .status-cycle { padding: 2px 5px; gap: 7px; min-height: 28px; border-radius: var(--radius-sm); }
 .status-cycle.hud-hidden { opacity: .5; filter: saturate(.45); }
@@ -1520,10 +1536,101 @@ img { image-rendering: pixelated; }
 .swap-slot-btn:first-child { border-left: 0; }
 .swap-slot-btn.equipped { background: #1c3a42; color: #a4f0ff; }
 .swap-slot-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 18%, #1d1d1d); color: var(--accent); }
-.chat-view { display: flex; flex-direction: column; gap: var(--gap); }
+.chat-view {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	background: #141414;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+	overflow: hidden;
+}
+.chat-view-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 8px 12px;
+	background: #1a1a1a;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.chat-view-title {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 2px 10px;
+	min-width: 0;
+}
+.chat-view-title h1 {
+	font-size: 16px;
+	color: var(--white);
+	letter-spacing: .01em;
+}
+.chat-view-meta {
+	color: var(--muted);
+	font-size: 11px;
+	white-space: nowrap;
+}
+.chat-view-header :deep(.chat-filter-trigger) {
+	width: 28px;
+	height: 28px;
+	min-height: 28px;
+}
+.chat-page-composer {
+	padding: 8px 10px;
+	background: #181818;
+	border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.chat-composer-field {
+	display: flex;
+	align-items: stretch;
+	flex: 1;
+	min-width: 0;
+	background: #0c0c0c;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	overflow: hidden;
+}
+.chat-composer-field:focus-within {
+	border-color: var(--accent-dim);
+}
+.chat-composer-field input {
+	flex: 1;
+	min-width: 0;
+	min-height: 36px;
+	padding: 6px 10px;
+	border: 0;
+	background: transparent;
+	color: var(--white);
+	font-size: 13px;
+	outline: none;
+}
+.chat-composer-field input::placeholder {
+	color: #707070;
+}
+.chat-composer-send {
+	flex: none;
+	min-height: 36px;
+	padding: 0 16px;
+	border: 0;
+	border-left: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	background: #2d2b18;
+	color: var(--accent);
+	font-size: 12.5px;
+	white-space: nowrap;
+}
+.chat-composer-send:hover:not(:disabled) {
+	background: #3d3a1e;
+	color: var(--white);
+}
+.chat-composer-send:disabled {
+	background: #191919;
+	color: var(--muted);
+	opacity: .55;
+}
 .message-bar { display: flex; align-items: center; justify-content: space-between; padding: var(--gap-sm); background: var(--input); border: 1px solid var(--line); margin-bottom: var(--gap-sm); font-size: var(--control-label-size); }
 .chat-overlay { position: fixed; z-index: var(--status-layer); right: var(--gap-sm); top: calc(var(--gap-sm) + env(safe-area-inset-top)); max-height: var(--chat-toast-height); overflow: hidden; width: min(var(--chat-overlay-width), calc(100vw - 2 * var(--gap-sm))); display: flex; flex-direction: column; align-items: stretch; gap: var(--gap-xs); pointer-events: none; }
-.chat-toast { max-width: 100%; border: 1px solid var(--line); padding: var(--gap-xs) var(--gap-sm); background: var(--chat-overlay-bg); color: var(--text); font: var(--chat-overlay-font); text-shadow: var(--count-shadow); overflow-wrap: anywhere; white-space: pre-wrap; animation: chat-arrive .15s ease-out; }
+.chat-toast { max-width: 100%; border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); border-radius: 3px; padding: 5px 10px; background: #141414eb; box-shadow: 0 4px 14px rgb(0 0 0 / 45%); color: var(--text); font: var(--chat-overlay-font); text-shadow: var(--count-shadow); overflow-wrap: anywhere; white-space: pre-wrap; animation: chat-arrive .15s ease-out; }
 @keyframes chat-arrive { from { opacity: 0; transform: translateY(calc(-1 * var(--gap-sm))); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .chat-toast { animation: none; } }
 .carried-cursor { position: fixed; z-index: var(--tooltip-layer); width: var(--cursor-size); height: var(--cursor-size); pointer-events: none; } .carried-cursor img { width: 100%; height: 100%; } .carried-cursor span { position: absolute; bottom: 0; right: 0; font: var(--font-count); text-shadow: var(--count-shadow); }

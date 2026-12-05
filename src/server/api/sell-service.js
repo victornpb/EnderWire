@@ -17,6 +17,15 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 		if (saved.directives) Object.assign(job, restoreSellConfig(saved.directives, saved.settings));
 		if (saved.lastJob) Object.assign(job, saved.lastJob, { version: saved.lastJob.version + 1, running: false, countdown: null });
 	}
+	job.directiveStatus = Object.fromEntries(job.directives.map(item => [item.id, {
+		phase: item.phase ?? 'ready',
+		reason: item.reason ?? '',
+		listed: item.listed ?? 0,
+		remaining: item.remaining ?? 0,
+		collected: item.collected ?? 0,
+		slotsCollected: item.slotsCollected ?? 0,
+		soldAmount: item.soldAmount ?? 0
+	}]));
 	let starting = false;
 	let generation = 0;
 	let controller;
@@ -117,7 +126,10 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 			});
 			if (directives.reduce((sum, item) => sum + (item.enabled ? item.slots : 0), 0) > settings.total) throw publicError('Enable sell directives within the total auction slots', 400);
 			const previous = job.directives;
-			const configured = directives.map(item => ({ ...item, listed: previous.find(other => other.id === item.id)?.listed ?? 0, collected: previous.find(other => other.id === item.id)?.collected ?? 0, phase: 'ready', reason: '' }));
+			const configured = directives.map(item => {
+				const previousItem = previous.find(other => other.id === item.id);
+				return { ...item, listed: previousItem?.listed ?? 0, collected: previousItem?.collected ?? 0, slotsCollected: previousItem?.slotsCollected ?? 0, soldAmount: previousItem?.soldAmount ?? 0, phase: 'ready', reason: '' };
+			});
 			job = { ...job, directives: configured, settings, timing, version: job.version + 1 };
 			preferences?.save({ target: job.target, form: job.form, timing, directives: configured, settings, ledger, lastJob: null });
 			for (const listener of [...listeners]) listener(snapshot());

@@ -252,12 +252,14 @@ test('auction refresh reads the live slot grid while auto sell is disabled', asy
 	await expect(auction.locator('.auction-tile.occupied img')).toHaveCSS('filter', 'brightness(1.25)');
 	await expect(auction.locator('.auction-tile.unavailable')).toHaveCount(4);
 	await expect(auction.locator('.auction-tile.available.spare')).toHaveCount(1);
+	await expect(auction.locator('.auction-counts')).toContainText('0 allocated free');
 	await expect(auction.getByText('1 / 6 slots allocated')).toBeVisible();
 	await editDeepslate(page);
 	await page.getByLabel('Auction slots', { exact: true }).fill('2');
 	await page.getByRole('button', { name: 'Save directive' }).click();
 	await expect(freeSlot).toHaveCSS('border-top-color', 'rgb(144, 231, 128)');
 	await expect(freeSlot).toHaveCSS('border-top-style', 'dashed');
+	await expect(auction.locator('.auction-counts')).toContainText('1 allocated free');
 	await expect(auction.getByText('Auto sell disabled')).toBeVisible();
 	const game = await (await page.request.get('/__fixture')).json();
 	expect(game.calls.filter(call => call.action === 'command').map(call => call.text)).toEqual(['ah']);

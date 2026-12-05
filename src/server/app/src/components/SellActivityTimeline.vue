@@ -170,6 +170,7 @@ onUnmounted(() => resize.disconnect());
 .step-spinner { fill: none; stroke: currentColor; stroke-width: var(--slot-edge); animation: activity-spin .8s linear infinite; }
 .spinner-track { opacity: .25; }
 .activity-timeline :is(.purchase, .run-complete) { --step-color: var(--online); }
+.activity-timeline .inspect { --step-color: var(--price-tax); }
 .activity-timeline .listing-batch { --step-color: var(--price-listed); }
 .activity-timeline .collect { --step-color: var(--auction-collection-color); }
 .activity-timeline :is(.wait-slot, .relist-delay) { --step-color: var(--accent); }

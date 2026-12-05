@@ -98,9 +98,11 @@ export async function inspectAuction({ remote, timing, signal, paceMenu }) {
 
 export function auctionSlots(ledger, total, { full = false, scanned = false, empty = null } = {}) {
 	const { session, listings } = ledger;
-	const used = listings.length;
-	const free = full ? 0 : Math.max(0, Math.min(total - used, empty ?? Infinity));
-	return { session, total, used, free, full, scanned, empty, items: listings.map(({ itemId, name, tooltip, count, iconKey, price }) => ({ itemId, name, tooltip, count, iconKey, price })) };
+	const listed = listings.filter(item => !item.sold).length;
+	const used = listed;
+	const uncertain = listings.filter(item => item.sold).length;
+	const free = full ? 0 : Math.max(0, Math.min(total - used - uncertain, empty ?? Infinity));
+	return { session, total, used, listed, uncertain, free, full, scanned, empty, items: listings.map(({ itemId, name, tooltip, count, iconKey, price, sold = false }) => ({ itemId, name, tooltip, count, iconKey, price, sold })) };
 }
 
 export function appendSellActivity(activity, kind, fields = {}) {
@@ -142,6 +144,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	const unsubscribe = remote.subscribe(notify);
 	events.addEventListener('change', notify);
 	let retryAt = 0;
+	let purchaseDelay = 0;
 	let full = false;
 	let waitingForSlots = false;
 	let refreshAfterPurchase = false;
@@ -220,27 +223,31 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			ledger.cursor = entry.id;
 			const sale = auctionChat(entry);
 			if (sale?.type !== 'purchase') continue;
-			const candidates = ledger.listings.filter(item => item.name === sale.name);
+			const candidates = ledger.listings.filter(item => !item.sold && item.name === sale.name);
 			let amount;
 			try { amount = parsePrice(sale.price); } catch { }
 			const priced = amount === undefined ? [] : candidates.filter(item => [item.price, item.buyerPrice, item.compactBuyerPrice].includes(amount));
 			const equivalent = priced.length ? priced : candidates.filter(item => item.price === null);
-			const candidate = equivalent[0];
-			const match = candidate && equivalent.every(item => sameAuctionItem(item, candidate)) ? candidate : null;
+			const candidate = equivalent[0] || (candidates.length === 1 ? candidates[0] : null);
+			const match = candidate && (equivalent.length === 1 || equivalent.every(item => sameAuctionItem(item, candidate))) ? candidate : null;
 			if (match) {
-				ledger.listings.splice(ledger.listings.indexOf(match), 1);
-				if (auctionEmpty !== null) auctionEmpty++;
+				match.sold = true;
 			}
 			const owners = match
 				? directives.filter(item => sameAuctionItem(match, item.target))
 				: !candidates.length && (full || settings.inspect) ? directives.filter(item => item.target.name === sale.name) : [];
 			const owner = owners.length === 1 ? owners[0] : null;
-			if (waitingForSlots && (candidate || full || settings.inspect)) {
+			if (candidate || full || settings.inspect) {
 				if (step?.kind === 'wait-slot') finishStep('completed');
 				if (owner) purchasedDirective = owner;
 				full = false;
-				refreshAfterPurchase = settings.inspect;
-				retryAt = Math.max(retryAt, Date.now() + sellDelayMs(timing, 'purchase'));
+				// Chat confirms the sale, but only Your Items confirms whether the slot is reusable.
+				refreshAfterPurchase = true;
+				const now = Date.now();
+				if (retryAt <= now) {
+					purchaseDelay = sellDelayMs(timing, 'purchase');
+					retryAt = now + purchaseDelay;
+				}
 			}
 			if (owner) {
 				if (amount !== undefined) owner.soldAmount = (owner.soldAmount ?? 0) + amount;
@@ -248,9 +255,10 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			}
 		}
 	}
-	function wait(version) {
+	function wait(version, timeoutMs) {
 		return new Promise((resolve, reject) => {
-			function clean() { wake.delete(done); signal.removeEventListener('abort', abort); }
+			const timer = timeoutMs === undefined ? undefined : setTimeout(done, timeoutMs);
+			function clean() { clearTimeout(timer); wake.delete(done); signal.removeEventListener('abort', abort); }
 			function done() { clean(); resolve(); }
 			function abort() { clean(); reject(signal.reason); }
 			wake.add(done);
@@ -262,6 +270,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	try {
 		while (true) {
 			if (limitReached()) { finishAtLimit(); return; }
+			const version = changed;
 			const state = await remote.state(signal);
 			purchases(state);
 			for (const item of directives) {
@@ -279,11 +288,12 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				return;
 			}
 			const waitMs = retryAt - Date.now();
-			if (waitMs > 0) {
+			if (waitMs > 0 && (!manualRefresh || recoverCarried)) {
 				const waiting = pending.includes(purchasedDirective) ? purchasedDirective : pending[0];
 				advanceStep(waiting, 'relist-delay');
-				progress('waiting-slots', { countdown: { kind: 'purchase', endsAt: retryAt, durationMs: waitMs } });
-				await delay(Math.min(waitMs, Math.max(0, deadline - Date.now())), signal);
+				progress('waiting-slots', { countdown: { kind: 'purchase', endsAt: retryAt, durationMs: purchaseDelay } });
+				// A sale or manual refresh can arrive before the relist timer expires.
+				await wait(version, Math.min(waitMs, Math.max(0, deadline - Date.now())));
 				continue;
 			}
 			purchasedDirective = null;
@@ -298,7 +308,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			const next = (recoverCarried && pending.find(item => sameAuctionItem(state.screen.carried, item.target)))
 				|| pending.find(item => !item.remaining && item.form.autoCollect)
 				|| (room && (pending.find(ownsRoom) || pending.find(canBorrow)));
-			if (!recoverCarried && (manualRefresh || settings.inspect && (!scanned || refreshAfterPurchase || (waitingForSlots && next?.remaining)))) {
+			if (!recoverCarried && (manualRefresh || refreshAfterPurchase || settings.inspect && (!scanned || (waitingForSlots && next?.remaining)))) {
 				advanceStep(next ?? pending[0], 'inspect');
 				progress('checking-auction');
 				const snapshot = await inspectAuction({ remote, timing, signal, paceMenu: paceAuctionMenu });
@@ -316,12 +326,9 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			if (!next) {
 				waitingForSlots = true;
 				for (const item of pending) item.phase = 'waiting';
-				const version = changed;
-				const latest = await remote.state(signal);
-				if (latest.chat.some(entry => entry.id > ledger.cursor)) continue;
 				advanceStep(pending[0], 'wait-slot');
 				progress(room ? 'waiting-slots' : 'full');
-				await wait(version);
+				await wait(version, Number.isFinite(deadline) ? Math.max(0, deadline - Date.now()) : undefined);
 				continue;
 			}
 			if (next.remaining && room) waitingForSlots = false;

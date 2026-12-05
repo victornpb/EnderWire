@@ -811,7 +811,7 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window
 	--modal-backdrop: #000b;
 	--panel: #c6c6c6; --panel-text: #303030; --panel-light: #fff; --panel-shadow: #555; --dark-panel: #171717ee; --dark-border: #080808;
 	--board: #c6c6c6; --slot-bg: #8b8b8b; --slot-hover: #b0b0b0; --slot-label: #333; --slot-border: 2px solid; --slot-shadow: inset 2px 2px #373737, inset -2px -2px #fff; --slot-radius: 0; --slot-gap: 0px; --slot-edge: 2px; --slot-icon-size: 88.8889%; --slot-count-size: min(40cqw, 20px); --slot-number-size: min(25cqw, 10px);
-	--button: #777; --button-light: #aaa; --button-shadow: #444; --button-active: #96966f; --input: #080808; --line: #444; --danger: #a55858;
+	--button: #777; --button-light: #aaa; --button-shadow: #444; --button-active: #96966f; --input: #080808; --line: #444; --danger: #bf4040;
 	--resume-bg: #356a37; --resume-hover: #478247;
 	--gap-xs: 4px; --gap-sm: 8px; --gap: 16px; --gap-lg: 24px; --gap-xl: 40px; --radius-sm: 2px; --touch: 40px; --icon-size: 18px;
 	--font: 15px/1.45 'Game UI', 'Lucida Console', monospace; --font-small: 10px/1 monospace; --font-count: bold clamp(12px, 2.8vw, 20px)/1 'Game UI', monospace; --font-code: 13px/1.6 monospace; --count-shadow: 2px 2px #202020;

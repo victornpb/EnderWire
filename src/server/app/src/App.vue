@@ -149,12 +149,13 @@ import OrdersView from './components/OrdersView.vue';
 import SellView from './components/SellView.vue';
 import SellTimingSettings from './components/SellTimingSettings.vue';
 import { marketPeriodBounds } from '../../shared/market-period.js';
-import { defaultSellTiming } from '../../shared/sell-timing.js';
+import { defaultSellTiming, restoreSellTiming } from '../../shared/sell-timing.js';
 import { defaultSellRunLimit } from '../../shared/sell-run-limit.js';
 import { defaultAuctionSlots, defaultSellForm, restoreSellConfig, sameAuctionItem } from '../../shared/auction.js';
 import { createRequestId } from './request-id.js';
 import { createRemote, createInputController } from './remote.js';
 import { createContainerController } from './container.js';
+import { delay } from '../../shared/async.js';
 
 const appName = __APP_NAME__;
 const appTagline = __APP_TAGLINE__;
@@ -322,7 +323,7 @@ try {
 	const saved = JSON.parse(localStorage.getItem(legacySellDraftKey));
 	if (saved?.timing) {
 		const directives = saved.directives || (saved.target ? [{ id: createRequestId(), selection: saved.target, form: { ...defaultSellForm, ...saved.form }, slots: 1, enabled: true }] : []);
-		if (directives.length) legacySellDraft = { directives, settings: restoreSellConfig(directives, saved.settings).settings, timing: { ...defaultSellTiming, ...saved.timing } };
+		if (directives.length) legacySellDraft = { directives, settings: restoreSellConfig(directives, saved.settings).settings, timing: restoreSellTiming(saved.timing) };
 	}
 } catch { }
 function editSell(field, value) {
@@ -636,6 +637,16 @@ async function stop() {
 	ui.notice = '';
 	try { await ui.remote.stop(); }
 	catch (error) { ui.error = `Stop could not reach the client: ${error.message}`; }
+	if (ui.remote) {
+		for (let attempt = 0; attempt < 40; attempt++) {
+			try {
+				const sell = await ui.remote.sellStatus();
+				applySell(sell);
+				if (!sell.running && !sell.refreshingAuction) break;
+			} catch { break; }
+			await delay(50);
+		}
+	}
 }
 async function startSelling() {
 	const restartJobId = !ui.state.enabled && ui.state.session === ui.sell.session && ['stopped', 'error'].includes(ui.sell.phase) ? ui.sell.id : undefined;

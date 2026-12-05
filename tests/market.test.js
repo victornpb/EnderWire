@@ -13,7 +13,7 @@ import { createGateway } from '../src/server/api/server.js';
 import { createRemote } from '../src/server/app/src/remote.js';
 import { createMarketGame, marketItem } from './market-fixture.js';
 const form = { query: 'deepslate', pages: 2, stackSize: null, details: '', auctionSort: 'lowest-price' };
-const timing = { ...defaultSellTiming, menuMs: 0, menuJitterMs: 0, responseTimeoutMs: 100 };
+const timing = { ...defaultSellTiming, containerMs: 0, containerJitterMs: 0, navigationMs: 0, navigationJitterMs: 0, closeMs: 0, closeJitterMs: 0, commandMs: 0, commandJitterMs: 0, responseTimeoutMs: 100 };
 function parse(item, at = 1) { return parseMarketListing({ ...item, slot: 0, playerInventory: false }, { scanId: 'scan', page: 1, observedAt: at }); }
 const historyFilter = { query: 'deepslate', stackSize: null, details: '', from: 0, to: Number.MAX_SAFE_INTEGER, limit: 1000, scanId: null, variant: null };
 
@@ -36,10 +36,10 @@ test('market parses actual Donut prices, preserves variants and filters exact ty
 test('scan selects requested auction sorting, browses pages and stores every listing while returning only matches', async () => {
 	const game = createMarketGame(); const store = createMarketStore(); const waits = [];
 	const market = createMarketService({ ...game, store, sleep: async ms => { waits.push(ms); }, random: () => 0.5 });
-	await market.start({ id: randomUUID(), form, timing: { ...timing, menuMs: 10, menuJitterMs: 10 } }); await market.settled();
+	await market.start({ id: randomUUID(), form, timing: { ...timing, navigationMs: 10, navigationJitterMs: 10 } }); await market.settled();
 	const job = market.snapshot();
 	assert.equal(job.phase, 'complete'); assert.equal(job.page, 2); assert.equal(job.observed, 5); assert.equal(job.results.length, 4); assert.equal(job.actualSort, 'lowest-price');
-	assert.ok(waits.every(ms => ms === 15)); assert.equal(job.countdown, null);
+	assert.ok(waits.filter(ms => ms > 0).every(ms => ms === 15)); assert.equal(job.countdown, null);
 	assert.deepEqual(sortMarket(job.results, 'unit-price', 'asc').map(row => row.unitPrice), [20, 25, 28.125, 100]);
 	assert.equal((await store.history({ ...historyFilter, query: 'cobbled deepslate' })).observations.length, 1);
 	assert.equal(game.state.screen.gameplay, true);
@@ -61,11 +61,11 @@ test('last-page timeout completes without rereading or retrying the page', async
 	assert.equal(game.calls.filter(call => call.clicks?.[0].slot === 53).length, 1);
 });
 
-test('Stop cancels the menu delay without navigating further', async () => {
+test('Stop cancels the command delay without navigating further', async () => {
 	const game = createMarketGame(); const market = createMarketService({ ...game });
-	await market.start({ id: randomUUID(), form, timing: { ...timing, menuMs: 5000 } });
+	await market.start({ id: randomUUID(), form, timing: { ...timing, commandMs: 5000 } });
 	market.cancel(); await market.settled();
-	assert.equal(market.snapshot().phase, 'stopped'); assert.equal(market.snapshot().running, false); assert.equal(game.calls.length, 1); assert.equal(game.calls[0].action, 'command');
+	assert.equal(market.snapshot().phase, 'stopped'); assert.equal(market.snapshot().running, false); assert.equal(game.calls.length, 0);
 });
 
 test('durable observations, icons and latest scan survive restart and support timestamp filters', async t => {
@@ -88,7 +88,7 @@ test('Market SDK pushes status, excludes inventory jobs and provides history aft
 	const remote = createRemote({ baseUrl: `http://127.0.0.1:${server.address().port}`, password: 'foobar' });
 	t.after(async () => { remote.close(); await server.dispatch('stop', {}); await server.market.settled(); server.closeSockets(); server.closeAllConnections(); server.close(); });
 	let pushed; await remote.connect({ onMarket(value) { pushed = value; } });
-	await remote.startMarket(form, { ...timing, menuMs: 5 });
+	await remote.startMarket(form, { ...timing, commandMs: 5 });
 	assert.equal((await server.dispatch('sell-start', {})).status, 409);
 	assert.equal((await server.dispatch('orders-collect', {})).status, 409);
 	assert.equal((await server.dispatch('action', { action: 'command', text: 'order' })).status, 409);
@@ -100,12 +100,12 @@ test('Market SDK pushes status, excludes inventory jobs and provides history aft
 test('switching servers interrupts an active market search before the next action', async () => {
 	const game = createMarketGame();
 	const market = createMarketService({ ...game });
-	await market.start({ id: randomUUID(), form, timing: { ...timing, menuMs: 5000 } });
-	assert.equal(game.calls.length, 1);
+	await market.start({ id: randomUUID(), form, timing: { ...timing, commandMs: 5000 } });
+	assert.equal(game.calls.length, 0);
 	game.state.serverAddress = 'example.org';
 	game.state.session = 'other-session';
 	game.publish();
 	await market.settled();
 	assert.equal(market.snapshot().phase, 'error');
-	assert.equal(game.calls.length, 1);
+	assert.equal(game.calls.length, 0);
 });

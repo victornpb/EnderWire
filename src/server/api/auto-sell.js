@@ -5,6 +5,7 @@ import { defaultSellTiming, sellDelayMs, validateSellTiming } from '../shared/se
 import { delay } from '../shared/async.js';
 import { matchesAuctionStack, matchesAuctionItem, sameAuctionItem, isAuctionValueLine, countAuctionStacks, auctionChat, formatAuctionPrice } from '../shared/auction.js';
 import { supportsBridge, expectValue } from '../shared/bridge.js';
+import { auctionPage } from '../shared/market.js';
 
 export async function runAutoSell({ remote, target, price, signal, onProgress = () => {}, onState = () => {}, random = Math.random, sleep = delay, initialListed = 0, initialCollected = 0, initialSlotsCollected = 0, recoverCarried = false, autoCollect = false, collectStackLimit = 0, hotbarMode = 'swap', mode = 'sell', timing = defaultSellTiming, listingLimit = Infinity, runLimit = { mode: 'until-empty', value: 60 }, canList = () => true, onListed = () => {} }) {
 	if (!target || !Number.isInteger(target.count) || target.count < 1 || typeof target.itemId !== 'string' || typeof target.name !== 'string') throw new Error('Select a stack before starting');
@@ -93,11 +94,13 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		}
 	}
 	async function dispatch(action, fields = {}, timingKind) {
+		const kind = timingKind || (action === 'open-inventory' ? 'container' : ['close-screen'].includes(action) ? 'close' : ['pause-game', 'resume-game'].includes(action) ? 'container' : action === 'select-hotbar' ? 'hotbar' : action === 'command' ? 'command' : 'action');
+		if (action !== 'open-inventory') await waitDelay(kind, duration(kind));
 		const state = await read();
 		const response = await remote.action(state, action, fields, signal);
 		if (response.state) onState(response.state);
-		const kind = timingKind || (['open-inventory', 'close-screen', 'pause-game', 'resume-game'].includes(action) ? 'menu' : action === 'command' ? 'listing' : 'action');
-		await waitDelay(kind, duration(kind));
+		if (kind === 'container') await waitDelay(kind, duration(kind));
+		if (!timingKind && action === 'command') await waitDelay('listing', duration('listing'));
 		signal?.throwIfAborted();
 		return response;
 	}
@@ -186,7 +189,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		}
 	}
 	async function collect() {
-		const result = await collectOrders({ target, read, dispatch, waitFor, signal, paceAction: () => waitDelay('action', duration('action')), returnForSale: mode === 'sell', slotLimit: mode === 'sell' ? collectStackLimit : 0, onProgress(value) { collected = value.collected + collectedBefore; slotsCollected = slotsCollectedBefore + value.stepProgress.current; progress(value.phase, currentSlot, null, value.stepProgress); } });
+		const result = await collectOrders({ target, read, dispatch, waitFor, signal, paceAction: () => waitDelay('action', duration('action')), paceContainer: () => waitDelay('container', duration('container')), returnForSale: mode === 'sell', slotLimit: mode === 'sell' ? collectStackLimit : 0, onProgress(value) { collected = value.collected + collectedBefore; slotsCollected = slotsCollectedBefore + value.stepProgress.current; progress(value.phase, currentSlot, null, value.stepProgress); } });
 		collectionReason = result.reason;
 		return result;
 	}
@@ -267,7 +270,20 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 						if (!matchesAuctionStack(state.inventory.find(item => item.index === slot), target)) break;
 					}
 					progress('selecting', slot);
-					await dispatch('select-hotbar', { slot });
+					try {
+						await dispatch('select-hotbar', { slot });
+					} catch (error) {
+						if (error.message !== 'Close the current screen before selecting a hotbar slot') throw error;
+						const { state: reopened } = await waitFor(next => !next.screen.gameplay, timing.responseTimeoutMs, error.message);
+						const screen = reopened.screen;
+						if (!screen.interactive || screen.carried.count || (screen.title !== 'Auction House' && auctionPage(screen) === null)
+							|| !screen.slots.some(item => !item.playerInventory && item.itemId === 'minecraft:chest' && item.name === 'Your Items')) throw error;
+						progress('closing', slot);
+						await dispatch('close-screen', { expect: [expectValue(['screen', 'generation'], screen.generation), expectValue(['screen', 'title'], screen.title), expectValue(['screen', 'carried', 'count'], 0)] });
+						await waitFor(next => next.screen.gameplay && !next.screen.carried.count, timing.responseTimeoutMs, 'Could not close the reopened Auction House.');
+						progress('selecting', slot);
+						await dispatch('select-hotbar', { slot });
+					}
 					state = await read(); game(state);
 					if (!matchesAuctionStack(state.inventory.find(item => item.index === slot), target)) break;
 					if (state.player.selectedSlot !== slot) throw new Error('Held slot changed; no sell command was sent');
@@ -294,7 +310,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 						continue;
 					}
 					if (fullSerial === serial) { blocked = false; credits = []; }
-					listed++; onListed(); progress('listing', slot);
+					listed++; onListed(outcome.state, lastListing.id); progress('listing', slot);
 					if (listed - initialListed >= listingLimit || (listingLimit !== Infinity && blocked)) return { listed, collected, full: blocked };
 					break;
 				}

@@ -4,8 +4,8 @@
 			<circle class="delay-track" cx="18" cy="18" r="14" />
 			<circle class="delay-fill" cx="18" cy="18" r="14" pathLength="100" :stroke-dasharray="`${remaining / Math.max(1, run.countdown.durationMs) * 100} 100`" />
 		</svg>
-		<span :class="{ 'sr-only': compact }"><template v-if="run.countdown.kind === 'purchase'">Purchase received. Waiting to relist.</template><template v-else-if="run.countdown.kind === 'menu'">Menu delay</template><template v-else-if="run.countdown.kind === 'listing'">Next listing delay</template><template v-else>Next action delay</template></span>
-		<span class="delay-time">{{ seconds }} s</span>
+		<span :class="{ 'sr-only': compact }"><template v-if="run.countdown.kind === 'purchase'">Purchase received. Waiting to relist.</template><template v-else-if="run.countdown.kind === 'container'">Container inspection delay</template><template v-else-if="run.countdown.kind === 'navigation'">Navigation delay</template><template v-else-if="run.countdown.kind === 'close'">Close delay</template><template v-else-if="run.countdown.kind === 'command'">Command delay</template><template v-else-if="run.countdown.kind === 'listing'">Next listing delay</template><template v-else-if="run.countdown.kind === 'hotbar'">Hotbar selection delay</template><template v-else>Next action delay</template></span>
+		<span class="delay-time">{{ timeLeft }}</span>
 	</div>
 </template>
 <script setup>
@@ -15,7 +15,15 @@ const clock = reactive({ now: performance.now() }); let timer;
 onMounted(() => { timer = setInterval(() => { if (props.run.countdown) clock.now = performance.now(); }, 100); });
 onUnmounted(() => clearInterval(timer));
 const remaining = computed(() => Math.max(0, Math.min(props.run.countdown?.durationMs || 0, props.run.countdownUntil - clock.now)));
-const seconds = computed(() => (Math.ceil(remaining.value / 100) / 10).toFixed(1));
+const timeLeft = computed(() => {
+	const tenths = Math.ceil(remaining.value / 100);
+	if (tenths < 600) return (tenths / 10).toFixed(1) + ' s';
+	const seconds = Math.ceil(tenths / 10);
+	const hours = Math.floor(seconds / 3600);
+	const minutes = Math.floor(seconds / 60) % 60;
+	const remainder = seconds % 60;
+	return (hours ? hours + 'h ' : '') + minutes + 'm ' + remainder + 's';
+});
 </script>
 <style scoped>
 .countdown { display: inline-flex; align-items: center; gap: var(--gap-sm); font-size: var(--control-label-size); color: var(--accent); }

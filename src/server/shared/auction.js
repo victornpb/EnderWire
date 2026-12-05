@@ -81,6 +81,7 @@ export function auctionChat(entry) {
 	if (entry.kind !== 'system') return null;
 	const text = entry.text.trim();
 	if (text === 'You have too many listed items') return { type: 'full' };
+	if (/^You earned \$\s*[\d,.]+[KMB]? from auction$/i.test(text)) return { type: 'auction-payout' };
 	const listed = /^You listed ([1-9]\d*) (.+) for \$\s*[\d,.]+[KMB]? \*?\(\+\$\s*[\d,.]+[KMB]? tax\)\*?$/.exec(text);
 	if (listed && Number.isSafeInteger(Number(listed[1]))) return { type: 'listed', count: Number(listed[1]), name: listed[2] };
 	const purchase = /^\S+ bought your (.+) for \$\s*([\d,.]+[KMB]?)$/.exec(text);

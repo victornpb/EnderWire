@@ -94,6 +94,7 @@ test('Auto Sell shows a read-only live container and the carried stack without m
 	await expect(inventory.getByRole('heading', { name: 'Orders' })).toBeVisible();
 	await expect(container.getByRole('button', { name: 'Slot 0: Diamond, 16' })).toBeDisabled();
 	await expect(player.getByRole('button').first()).toBeDisabled();
+	await expect(inventory.locator('.player-inventory')).toHaveCSS('opacity', '1');
 	await expect(inventory.getByRole('button', { name: 'Collect' })).toBeDisabled();
 	await expect(carried).toHaveCount(0);
 	const top = await player.evaluate(element => element.offsetTop);
@@ -117,6 +118,7 @@ test('Auto Sell shows a read-only live container and the carried stack without m
 	await expect(carried).toHaveCount(0);
 	await expect(container).toHaveCount(0);
 	await expect(inventory.getByRole('group', { name: 'Live backpack' })).toBeVisible();
+	await expect(inventory.locator('.player-inventory')).toHaveCSS('opacity', '0.45');
 });
 
 test('directive icons survive an empty inventory and use matching stacks with a new icon key', async ({ page }) => {
@@ -271,17 +273,25 @@ test('Node keeps selling across refresh and restores its full-house wait', async
 	await expect(page.getByLabel('Total auction slots', { exact: true })).toHaveValue('6');
 	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
 	for (const [label, base, extra] of [
-		['Open / close inventory', '1000', '1500'],
-		['Item moves / hotbar selection', '250', '500'],
-		['Between listings', '250', '750'],
-		['After a purchase', '30000', '90000']
+		['Container inspection', '1s', '1s500ms'],
+		['Navigation clicks', '500ms', '1s'],
+		['Close inventory', '250ms', '500ms'],
+		['Type command', '250ms', '500ms'],
+		['Item moves', '250ms', '500ms'],
+		['Hotbar selection', '250ms', '500ms'],
+		['Between listings', '250ms', '750ms'],
+		['After a purchase', '30s', '1m30s']
 	]) {
 		await expect(page.getByLabel(label + ' base delay', { exact: true })).toHaveValue(base);
 		await expect(page.getByLabel(label + ' random extra', { exact: true })).toHaveValue(extra);
 	}
-	await expect(page.getByLabel('Confirmation timeout', { exact: true })).toHaveValue('10000');
+	await expect(page.getByLabel('Confirmation timeout', { exact: true })).toHaveValue('10s');
 	await page.getByLabel('After a purchase base delay', { exact: true }).fill('250');
 	await page.getByLabel('After a purchase random extra', { exact: true }).fill('0');
+	await page.getByLabel('Confirmation timeout', { exact: true }).fill('5000ms');
+	await page.getByRole('button', { name: 'Save delays', exact: true }).click();
+	await expect(page.getByLabel('After a purchase base delay', { exact: true })).toHaveValue('250ms');
+	await expect(page.getByLabel('Confirmation timeout', { exact: true })).toHaveValue('5s');
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await page.request.post('/__fixture', { data: { full: true } });
@@ -403,14 +413,21 @@ test('editing a stopped sale offers a new run and starts it with the edited pric
 test('custom purchase delay counts down across refresh before a replacement listing', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
-	await page.getByLabel('Open / close inventory base delay', { exact: true }).fill('0');
-	await page.getByLabel('Open / close inventory random extra', { exact: true }).fill('0');
-	await page.getByLabel('Item moves / hotbar selection base delay', { exact: true }).fill('50');
-	await page.getByLabel('Item moves / hotbar selection random extra', { exact: true }).fill('0');
+	await page.getByLabel('Container inspection base delay', { exact: true }).fill('0');
+	await page.getByLabel('Container inspection random extra', { exact: true }).fill('0');
+	await page.getByLabel('Close inventory base delay', { exact: true }).fill('0');
+	await page.getByLabel('Close inventory random extra', { exact: true }).fill('0');
+	await page.getByLabel('Type command base delay', { exact: true }).fill('0');
+	await page.getByLabel('Type command random extra', { exact: true }).fill('0');
+	await page.getByLabel('Item moves base delay', { exact: true }).fill('50');
+	await page.getByLabel('Item moves random extra', { exact: true }).fill('0');
+	await page.getByLabel('Hotbar selection base delay', { exact: true }).fill('50');
+	await page.getByLabel('Hotbar selection random extra', { exact: true }).fill('0');
 	await page.getByLabel('Between listings base delay', { exact: true }).fill('50');
 	await page.getByLabel('Between listings random extra', { exact: true }).fill('0');
 	await page.getByLabel('After a purchase base delay', { exact: true }).fill('4000');
 	await page.getByLabel('After a purchase random extra', { exact: true }).fill('0');
+	await page.getByRole('button', { name: 'Save delays', exact: true }).click();
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	const { state } = await (await page.request.get('/__fixture')).json();
@@ -491,10 +508,11 @@ test('the sell timeline groups collection and remains visible after completion',
 	await page.getByLabel('Slots per collection').selectOption('9');
 	await page.getByRole('button', { name: 'Save directive' }).click();
 	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
-	for (const label of ['Open / close inventory', 'Item moves / hotbar selection', 'Between listings']) {
+	for (const label of ['Container inspection', 'Navigation clicks', 'Close inventory', 'Type command', 'Item moves', 'Hotbar selection', 'Between listings']) {
 		await page.getByLabel(label + ' base delay', { exact: true }).fill('0');
 		await page.getByLabel(label + ' random extra', { exact: true }).fill('0');
 	}
+	await page.getByRole('button', { name: 'Save delays', exact: true }).click();
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await page.request.post('/__fixture', { data: { ordersMode: true, delivered: 64 } });
@@ -549,7 +567,7 @@ test('all edited Sell fields and Settings state survive refresh without starting
 	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
 	await expect(page.getByLabel('After a purchase random extra', { exact: true })).toBeVisible();
-	await expect(page.getByLabel('After a purchase random extra', { exact: true })).toHaveValue('15000');
+	await expect(page.getByLabel('After a purchase random extra', { exact: true })).toHaveValue('15s');
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await editDeepslate(page);

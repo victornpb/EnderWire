@@ -1,6 +1,6 @@
 import { isDonutSmp } from '../shared/donutsmp.js';
 import { orderMenus, deliveredOrder } from '../shared/orders.js';
-import { defaultSellTiming, sellDelayMs, validateSellTiming } from '../shared/sell-timing.js';
+import { defaultSellTiming, restoreSellTiming, sellDelayMs, validateSellTiming } from '../shared/sell-timing.js';
 import { randomUUID } from 'node:crypto';
 import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultAuctionSlots, defaultSellForm, matchesAuctionItem, restoreSellConfig, sameAuctionItem, validateAuctionSlots } from '../shared/auction.js';
 import { defaultSellRunLimit } from '../shared/sell-run-limit.js';
@@ -12,20 +12,28 @@ import { supportsBridge } from '../shared/bridge.js';
 export function createSellService({ bridge, channel, preferences, run = runAutoSell, mode = 'sell' }) {
 	let job = { mode, collected: 0, collectionReason: '', id: null, version: 0, running: false, activity: [], refreshingAuction: false, auctionError: '', phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '', target: null, form: { ...defaultSellForm }, price: null, timing: { ...defaultSellTiming }, directives: [], settings: { ...defaultAuctionSlots, runLimit: { ...defaultSellRunLimit } }, countdown: null };
 	const saved = preferences?.read();
+	const savedDirectiveStatus = saved?.lastJob?.directiveStatus;
+	const totals = new Map(Object.entries(saved?.directiveTotals ?? {}));
+	const counterKeys = ['listed', 'collected', 'slotsCollected', 'soldAmount'];
 	if (saved) {
-		Object.assign(job, { target: saved.target, form: { ...defaultSellForm, ...saved.form }, timing: saved.timing });
+		Object.assign(job, { target: saved.target, form: { ...defaultSellForm, ...saved.form }, timing: restoreSellTiming(saved.timing) });
 		if (saved.directives) Object.assign(job, restoreSellConfig(saved.directives, saved.settings));
 		if (saved.lastJob) Object.assign(job, saved.lastJob, { version: saved.lastJob.version + 1, running: false, countdown: null });
 	}
 	job.directiveStatus = Object.fromEntries(job.directives.map(item => [item.id, {
 		phase: item.phase ?? 'ready',
 		reason: item.reason ?? '',
-		listed: item.listed ?? 0,
-		remaining: item.remaining ?? 0,
-		collected: item.collected ?? 0,
-		slotsCollected: item.slotsCollected ?? 0,
-		soldAmount: item.soldAmount ?? 0
+		listed: savedDirectiveStatus?.[item.id]?.listed ?? item.listed ?? 0,
+		remaining: savedDirectiveStatus?.[item.id]?.remaining ?? item.remaining ?? 0,
+		collected: savedDirectiveStatus?.[item.id]?.collected ?? item.collected ?? 0,
+		slotsCollected: savedDirectiveStatus?.[item.id]?.slotsCollected ?? item.slotsCollected ?? 0,
+		soldAmount: savedDirectiveStatus?.[item.id]?.soldAmount ?? item.soldAmount ?? 0
 	}]));
+	for (const item of job.directives) {
+		const status = job.directiveStatus[item.id];
+		for (const key of counterKeys) status[key] = Math.max(status[key], item[key] ?? 0, totals.get(item.id)?.[key] ?? 0);
+		totals.set(item.id, Object.fromEntries(counterKeys.map(key => [key, status[key]])));
+	}
 	let starting = false;
 	let generation = 0;
 	let controller;
@@ -36,7 +44,24 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 	let ledger = saved?.ledger;
 	let activeDirectives;
 	function snapshot() { const value = structuredClone(job); if (value.countdown) value.countdown.remainingMs = Math.max(0, value.countdown.endsAt - Date.now()); return value; }
-	function publish(fields) { job = { ...job, ...fields, version: job.version + 1 }; for (const listener of [...listeners]) listener(snapshot()); }
+	function persist(fields = {}) {
+		preferences?.save({ target: job.target, form: job.form, timing: job.timing, directives: job.directives, settings: job.settings, ledger, lastJob: null, ...fields, directiveTotals: Object.fromEntries(totals) });
+	}
+	function publish(fields) {
+		job = { ...job, ...fields, version: job.version + 1 };
+		let changed = false;
+		for (const [id, status] of Object.entries(fields.directiveStatus ?? {})) {
+			const previous = totals.get(id);
+			const next = Object.fromEntries(counterKeys.map(key => [key, Math.max(previous?.[key] ?? 0, status[key] ?? 0)]));
+			if (counterKeys.some(key => next[key] !== previous?.[key])) {
+				totals.set(id, next);
+				changed = true;
+			}
+			Object.assign(status, next);
+		}
+		if (changed) persist();
+		for (const listener of [...listeners]) listener(snapshot());
+	}
 	function publicError(message, status = 409) { const error = new Error(message); error.status = status; error.publicMessage = message; return error; }
 	function sale(selection, form) {
 		if (!selection || typeof selection.itemId !== 'string' || typeof selection.name !== 'string' || !Array.isArray(selection.tooltip) || !selection.tooltip.every(line => typeof line === 'string') || !form) throw publicError('Invalid auto-sell item', 400);
@@ -97,12 +122,12 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 					if (configured.some(item => sameAuctionItem(item.selection, selection))) throw publicError('Each item can have one sell directive', 400);
 					const sameItem = sameAuctionItem(current.target, selection);
 					const target = { ...selection, count: form.stackSize };
-					updated = { ...current, selection, target, form, price, slots, relistThreshold, phase: 'ready', reason: '', listed: sameItem ? current.listed : 0, collected: sameItem ? current.collected : 0, slotsCollected: sameItem ? current.slotsCollected : 0, soldAmount: sameItem ? current.soldAmount : 0 };
+					updated = { ...current, selection, target, form, price, slots, relistThreshold, phase: 'ready', reason: '' };
 					configured = job.directives.map(item => item.id === id ? { ...item, selection: target, form, slots, relistThreshold, icon: sameItem ? item.icon : '' } : item);
 				}
 				const directiveStatus = { ...job.directiveStatus };
-				if (!updated || !sameAuctionItem(current.target, updated.target)) delete directiveStatus[id];
-				preferences?.save({ target: job.target, form: job.form, timing: job.timing, directives: configured, settings: job.settings, ledger });
+				if (!updated) delete directiveStatus[id];
+				persist({ directives: configured });
 				if (updated) activeDirectives.splice(index, 1, updated);
 				else activeDirectives.splice(index, 1);
 				publish({ directives: configured, directiveStatus, directiveRevision: (job.directiveRevision ?? 0) + 1 });
@@ -127,11 +152,12 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 			if (directives.reduce((sum, item) => sum + (item.enabled ? item.slots : 0), 0) > settings.total) throw publicError('Enable sell directives within the total auction slots', 400);
 			const previous = job.directives;
 			const configured = directives.map(item => {
-				const previousItem = previous.find(other => other.id === item.id);
+				const previousItem = totals.get(item.id) ?? previous.find(other => other.id === item.id);
 				return { ...item, listed: previousItem?.listed ?? 0, collected: previousItem?.collected ?? 0, slotsCollected: previousItem?.slotsCollected ?? 0, soldAmount: previousItem?.soldAmount ?? 0, phase: 'ready', reason: '' };
 			});
-			job = { ...job, directives: configured, settings, timing, version: job.version + 1 };
-			preferences?.save({ target: job.target, form: job.form, timing, directives: configured, settings, ledger, lastJob: null });
+			const directiveStatus = Object.fromEntries(configured.map(item => [item.id, { ...job.directiveStatus[item.id], ...totals.get(item.id) }]));
+			job = { ...job, directives: configured, settings, timing, directiveStatus, version: job.version + 1 };
+			persist();
 			for (const listener of [...listeners]) listener(snapshot());
 			return snapshot();
 		},
@@ -170,7 +196,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 					if (relistThreshold !== null && (!Number.isInteger(relistThreshold) || relistThreshold < 1 || relistThreshold > item.slots)) throw publicError('Set free slots to relist between 1 and the directive allocation', 400);
 					const entry = sale(item.selection, item.form);
 					if (request.directives.slice(0, index).some(other => other.id === item.id || sameAuctionItem(other.selection, item.selection))) throw publicError('Each item can have one sell directive', 400);
-					const previous = resumeFrom?.directiveStatus?.[item.id];
+					const previous = totals.get(item.id);
 					return { ...entry, id: item.id, slots: item.slots, relistThreshold, enabled: item.enabled, selection: item.selection, listed: previous?.listed ?? 0, collected: previous?.collected ?? 0, slotsCollected: previous?.slotsCollected ?? 0, soldAmount: previous?.soldAmount ?? 0, phase: 'ready', reason: '' };
 				});
 				if (!directives.some(item => item.enabled) || directives.reduce((sum, item) => sum + (item.enabled ? item.slots : 0), 0) > settings.total) throw publicError('Enable a sell directive and keep enabled allocations within your total', 400);
@@ -242,18 +268,19 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				});
 				activeDirectives = directives;
 				if (managed && ledger?.session !== initial.body.session) ledger = { session: initial.body.session, cursor: Math.max(0, ...initial.body.chat.map(entry => entry.id)), listings: [] };
-				preferences?.save({ target, form, timing, directives: configured, settings, ledger });
+				persist({ target, form, timing, directives: configured, settings });
 				controller = new AbortController();
 				const activeController = controller;
 				const { remote, sameSession, close } = connectToGame(initial.body, activeController);
 				accepted.add(request.id); if (accepted.size > 2048) accepted.delete(accepted.values().next().value);
-				publish({ mode, collected: resumeFrom?.collected || 0, collectionReason: '', session: initial.body.session, timing, countdown: null, id: request.id, running: true, phase: mode === 'sell' ? 'preparing' : 'opening', listed: resumeFrom?.listed || 0, remaining: target ? countAuctionStacks(initial.body.inventory, target) : directives.reduce((sum, item) => sum + (item.enabled ? item.remaining : 0), 0), credits: 0, slot: 0, error: '', target, form, price: single?.price ?? null, directives: configured, settings, directiveStatus: resumeFrom?.directiveStatus ?? {}, activity: resumeFrom?.activity ?? [], auction: null, auctionError: '', activeDirectiveId: null, activityDirectiveId: null });
+				const directiveStatus = Object.fromEntries((directives ?? []).map(item => [item.id, { ...totals.get(item.id), phase: item.phase, reason: item.reason, remaining: item.remaining }]));
+				publish({ mode, collected: resumeFrom?.collected || 0, collectionReason: '', session: initial.body.session, timing, countdown: null, id: request.id, running: true, phase: mode === 'sell' ? 'preparing' : 'opening', listed: resumeFrom?.listed || 0, remaining: target ? countAuctionStacks(initial.body.inventory, target) : directives.reduce((sum, item) => sum + (item.enabled ? item.remaining : 0), 0), credits: 0, slot: 0, error: '', target, form, price: single?.price ?? null, directives: configured, settings, directiveStatus, activity: resumeFrom?.activity ?? [], auction: null, auctionError: '', activeDirectiveId: null, activityDirectiveId: null });
 				const result = snapshot();
 				finished = Promise.resolve().then(async () => {
 					try {
 						const signal = activeController.signal;
 						function onProgress(progress) { if (!signal.aborted) publish(progress); }
-						if (managed) await runSellDirectives({ remote, directives, settings, runLimit: settings.runLimit, timing, signal, ledger, events, recoverCarried, run, onProgress, activity: job.activity, refreshRequested: () => job.refreshingAuction });
+						if (managed) await runSellDirectives({ remote, directives, settings, runLimit: settings.runLimit, timing, signal, ledger, events, recoverCarried, run, onProgress, activity: job.activity, initialListed: resumeFrom?.listed, initialCollected: resumeFrom?.collected, refreshRequested: () => job.refreshingAuction });
 						else await run({ ...form, initialCollected: resumeFrom?.collected || 0, mode, timing, runLimit: defaultSellRunLimit, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target, price: single.price, signal, onProgress });
 					} catch (error) {
 						const working = job.activity.find(step => step.status === 'working');
@@ -271,7 +298,12 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 					} finally {
 						close(); activeDirectives = null; publish({ running: false, countdown: null, refreshingAuction: false });
 						const lastJob = ['stopped', 'error'].includes(job.phase) ? { id: job.id, version: job.version, session: job.session, phase: job.phase, listed: job.listed, remaining: job.remaining, error: job.error, collected: job.collected, collectionReason: job.collectionReason, directiveStatus: job.directiveStatus, activity: job.activity } : null;
-						preferences?.save({ target: job.target, form: job.form, timing: job.timing, directives: job.directives, settings: job.settings, ledger, lastJob });
+						try {
+							persist({ lastJob });
+						} catch (error) {
+							const message = 'Could not save Auto Sell state: ' + error.message;
+							publish({ phase: 'error', error: job.error ? job.error + ' ' + message : message });
+						}
 					}
 				});
 				return result;
@@ -308,7 +340,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 					if (!isDonutSmp(initial.body) || !initial.body.enabled || initial.body.session !== request.session) throw new Error('Connect to DonutSMP and enable controls before refreshing auction slots');
 					if (!supportsBridge(initial.body, ['container-input', 'command', 'close-screen'])) throw new Error('Bridge API v1 is required to refresh auction slots');
 					connection = connectToGame(initial.body, activeController);
-					const result = await inspectAuction({ remote: connection.remote, timing, signal, paceMenu: () => delay(sellDelayMs(timing, 'menu'), signal) });
+					const result = await inspectAuction({ remote: connection.remote, timing, signal, paceContainer: () => delay(sellDelayMs(timing, 'container'), signal), paceNavigation: () => delay(sellDelayMs(timing, 'navigation'), signal), paceClose: () => delay(sellDelayMs(timing, 'close'), signal), paceCommand: () => delay(sellDelayMs(timing, 'command'), signal) });
 					signal.throwIfAborted();
 					ledger = { session: initial.body.session, listings: result.listings, cursor: result.cursor };
 					publish({ auction: auctionSlots(ledger, total, { scanned: true, empty: result.empty }), activity: finishSellActivity(job.activity, scanId, 'completed') });

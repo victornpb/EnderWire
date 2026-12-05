@@ -13,7 +13,7 @@
 			</div>
 			<button v-if="selected" class="game-button open-selected" :disabled="!enabled" @click="$emit('click', selected)">Click selected item</button>
 		</section>
-		<p class="muted">Collecting matches the item type, skips orders with zero delivered items, and uses empty inventory slots. Your saved menu and action delays apply. Use New order to open the server's order creation menu.</p>
+		<p class="muted">Collecting matches the item type, skips orders with zero delivered items, and uses empty inventory slots. Your saved container, navigation, close, command and item-move delays apply. Use New order to open the server's order creation menu.</p>
 	</section>
 </template>
 <script setup>

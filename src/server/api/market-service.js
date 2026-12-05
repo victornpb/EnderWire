@@ -67,14 +67,20 @@ export function createMarketService({ bridge, channel, store = createMarketStore
 						});
 					}
 				}
-				async function dispatch(action, fields = {}) {
+				async function dispatch(action, fields = {}, timingKind) {
+					const kind = timingKind || (action === 'container-input' ? 'navigation' : action === 'close-screen' ? 'close' : action === 'command' ? 'command' : 'container');
+					const ms = timing[kind + 'Ms'] + Math.floor(random() * (timing[kind + 'JitterMs'] + 1));
+					publish({ countdown: { kind, durationMs: ms, endsAt: Date.now() + ms } });
+					try { await sleep(ms, signal); signal.throwIfAborted(); } finally { publish({ countdown: null }); }
 					const state = read();
 					const result = await bridge('/action', 'POST', { ...fields, action, id: randomUUID(), session: state.session, controlEpoch: state.controlEpoch, revision: state.revision });
 					if (result.status >= 400) throw new Error(result.body.error || 'Auction navigation failed');
 					if (result.body.state) observe(result.body.state);
-					const ms = timing.menuMs + Math.floor(random() * (timing.menuJitterMs + 1));
-					publish({ countdown: { kind: 'menu', durationMs: ms, endsAt: Date.now() + ms } });
-					try { await sleep(ms, signal); signal.throwIfAborted(); } finally { publish({ countdown: null }); }
+					if (kind === 'command' || kind === 'container') {
+						const settleMs = timing.containerMs + Math.floor(random() * (timing.containerJitterMs + 1));
+						publish({ countdown: { kind: 'container', durationMs: settleMs, endsAt: Date.now() + settleMs } });
+						try { await sleep(settleMs, signal); signal.throwIfAborted(); } finally { publish({ countdown: null }); }
+					}
 				}
 				async function press(state, item) {
 					if (!item) throw new Error('Auction navigation button is unavailable');

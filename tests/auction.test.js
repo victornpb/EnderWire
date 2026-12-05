@@ -77,6 +77,8 @@ test('price form matches before-tax example and reverses after-tax totals', () =
 
 test('exact system chat formats are recognized and player chat is ignored', () => {
 	assert.equal(auctionChat({ kind: 'system', text: 'You have too many listed items' }).type, 'full');
+	assert.deepEqual(auctionChat({ kind: 'system', text: 'You earned $ 17.6K from auction' }), { type: 'auction-payout' });
+	assert.equal(auctionChat({ kind: 'chat', text: 'You earned $ 17.6K from auction' }), null);
 	assert.equal(auctionChat({ kind: 'system', text: 'SlimeyBob bought your Deepslate for $ 45K' }).type, 'purchase');
 	assert.deepEqual(auctionChat({ kind: 'system', text: 'You listed 64 Deepslate for $ 45K (+$ 900 tax)' }), { type: 'listed', count: 64, name: 'Deepslate' });
 	assert.deepEqual(auctionChat({ kind: 'system', text: 'You listed 64 Deepslate for $ 8.8K *(+$ 176 tax)*' }), { type: 'listed', count: 64, name: 'Deepslate' });
@@ -142,6 +144,23 @@ test('stop interrupts a full-house wait without retrying the sell command', asyn
 	const rejected = assert.rejects(running, error => error.name === 'AbortError');
 	await reached; controller.abort(); await rejected;
 	assert.equal(game.calls.filter(call => call.action === 'command').length, 1); assert.equal(game.listeners.size, 0);
+});
+
+test('hotbar selection closes a late Auction House reopen before listing', async () => {
+	const game = simulation([0]);
+	const action = game.remote.action;
+	let reopened = false;
+	game.remote.action = async (state, name, fields) => {
+		if (name === 'select-hotbar' && !reopened) {
+			reopened = true;
+			Object.assign(game.state.screen, { gameplay: false, interactive: true, inventory: false, title: 'Auction House', generation: 2, slots: [{ itemId: 'minecraft:chest', name: 'Your Items', playerInventory: false }] });
+			game.publish();
+			throw new Error('Close the current screen before selecting a hotbar slot');
+		}
+		return action(state, name, fields);
+	};
+	assert.equal((await runAutoSell({ remote: game.remote, target: stack, price: 45000, sleep: game.sleep })).listed, 1);
+	assert.deepEqual(game.calls.map(call => call.action), ['close-screen', 'select-hotbar', 'command']);
 });
 
 test('a tool picked up before selling is skipped instead of being listed', async () => {
@@ -279,12 +298,12 @@ test('timing settings validate each delay and jitter without coercion', () => {
 	assert.deepEqual(validateSellTiming(defaultSellTiming), defaultSellTiming);
 });
 
-test('separate action and listing delays apply their own configurable randomness', async () => {
+test('separate hotbar and listing delays apply their own configurable randomness', async () => {
 	const game = simulation([0, 1]); const countdowns = [];
-	const timing = { ...defaultSellTiming, actionMs: 50, actionJitterMs: 20, listingMs: 100, listingJitterMs: 40 };
+	const timing = { ...defaultSellTiming, commandMs: 0, commandJitterMs: 0, hotbarMs: 50, hotbarJitterMs: 20, listingMs: 100, listingJitterMs: 40 };
 	await runAutoSell({ remote: game.remote, target: stack, price: 45000, sleep: game.sleep, timing, random: () => 0.5, onProgress(value) { if (value.countdown) countdowns.push(value.countdown); } });
 	assert.deepEqual(game.delays, [60, 120, 60, 120]);
-	assert.deepEqual(countdowns.map(value => value.kind), ['action', 'listing', 'action', 'listing']);
+	assert.deepEqual(countdowns.map(value => value.kind), ['hotbar', 'listing', 'hotbar', 'listing']);
 	assert.ok(countdowns.every(value => Number.isSafeInteger(value.endsAt)));
 });
 
@@ -293,7 +312,7 @@ test('purchase reaction countdown blocks replacements and Stop aborts it', async
 	const controller = new AbortController(); let full; let waiting; let finishDelay;
 	const reachedFull = new Promise(resolve => { full = resolve; });
 	const reachedDelay = new Promise(resolve => { waiting = resolve; });
-	const timing = { ...defaultSellTiming, actionMs: 0, actionJitterMs: 0, listingMs: 0, listingJitterMs: 0, purchaseMs: 5000, purchaseJitterMs: 0 };
+	const timing = { ...defaultSellTiming, actionMs: 0, actionJitterMs: 0, hotbarMs: 0, hotbarJitterMs: 0, listingMs: 0, listingJitterMs: 0, purchaseMs: 5000, purchaseJitterMs: 0 };
 	const running = runAutoSell({ remote: game.remote, target: stack, price: 45000, timing, signal: controller.signal,
 		onProgress(value) { if (value.phase === 'full') full(); if (value.countdown?.kind === 'purchase') { assert.ok(value.countdown.durationMs >= 4900); waiting(); } },
 		sleep(ms, signal) { return new Promise((resolve, reject) => { finishDelay = resolve; signal.addEventListener('abort', () => reject(signal.reason), { once: true }); }); }
@@ -305,11 +324,11 @@ test('purchase reaction countdown blocks replacements and Stop aborts it', async
 	assert.equal(game.calls.filter(call => call.action === 'command').length, 1);
 });
 
-test('opening and closing inventory use the menu delay independently of item moves', async () => {
+test('container inspection and closing use separate delays from item moves', async () => {
 	const game = simulation([9]);
-	const timing = { ...defaultSellTiming, menuMs: 800, menuJitterMs: 0, actionMs: 20, actionJitterMs: 0, listingMs: 40, listingJitterMs: 0 };
+	const timing = { ...defaultSellTiming, containerMs: 800, containerJitterMs: 0, closeMs: 30, closeJitterMs: 0, commandMs: 40, commandJitterMs: 0, actionMs: 20, actionJitterMs: 0, hotbarMs: 20, hotbarJitterMs: 0, listingMs: 40, listingJitterMs: 0 };
 	await runAutoSell({ remote: game.remote, target: stack, price: 45000, sleep: game.sleep, timing });
-	assert.deepEqual(game.delays, [800, 20, 800, 20, 40]);
+	assert.deepEqual(game.delays, [800, 20, 30, 20, 40, 40]);
 });
 
 test('partial stacks combine into full listings and preserve the remainder', async () => {

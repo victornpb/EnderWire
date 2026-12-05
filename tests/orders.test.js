@@ -166,6 +166,28 @@ test('collection retries a cursor-guard rejection after filling the hotbar', asy
 	assert.equal(game.state.screen.carried.count, 0);
 });
 
+test('collection retries placement once the rejected cursor stack reappears', async () => {
+	const game = setup();
+	const action = game.remote.action;
+	let rejected = false;
+	game.remote.action = (state, name, fields) => {
+		if (!rejected && state.screen.title === 'Orders -> Collect Items' && name === 'container-input' &&
+			state.screen.slots[fields.clicks[0].slot]?.playerInventory) {
+			rejected = true;
+			const carried = game.state.screen.carried;
+			game.state.screen.carried = { count: 0 };
+			game.publish();
+			setImmediate(() => { game.state.screen.carried = carried; game.publish(); });
+			throw new Error('Precondition failed: ["screen","carried","count"]');
+		}
+		return action(state, name, fields);
+	};
+	const result = await runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', sleep: game.sleep });
+	assert.equal(rejected, true);
+	assert.equal(result.collected, 128);
+	assert.equal(game.state.screen.carried.count, 0);
+});
+
 test('Stop interrupts collection while carrying an item and Resume returns it before continuing', async () => {
 	const game = setup(); const controller = new AbortController();
 	const stopped = runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', signal: controller.signal, sleep(ms, signal) { if (game.state.screen.carried.count) controller.abort(); signal?.throwIfAborted(); } });
@@ -193,7 +215,7 @@ test('Orders SDK pushes collection progress, excludes Sell and restores status o
 	t.after(async () => { remote.close(); await server.dispatch('stop', {}); await server.orders.settled(); server.closeSockets(); server.closeAllConnections(); server.close(); });
 	let pushed;
 	await remote.connect({ onOrders(value) { pushed = value; } });
-	const timing = { ...defaultSellTiming, menuMs: 10, menuJitterMs: 0, actionMs: 0, actionJitterMs: 0 };
+	const timing = { ...defaultSellTiming, containerMs: 10, containerJitterMs: 0, navigationMs: 0, navigationJitterMs: 0, closeMs: 0, closeJitterMs: 0, commandMs: 10, commandJitterMs: 0, actionMs: 0, actionJitterMs: 0, hotbarMs: 0, hotbarJitterMs: 0 };
 	const start = await remote.collectOrders({ itemId: target.itemId, name: target.name, tooltip: target.tooltip }, timing);
 	assert.equal(start.running, true);
 	const conflict = await server.dispatch('sell-start', { id: randomUUID() });

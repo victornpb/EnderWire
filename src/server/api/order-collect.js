@@ -2,7 +2,7 @@ import { orderMenus, deliveredOrder, orderPageKey } from '../shared/orders.js';
 import { sameAuctionItem, isAuctionValueLine } from '../shared/auction.js';
 import { expectValue } from '../shared/bridge.js';
 
-export async function collectOrders({ target, read, dispatch, waitFor, onProgress, signal, paceAction, returnForSale = false, slotLimit = 0 }) {
+export async function collectOrders({ target, read, dispatch, waitFor, onProgress, signal, paceAction, paceContainer, returnForSale = false, slotLimit = 0 }) {
 	let collected = 0;
 	let filledSlots = 0;
 	const initial = await read();
@@ -19,7 +19,7 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 	}
 	async function press(state, item, extraGuards = []) {
 		if (!item) throw new Error('The expected order menu button is unavailable');
-		await dispatch('container-input', { expect: [...guards(state, item), ...extraGuards], clicks: [{ slot: item.slot, input: 'PICKUP', button: 0 }] }, 'menu');
+		await dispatch('container-input', { expect: [...guards(state, item), ...extraGuards], clicks: [{ slot: item.slot, input: 'PICKUP', button: 0 }] }, 'navigation');
 	}
 	async function menu(title) {
 		return (await waitFor(state => state.screen.interactive && state.screen.title === title, undefined, 'Order menu did not open: ' + title)).state;
@@ -31,7 +31,9 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 		const unchanged = screen => screen.interactive && screen.title === sourceTitle && screen.generation === generation;
 		await press(state, item);
 		try {
-			return await menu(title);
+			const openedState = await menu(title);
+			await paceContainer();
+			return openedState;
 		} catch (error) {
 			if (error.message !== timeout) throw error;
 			signal?.throwIfAborted();
@@ -41,7 +43,9 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 			const button = latest.screen.slots[item.slot];
 			if (!unchanged(latest.screen) || latest.screen.carried.count || button?.fingerprint !== item.fingerprint) throw error;
 			await press(latest, item, [expectValue(['screen', 'slots', item.slot, 'fingerprint'], item.fingerprint)]);
-			return menu(title);
+			const openedState = await menu(title);
+			await paceContainer();
+			return openedState;
 		}
 	}
 	async function openOwn() {
@@ -50,10 +54,13 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 		if (state.screen.interactive) await close(state);
 		else if (state.paused) await dispatch('resume-game');
 		progress('orders-opening');
-		await dispatch('command', { text: 'order' }, 'menu');
+		await dispatch('command', { text: 'order' }, 'command');
 		state = (await waitFor(next => next.screen.interactive && orderMenus.market.test(next.screen.title), undefined, 'The Orders menu did not open')).state;
+		await paceContainer();
 		await press(state, state.screen.slots.find(item => !item.playerInventory && item.name === 'Your Orders' && item.itemId === 'minecraft:chest'));
-		return menu(orderMenus.own);
+		state = await menu(orderMenus.own);
+		await paceContainer();
+		return state;
 	}
 	async function nextPage(state) {
 		const next = state.screen.slots.find(item => !item.playerInventory && item.name === 'Next page' && item.itemId === 'minecraft:arrow');
@@ -62,10 +69,12 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 		await press(state, next);
 		const timeout = 'The order next-page button did not change the page';
 		try {
-			return (await waitFor(nextState => {
+			const nextState = (await waitFor(nextState => {
 				if (!nextState.screen.interactive || nextState.screen.title !== title) throw new Error('Unexpected order page opened');
 				return nextState.screen.generation !== generation || orderPageKey(nextState.screen) !== before;
 			}, undefined, timeout)).state;
+			await paceContainer();
+			return nextState;
 		} catch (error) {
 			if (error.message === timeout) return null;
 			throw error;
@@ -161,7 +170,27 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 			const cursor = state.screen.carried;
 			const expect = [expectValue(['screen', 'generation'], state.screen.generation), expectValue(['screen', 'title'], orderMenus.collect), expectValue(['inventory', destination.index, 'count'], 0), expectValue(['screen', 'carried', 'count'], cursor.count), expectValue(['screen', 'carried', 'itemId'], cursor.itemId), expectValue(['screen', 'carried', 'name'], cursor.name)];
 			for (let index = 0; index < cursor.tooltip.length; index++) if (!isAuctionValueLine(cursor.tooltip[index])) expect.push(expectValue(['screen', 'carried', 'tooltip', index], cursor.tooltip[index]));
-			await dispatch('container-input', { expect, clicks: [{ slot: slot.slot, input: 'PICKUP', button: 0 }] });
+			const placement = { expect, clicks: [{ slot: slot.slot, input: 'PICKUP', button: 0 }] };
+			const { sequence, screen: { generation } } = state;
+			const pickedSourceFingerprint = state.screen.slots[source.slot]?.fingerprint;
+			try {
+				await dispatch('container-input', placement);
+			} catch (error) {
+				if (pickupRefreshed || error.message !== 'Precondition failed: ["screen","carried","count"]') throw error;
+				// The guard rejected the click. Only continue after observing where the stack settled.
+				pickupRefreshed = true;
+				const { result } = await waitFor(next => {
+					const { screen } = next;
+					if (!screen.interactive || screen.generation !== generation || screen.title !== orderMenus.collect) throw error;
+					if (next.sequence <= sequence || next.inventory[destination.index].count) return false;
+					if (screen.carried.count === source.count && sameAuctionItem(screen.carried, source)) return 'carried';
+					if (!screen.carried.count && pickedSourceFingerprint !== source.fingerprint &&
+						screen.slots[source.slot]?.fingerprint === source.fingerprint) return 'returned';
+					return false;
+				}, undefined, 'The order stack did not settle after the placement was rejected');
+				if (result === 'returned') continue;
+				await dispatch('container-input', placement);
+			}
 			state = (await waitFor(next => !next.screen.carried.count && next.inventory[destination.index].count === source.count && sameAuctionItem(next.inventory[destination.index], source), undefined, 'Order item placement did not complete')).state;
 			collected += source.count;
 			filledSlots++;

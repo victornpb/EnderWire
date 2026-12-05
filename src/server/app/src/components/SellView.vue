@@ -28,7 +28,7 @@
 							</div>
 							<footer class="auction-footer sell-status">
 								<div class="sell-phase" role="status" :tabindex="run.phase === 'error' ? 0 : undefined">
-									<strong v-if="run.running && run.countdown?.kind === 'purchase'">Purchase received. Waiting to relist.</strong>
+									<strong v-if="run.running && run.countdown?.kind === 'purchase'">Waiting for relist cooldown.</strong>
 									<strong v-else-if="run.refreshingAuction && !run.running">Checking Your Items</strong>
 									<strong v-else-if="run.auctionError" class="error">{{ run.auctionError }}</strong>
 									<strong v-else-if="run.phase.startsWith('orders-')">Collecting delivered orders</strong>
@@ -93,14 +93,12 @@
 							<footer class="auction-footer">
 								<div class="auction-summary">
 									<button v-if="auctionRows.length" type="button" class="text-button auction-counts" popovertarget="sell-tracked-listings" aria-label="Show tracked listings">
-										<span class="auction-primary-counts"><span><strong class="auction-listed-count">{{ auction.listed }}</strong> listed</span><span><strong class="auction-available-count">{{ auction.free }}</strong> available</span></span>
+										<span class="auction-primary-counts"><span><strong class="auction-listed-count">{{ auction.listed }}</strong> listed</span><span v-if="auction.uncertain" class="auction-uncertain"><strong>{{ auction.uncertain }}</strong> sold</span><span><strong class="auction-available-count">{{ allocatedFreeSlots }}</strong> available</span></span>
 										<span class="auction-allocation muted">{{ allocated }} / {{ config.settings.total }} slots allocated</span>
-										<span v-if="auction.uncertain" class="auction-uncertain"><strong>{{ auction.uncertain }}</strong> sold (awaiting check)</span>
 									</button>
 									<div v-else-if="auction" class="auction-counts">
-										<span class="auction-primary-counts"><span><strong class="auction-listed-count">{{ auction.listed }}</strong> listed</span><span><strong class="auction-available-count">{{ auction.free }}</strong> available</span></span>
+										<span class="auction-primary-counts"><span><strong class="auction-listed-count">{{ auction.listed }}</strong> listed</span><span v-if="auction.uncertain" class="auction-uncertain"><strong>{{ auction.uncertain }}</strong> sold</span><span><strong class="auction-available-count">{{ allocatedFreeSlots }}</strong> available</span></span>
 										<span class="auction-allocation muted">{{ allocated }} / {{ config.settings.total }} slots allocated</span>
-										<span v-if="auction.uncertain" class="auction-uncertain"><strong>{{ auction.uncertain }}</strong> sold (awaiting check)</span>
 									</div>
 								</div>
 								<button type="button" class="text-button auction-refresh" aria-label="Refresh auction slots" :title="typeof run.refreshingAuction === 'boolean' ? 'Refresh auction slots' : 'Refresh requires the updated server'" :aria-busy="run.refreshingAuction || run.phase === 'checking-auction'" :disabled="!canRefresh" @click="$emit('refresh-auction')"><UiIcon name="refresh" /></button>
@@ -417,7 +415,7 @@ const maxEditorSlots = computed(() => editor.enabled ? slotLimit.value : props.c
 const editorSlots = computed(() => Number.isInteger(editor.slots) && editor.slots >= 1 && editor.slots <= maxEditorSlots.value ? editor.slots : 1);
 const backpack = computed(() => props.state.inventory.filter(item => item.index >= 9 && item.index < 36));
 const hotbar = computed(() => props.state.inventory.filter(item => item.index < 9));
-const inventoryOpen = computed(() => Boolean(props.state.screen?.interactive && props.state.screen.inventory));
+const inventoryOpen = computed(() => Boolean(props.state.screen?.interactive));
 const container = computed(() => {
 	const screen = props.state.screen;
 	return screen?.interactive && !screen.inventory ? screen : null;

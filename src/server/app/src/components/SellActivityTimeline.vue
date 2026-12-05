@@ -19,8 +19,8 @@
 					<template v-else-if="event.name">Collect {{ event.name }}</template>
 					<template v-else>Collect delivered orders</template>
 				</span>
-				<span v-else-if="event.kind === 'wait-slot'">Wait for an auction slot</span>
-				<span v-else-if="event.kind === 'relist-delay'">Wait to relist</span>
+				<span v-else-if="event.kind === 'wait-slot'">Wait for auction slots</span>
+				<span v-else-if="event.kind === 'relist-delay'">Wait for relist cooldown</span>
 				<template v-else-if="event.kind === 'purchase'">
 					<span v-if="event.count > 1">{{ event.count }} purchases received</span>
 					<span v-else>Purchase received</span>

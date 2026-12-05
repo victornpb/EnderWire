@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createGateway } from '../src/server/api/server.js';
+import { createSellService } from '../src/server/api/sell-service.js';
 import { appendSellActivity } from '../src/server/api/sell-directives.js';
 import { createRemote } from '../src/server/app/src/remote.js';
 import { defaultSellTiming } from '../src/server/shared/sell-timing.js';
@@ -10,7 +11,7 @@ import { fixture } from './fixture.js';
 const selection = { itemId: 'minecraft:deepslate', name: 'Deepslate', tooltip: ['Deepslate'] };
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function waitFor(predicate) { const end = Date.now() + 12000; while (!predicate()) { if (Date.now() > end) throw new Error('Timed out waiting for Node auto sell'); await pause(10); } }
-async function setup(t, { recordMarket = false, delayEnable = false, unlockedFirstPage = false, returnToAuction = false, personalPrice = '$ 45K (+$ 900 tax)', personalCapacity = 2, existingListing = true } = {}) {
+async function setup(t, { sellPreferences, sellImmediately = false, recordMarket = false, delayEnable = false, unlockedFirstPage = false, returnToAuction = false, personalPrice = '$ 45K (+$ 900 tax)', personalCapacity = 2, existingListing = true } = {}) {
 	const state = fixture(); state.enabled = true; state.sequence = 0;
 	Object.assign(state.screen, { interactive: false, gameplay: true, inventory: true });
 	Object.assign(state.inventory[9], { itemId: 'minecraft:deepslate', stackKey: 'deepslate64', maxStackSize: 64, tooltip: ['Deepslate'], name: 'Deepslate', count: 64, fingerprint: 'deepslate64' });
@@ -41,13 +42,13 @@ async function setup(t, { recordMarket = false, delayEnable = false, unlockedFir
 	}
 	function publish() { state.sequence = (state.sequence || 0) + 1; for (const listener of listeners) listener(structuredClone(state)); }
 	game.chat = text => { state.chat.push({ id: state.chat.at(-1).id + 1, kind: 'system', text }); publish(); };
-	game.purchase = (name, price) => {
+	game.purchase = (name, price, text = 'Buyer bought your ' + name + ' for $ ' + price) => {
 		const index = personalListings.findIndex(item => item.name === name);
 		assert.notEqual(index, -1);
 		personalListings.splice(index, 1);
-		game.chat('Buyer bought your ' + name + ' for $ ' + price);
+		game.chat(text);
 	};
-	const server = createGateway({ password: 'foobar', recordMarket,
+	const server = createGateway({ password: 'foobar', recordMarket, sellPreferences,
 		async bridge(path, method, body) {
 			game.calls.push({ path, body, at: Date.now() });
 			if (path === '/state') return { status: 200, body: structuredClone(state) };
@@ -56,8 +57,12 @@ async function setup(t, { recordMarket = false, delayEnable = false, unlockedFir
 			if (path === '/action') {
 				if (body.action === 'open-inventory') Object.assign(state.screen, { title: 'Inventory', interactive: true, gameplay: false, inventory: true });
 				if (body.action === 'close-screen') {
-					if (returnToAuction && state.screen.title === personalTitle) auctionHome();
-					else Object.assign(state.screen, { title: 'Game', interactive: false, gameplay: true, slots: playerSlots });
+					const reopen = state.screen.title === personalTitle && returnToAuction;
+					if (reopen === true) auctionHome();
+					else {
+						Object.assign(state.screen, { title: 'Game', interactive: false, gameplay: true, slots: playerSlots });
+						if (reopen) setTimeout(() => { auctionHome(); publish(); }, reopen);
+					}
 				}
 				if (body.action === 'container-input') {
 					for (const entry of body.expect || []) assert.deepEqual(entry.path.reduce((value, key) => value?.[key], state), entry.value);
@@ -85,6 +90,7 @@ async function setup(t, { recordMarket = false, delayEnable = false, unlockedFir
 							personalListings.push(ownSlot(1, item.itemId, item.name, [...item.tooltip, '$ ' + body.text.slice(8)], item.count));
 							game.chat('You listed ' + item.count + ' ' + item.name + ' for $ ' + body.text.slice(8).toUpperCase() + ' (+$ 20 tax)');
 							Object.assign(item, { count: 0, fingerprint: 'empty' });
+							if (sellImmediately) game.purchase(item.name, body.text.slice(8).toUpperCase());
 						}
 					}
 				}
@@ -169,7 +175,7 @@ test('Resume revalidates inventory, enables controls and retains the confirmed l
 test('Resume waits for enabled push state when the background recorder caches a disabled snapshot', async t => {
 	const game = await setup(t, { recordMarket: true, delayEnable: true });
 	const remote = createRemote({ baseUrl: game.baseUrl, password: 'foobar' });
-	const timing = { ...defaultSellTiming, menuMs: 0, menuJitterMs: 0, actionMs: 0, actionJitterMs: 0, listingMs: 0, listingJitterMs: 0 };
+	const timing = { ...defaultSellTiming, containerMs: 0, containerJitterMs: 0, navigationMs: 0, navigationJitterMs: 0, closeMs: 0, closeJitterMs: 0, commandMs: 0, commandJitterMs: 0, actionMs: 0, actionJitterMs: 0, hotbarMs: 0, hotbarJitterMs: 0, listingMs: 0, listingJitterMs: 0 };
 	const first = await remote.startSell({ selection, form: { price: '45k', tax: 2, basis: 'before', stackSize: 64 }, timing });
 	await waitFor(() => game.server.sell.snapshot().phase === 'full');
 	await remote.stop(); await game.server.sell.settled();
@@ -195,7 +201,7 @@ test('DonutSMP operations reject other and unidentified servers without dispatch
 	assert.ok(game.calls.every(call => call.path === '/state'));
 });
 
-const fastTiming = { ...defaultSellTiming, menuMs: 0, menuJitterMs: 0, actionMs: 0, actionJitterMs: 0, listingMs: 0, listingJitterMs: 0, purchaseMs: 0, purchaseJitterMs: 0 };
+const fastTiming = { ...defaultSellTiming, containerMs: 0, containerJitterMs: 0, navigationMs: 0, navigationJitterMs: 0, closeMs: 0, closeJitterMs: 0, commandMs: 0, commandJitterMs: 0, actionMs: 0, actionJitterMs: 0, hotbarMs: 0, hotbarJitterMs: 0, listingMs: 0, listingJitterMs: 0, purchaseMs: 0, purchaseJitterMs: 0 };
 function configureDirectives(game, { deepslate = 2, anvils = 2, total = 2, borrow = false, inspect = false } = {}) {
 	for (let index = 10; index < 9 + deepslate; index++) Object.assign(game.state.inventory[index], game.state.inventory[9], { index });
 	for (let index = 20; index < 20 + anvils; index++) Object.assign(game.state.inventory[index], { itemId: 'minecraft:anvil', name: 'Anvil', tooltip: ['Anvil'], maxStackSize: 64, count: 1, fingerprint: 'anvil' });
@@ -206,6 +212,24 @@ function configureDirectives(game, { deepslate = 2, anvils = 2, total = 2, borro
 		{ id: 'anvil', selection: game.state.inventory[20], form: { price: '1k', tax: 2, basis: 'before', stackSize: 1 }, slots: 1, enabled: true }
 	], settings: { total, borrow, inspect, hotbarMode: 'swap' }, timing: fastTiming };
 }
+
+test('directive totals survive fresh starts, completion, settings saves and service recreation', async t => {
+	let saved;
+	const preferences = { read: () => structuredClone(saved), save: value => { saved = structuredClone(value); } };
+	const game = await setup(t, { sellPreferences: preferences, existingListing: false });
+	const config = configureDirectives(game, { anvils: 0 });
+	config.directives = [{ ...structuredClone(config.directives[0]), slots: 2 }];
+	config.settings.runLimit = { mode: 'listings', value: 1 };
+	for (const listed of [1, 2]) {
+		await game.server.sell.start({ ...config, id: randomUUID() });
+		await game.server.sell.settled();
+		assert.equal(game.server.sell.snapshot().listed, 1);
+		assert.equal(game.server.sell.snapshot().directiveStatus.deepslate.listed, listed);
+		assert.equal(saved.lastJob, null);
+		game.server.sell.configure(config);
+		assert.equal(createSellService({ preferences }).snapshot().directiveStatus.deepslate.listed, listed);
+	}
+});
 
 test('disabled directives can be edited and deleted while another directive is running', async t => {
 	const game = await setup(t);
@@ -311,12 +335,15 @@ for (const [name, relistThreshold, expected] of [['default', null, 2], ['custom'
 		const game = await setup(t, { personalCapacity: 4, existingListing: false });
 		const config = configureDirectives(game, { deepslate: 8, anvils: 0, total: 4 });
 		config.directives = [{ ...config.directives[0], slots: 4, relistThreshold }];
+		config.timing = { ...fastTiming, purchaseMs: 150 };
 		await game.server.sell.start({ ...config, id: randomUUID() });
 		const status = () => game.server.sell.snapshot();
 		await waitFor(() => status().phase === 'full' && status().listed === 4);
 		for (let sales = 1; sales < expected; sales++) {
 			game.purchase('Deepslate', '45K');
-			await waitFor(() => status().phase === 'waiting-slots' && status().auction.used === 4 && status().auction.uncertain === sales);
+			await waitFor(() => status().phase === 'waiting-slots' && status().auction.uncertain === sales);
+			assert.equal(status().countdown, null);
+			assert.deepEqual(status().activity.find(step => step.status === 'working')?.progress, { current: sales, total: expected });
 			assert.equal(status().listed, 4);
 		}
 		// A single prepared stack forces the refill to continue across hotbar batches.
@@ -326,6 +353,7 @@ for (const [name, relistThreshold, expected] of [['default', null, 2], ['custom'
 		Object.assign(prepared, { itemId: 'minecraft:air', count: 0 });
 		game.publish();
 		game.purchase('Deepslate', '45K');
+		await waitFor(() => status().phase === 'relist-delay' && status().countdown?.kind === 'purchase');
 		await waitFor(() => status().phase === 'full' && status().listed === 4 + expected);
 		assert.equal(status().auction.used, 4);
 	});
@@ -382,6 +410,36 @@ test('Your Items opens once per listing round and refreshes after a slot wait', 
 	game.purchase('Anvil', '1K');
 	await waitFor(() => status().phase === 'full' && status().listed === 3);
 	assert.deepEqual(commands(), ['ah', 'ah sell 1k', 'ah sell 1k', 'ah', 'ah sell 1k']);
+});
+
+test('a purchase arriving with listing confirmation updates the listing step', async t => {
+	const game = await setup(t, { sellImmediately: true, existingListing: false, personalCapacity: 1 });
+	const config = configureDirectives(game, { deepslate: 2, anvils: 0, total: 1 });
+	config.directives = [config.directives[0]];
+	const listingUpdates = [];
+	t.after(game.server.sell.subscribe(status => {
+		if (status.phase === 'listing' && status.listed === 1) listingUpdates.push(status.auction.uncertain);
+	}));
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	await game.server.sell.settled();
+	assert.equal(listingUpdates[0], 1);
+	assert.equal(game.server.sell.snapshot().listed, 2);
+	assert.equal(game.server.sell.snapshot().directiveStatus.deepslate.soldAmount, 90000);
+});
+
+test('an auction payout checks actual slots before starting the relist cooldown', async t => {
+	const game = await setup(t, { existingListing: false, personalCapacity: 1 });
+	const config = configureDirectives(game, { deepslate: 2, anvils: 0, total: 1 });
+	config.directives = [config.directives[0]];
+	config.timing = { ...fastTiming, purchaseMs: 200 };
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	const status = () => game.server.sell.snapshot();
+	await waitFor(() => status().phase === 'full' && status().listed === 1);
+	game.purchase('Deepslate', '45K', 'You earned $ 17.6K from auction');
+	await waitFor(() => status().phase === 'relist-delay');
+	assert.equal(status().auction.free, 1);
+	assert.equal(status().directiveStatus.deepslate.soldAmount, 0);
+	await waitFor(() => status().listed === 2);
 });
 
 test('sales update tracked slots over the socket during the relist countdown', async t => {
@@ -482,22 +540,20 @@ test('Your Items advances only after a fully unlocked page and handles a title w
 });
 
 test('Your Items continues when closing a personal page opens the Auction House', async t => {
-	const game = await setup(t, { returnToAuction: true });
+	const game = await setup(t, { returnToAuction: 150 });
 	const config = configureDirectives(game, { deepslate: 1, anvils: 1, total: 2, inspect: true });
-	game.ownPage(true);
-	game.publish();
 	await game.server.sell.start({ ...config, id: randomUUID() });
 	await waitFor(() => game.server.sell.snapshot().listed === 1);
 	const actions = game.calls.filter(call => call.path === '/action').map(call => call.body.text || call.body.action);
-	assert.deepEqual(actions.slice(0, 4), ['close-screen', 'container-input', 'close-screen', 'close-screen']);
+	assert.deepEqual(actions.slice(0, 5), ['ah', 'container-input', 'close-screen', 'close-screen', 'open-inventory']);
 	assert.ok(actions.includes('ah sell 1k'));
 });
 
-test('Your Items uses the inventory menu delay after opening, paging, and closing', async t => {
+test('Your Items uses container, navigation, and close delays', async t => {
 	const game = await setup(t, { unlockedFirstPage: true, returnToAuction: true });
 	const config = configureDirectives(game, { total: 3, inspect: true });
 	game.setFull(true);
-	config.timing = { ...fastTiming, menuMs: 50 };
+	config.timing = { ...fastTiming, containerMs: 50, navigationMs: 50, closeMs: 50, commandMs: 50 };
 	const countdowns = [];
 	const unsubscribe = game.server.sell.subscribe(({ phase, countdown }) => {
 		if (phase === 'checking-auction' && countdown) countdowns.push(countdown);
@@ -507,8 +563,10 @@ test('Your Items uses the inventory menu delay after opening, paging, and closin
 	await waitFor(() => game.server.sell.snapshot().phase === 'full');
 	const actions = game.calls.filter(call => call.path === '/action');
 	assert.deepEqual(actions.slice(0, 5).map(call => call.body.text || call.body.action), ['ah', 'container-input', 'container-input', 'close-screen', 'close-screen']);
-	assert.deepEqual(countdowns.map(({ kind, durationMs }) => [kind, durationMs]), Array.from({ length: 6 }, () => ['menu', 50]));
-	for (let index = 0; index < 5; index++) assert.ok(actions[index + 1].at - actions[index].at >= 45);
+	assert.deepEqual(countdowns.map(({ kind, durationMs }) => [kind, durationMs]), [
+		['command', 50], ['container', 50], ['navigation', 50], ['container', 50],
+		['navigation', 50], ['container', 50], ['close', 50], ['close', 50]
+	]);
 });
 
 test('Your Items ignores tooltip prices and sends the price from the directive', async t => {

@@ -3,7 +3,11 @@
 		<div class="buy-header">
 			<div class="buy-title-row" :class="{ 'sr-only': page !== null }">
 				<h1 id="buy-title">Buy Auction</h1>
-				<p class="buy-subtitle">Search live DonutSMP auction listings</p>
+				<div v-if="page === null" class="search-actions">
+					<button class="buy-btn buy-btn-ghost search-shortcut" type="button" @click="showSavedSearches('bookmarks')"><UiIcon name="bookmark" /><span>Bookmarks</span></button>
+					<button v-if="!searchHistory.entries.length" class="buy-btn buy-btn-ghost search-shortcut" type="button" @click="showSavedSearches('recent')"><UiIcon name="history" /><span>Recent searches</span></button>
+					<button v-if="activeFilters" class="buy-btn buy-btn-ghost filter-clear" type="button" title="Clear filters" @click="clearFilters">Clear</button>
+				</div>
 			</div>
 			<form class="buy-search" @submit.prevent="submitSearch">
 				<div class="search-field">
@@ -12,12 +16,10 @@
 					<input id="buy-item-query" v-model="filters.query" type="search" maxlength="80" placeholder="Search DonutSMP auction..." required>
 					<button class="buy-btn buy-btn-primary search-submit" :disabled="!enabled || !filters.query.trim()">Search</button>
 				</div>
-				<div class="search-actions">
+				<div v-if="page !== null" class="search-actions">
 					<button class="buy-btn buy-btn-ghost search-shortcut" type="button" @click="showSavedSearches('bookmarks')"><UiIcon name="bookmark" /><span>Bookmarks</span></button>
-					<button v-if="page === null && !searchHistory.entries.length" class="buy-btn buy-btn-ghost search-shortcut" type="button" @click="showSavedSearches('recent')"><UiIcon name="history" /><span>Recent searches</span></button>
-					<button v-if="page !== null" class="buy-btn buy-btn-ghost search-shortcut" type="button" aria-label="Show all recent searches" title="Recent searches" @click="showSavedSearches('recent')"><UiIcon name="history" /><span>Recent</span></button>
-					<button v-if="page === null && activeFilters" class="buy-btn buy-btn-ghost filter-clear" type="button" title="Clear filters" @click="clearFilters">Clear</button>
-					<button v-if="page !== null" class="buy-btn buy-btn-danger close-auction" type="button" :disabled="!enabled" @click="closeAuction"><UiIcon name="close" /><span>Close auction</span></button>
+					<button class="buy-btn buy-btn-ghost search-shortcut" type="button" aria-label="Show all recent searches" title="Recent searches" @click="showSavedSearches('recent')"><UiIcon name="history" /><span>Recent</span></button>
+					<button class="buy-btn buy-btn-danger close-auction" type="button" :disabled="!enabled" @click="closeAuction"><UiIcon name="close" /><span>Close auction</span></button>
 				</div>
 			</form>
 			<p v-if="page === null && !savedSearchGroups.length" class="buy-empty">Search for an item to open the live auction.</p>
@@ -990,19 +992,20 @@ const visibleColumns = computed(() => {
 }
 .buy-title-row {
 	display: flex;
-	align-items: baseline;
+	align-items: center;
 	justify-content: space-between;
 	flex-wrap: wrap;
-	gap: 4px 12px;
+	gap: 6px 12px;
 }
 .buy-title-row h1 {
 	font-size: 18px;
 	color: var(--white);
 	letter-spacing: .01em;
 }
-.buy-subtitle {
-	font-size: var(--market-label-size);
-	color: var(--muted);
+.buy-title-row .buy-btn {
+	min-height: 28px;
+	padding: 3px 9px;
+	font-size: 11.5px;
 }
 
 .buy-search {
@@ -1170,13 +1173,13 @@ const visibleColumns = computed(() => {
 .saved-suggestions {
 	display: grid;
 	justify-self: center;
-	gap: 18px;
+	gap: 16px;
 	width: min(100%, 660px);
 	font-size: var(--market-label-size);
 }
 .saved-group {
 	display: grid;
-	gap: 8px;
+	gap: 7px;
 	min-width: 0;
 }
 .saved-heading {
@@ -1185,23 +1188,23 @@ const visibleColumns = computed(() => {
 	justify-content: space-between;
 	gap: 8px;
 	padding-bottom: 5px;
-	border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
 }
 .saved-heading h2 {
 	margin: 0;
-	color: var(--muted);
-	font-size: 11.5px;
-	letter-spacing: .04em;
+	color: color-mix(in srgb, var(--muted) 82%, transparent);
+	font-size: 10.5px;
+	letter-spacing: .06em;
 	text-transform: uppercase;
 }
 .saved-more {
-	min-height: 24px;
+	min-height: 22px;
 	padding: 0 6px;
-	color: var(--accent);
-	font-size: 11.5px;
-	border-radius: 2px;
+	color: color-mix(in srgb, var(--accent) 85%, var(--muted));
+	font-size: 11px;
+	border-radius: 3px;
 }
-.saved-more:hover { background: var(--market-hover); }
+.saved-more:hover { background: var(--market-hover); color: var(--accent); }
 
 /* Saved Searches Dialog */
 .saved-dialog {
@@ -1948,7 +1951,8 @@ const visibleColumns = computed(() => {
 	.buy-title-row h1 { font-size: 16px; }
 	.buy-search { gap: 5px; }
 	.search-field { flex: 1 1 100%; }
-	.search-actions { width: 100%; flex-wrap: nowrap; gap: 4px; }
+	.buy-search .search-actions { width: 100%; flex-wrap: nowrap; gap: 4px; }
+	.buy-title-row .search-actions { flex-wrap: nowrap; gap: 4px; }
 	.search-actions .close-auction { margin-inline-start: auto; }
 	.buy-btn { min-height: 27px; padding: 2px 8px; font-size: 11px; }
 	.buy-bar { padding: 5px 7px; gap: 5px; }

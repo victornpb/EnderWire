@@ -1,11 +1,56 @@
 <template>
 	<main v-if="!ui.remote" class="login-screen">
-		<form class="game-panel login" @submit.prevent="connect()">
-			<h1>{{ appName }}</h1><p>{{ appTagline }}</p>
-			<label><input v-model="ui.guest" type="checkbox"> Guest access</label><label for="password">Password</label><input id="password" v-model="ui.password" type="password" autocomplete="current-password" :required="!ui.guest">
-			<button class="game-button" :disabled="ui.connecting"><span v-if="ui.connecting">Connecting...</span><span v-else>Connect to your client</span></button>
-			<p v-if="ui.loginError" class="error" role="alert">{{ ui.loginError }}</p>
-		</form>
+		<div class="login-shell">
+			<form class="login-card" @submit.prevent="connect()">
+				<div class="login-brand">
+					<div class="login-emblem" aria-hidden="true">
+						<span class="login-emblem-core"></span>
+					</div>
+					<div class="login-heading">
+						<h1>{{ appName }}</h1>
+						<p class="login-tagline">{{ appTagline }}</p>
+					</div>
+				</div>
+				<div class="login-role" role="group" aria-label="Access level">
+					<button type="button" class="login-role-btn" :class="{ active: !ui.guest }" :aria-pressed="!ui.guest" @click="setLoginRole(false)">
+						<UiIcon name="controls" />
+						<span>Owner</span>
+					</button>
+					<button type="button" class="login-role-btn" :class="{ active: ui.guest }" :aria-pressed="ui.guest" @click="setLoginRole(true)">
+						<UiIcon name="users" />
+						<span>Guest</span>
+					</button>
+				</div>
+				<p v-if="ui.guest" class="login-role-note">Read-only view of inventory, chat, and market. Controls are disabled.</p>
+				<div class="login-field">
+					<div class="login-label-row">
+						<label for="password">Password</label>
+						<span v-if="ui.guest" class="login-optional">Optional if blank</span>
+					</div>
+					<div class="login-input-wrap">
+						<UiIcon name="lock" class="login-input-icon" />
+						<input id="password" v-model="ui.password" :type="ui.showPassword ? 'text' : 'password'" :placeholder="ui.guest ? 'Guest password' : 'Gateway password'" autocomplete="current-password" :required="!ui.guest">
+						<button type="button" class="login-reveal-btn" :aria-label="ui.showPassword ? 'Hide password' : 'Show password'" :title="ui.showPassword ? 'Hide password' : 'Show password'" :aria-pressed="ui.showPassword" @click="ui.showPassword = !ui.showPassword">
+							<UiIcon :name="ui.showPassword ? 'eye-off' : 'eye'" />
+						</button>
+					</div>
+				</div>
+				<p v-if="ui.loginError" class="login-error" role="alert">{{ ui.loginError }}</p>
+				<button class="login-submit" type="submit" :disabled="ui.connecting">
+					<span v-if="ui.connecting" class="login-spinner" aria-hidden="true"></span>
+					<span v-if="ui.connecting">Connecting...</span>
+					<template v-else>
+						<span>Connect to your client</span>
+						<UiIcon name="arrow" />
+					</template>
+				</button>
+			</form>
+			<footer class="login-footer">
+				<span>{{ appName }} v{{ appVersion }}</span>
+				<span class="login-footer-sep" aria-hidden="true">&middot;</span>
+				<span>{{ ui.guest ? 'Read-only session' : 'Local network gateway' }}</span>
+			</footer>
+		</div>
 	</main>
 	<main v-else class="app-shell" :class="{ 'dock-right': chatPosition === 'right', 'chat-collapsed': !dockExpanded, 'control-shell': ui.tab === 'control', 'landscape-control': landscapeControl }" :style="dockStyle">
 		<div class="app-body" :class="{ 'chat-page': ui.tab === 'chat', 'world-page': ui.tab === 'control' }">
@@ -132,7 +177,7 @@
 		<div v-if="ui.notice" class="message-bar" role="status"><span>{{ ui.notice }}</span><button class="text-button" @click="ui.notice = ''">Dismiss</button></div>
 		<div class="workspace" :class="{ 'with-sidebar': hasSidebar, 'board-workspace': boardView }">
 			<section class="main-view" :class="{ 'interaction-blocked': boardView && ui.mode !== 'inspect' && interactionBlock }" :data-tap-mode="boardView ? ui.mode : null">
-				<ControlView v-if="ui.tab === 'control' || ui.pip" ref="world-controls" :active="ui.tab === 'control'" :compact="compactControl" :orientation="ui.viewport.width > ui.viewport.height ? 'landscape' : 'portrait'" :pip="ui.pip && ui.state.protocolVersion >= 6" :pip-docked="pipDocked" :can-dock-pip="dockExpanded" @toggle-pip-dock="setPipFloating(!ui.pipFloating)" @open-streaming="openStreamingFromPip" @close-pip="setPip(false)" :remote="ui.remote" :state="ui.state" :guest="ui.guest" :enabled="canHoldInput" @error="ui.error = $event" @hotbar="selectHotbar" />
+				<ControlView v-if="ui.tab === 'control' || pipActive" ref="world-controls" :active="ui.tab === 'control'" :compact="compactControl" :orientation="ui.viewport.width > ui.viewport.height ? 'landscape' : 'portrait'" :pip="pipActive" :pip-docked="pipDocked" :can-dock-pip="dockExpanded" @toggle-pip-dock="setPipFloating(!ui.pipFloating)" @open-streaming="openControlFromPip" @close-pip="setPip(false)" :remote="ui.remote" :state="ui.state" :guest="ui.guest" :enabled="canHoldInput" @error="ui.error = $event" @hotbar="selectHotbar" />
 				<template v-if="ui.tab === 'donutsmp' && onDonutSmp">
 					<div class="subnav-bar">
 						<nav aria-label="DonutSMP views">
@@ -153,7 +198,7 @@
 						<template v-else><h1>Inventory</h1><button v-if="inventoryOpen" class="inv-btn" :disabled="!canHoldInput" @click="closeMenu"><UiIcon name="close" /><span>Close inventory</span></button><button v-else class="inv-btn inv-btn-positive" :disabled="!canAct" @click="act('open-inventory')"><UiIcon name="inventory" /><span>Open inventory</span></button></template>
 					</div>
 					<div class="feedback-slot" :class="{ 'auto-collapse': containerOpen || ui.mode === 'inspect' }">
-						<div class="interaction-feedback" :class="{ visible: onDonutSmp && auctionPage(ui.state.screen) !== null }" role="status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Auction page detected. View the listings as a table on DonutSMP.</span><button class="inv-btn inv-btn-sm inv-btn-accent" @click="openDonutTab('buy')">View as table</button></div>
+						<div class="interaction-feedback" :class="{ visible: onDonutSmp && auctionPage(ui.state.screen) !== null }" role="status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Auction page detected. View the listings as a table on DonutSMP.</span><div class="feedback-actions"><button class="inv-btn inv-btn-sm inv-btn-accent" type="button" @click="viewAuctionAsTable(false)">View as table</button><button v-if="!ui.autoSwitchAuctionBuy" class="inv-btn inv-btn-sm" type="button" @click="viewAuctionAsTable(true)">Always view as table</button></div></div>
 						<div class="interaction-feedback is-error" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'disconnected' }" role="status" aria-label="Inventory interaction status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Interaction unavailable: reconnect to the client first.</span></div>
 						<div class="interaction-feedback is-error" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'running' }" role="status" aria-label="Inventory interaction status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Interaction unavailable while an automated task is running.</span><button class="inv-btn inv-btn-sm inv-btn-danger" @click="stop">Stop</button></div>
 						<div class="interaction-feedback" :class="{ visible: ui.mode !== 'inspect' && interactionBlock === 'disabled' }" role="status" aria-label="Inventory interaction status"><span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>Controls are disabled. Enable controls to interact with items.</span><button class="inv-btn inv-btn-sm inv-btn-positive" :disabled="ui.busy" @click="enable">Enable controls</button></div>
@@ -241,6 +286,43 @@
 							</Teleport>
 						</div>
 					</div>
+					<div class="cp-card">
+						<div class="cp-card-header">
+							<h2>Containers</h2>
+						</div>
+						<div class="cp-card-body cp-settings-list">
+							<label class="cp-setting-row cp-toggle-row" for="cp-auto-switch-container">
+								<span class="cp-setting-info">
+									<span class="cp-setting-title">Auto-switch on Control</span>
+									<span class="cp-setting-desc">Switch to Inventory when a container opens on the Control page, and return when closed.</span>
+								</span>
+								<span class="cp-switch-wrap">
+									<input id="cp-auto-switch-container" class="cp-toggle-input" type="checkbox" :checked="ui.autoSwitchContainer" @change="setAutoSwitchContainer($event.target.checked)">
+									<span class="cp-switch" aria-hidden="true"></span>
+								</span>
+							</label>
+							<label class="cp-setting-row cp-toggle-row" for="cp-auto-switch-auction-buy">
+								<span class="cp-setting-info">
+									<span class="cp-setting-title">Auto-open Buy Auction for auction pages</span>
+									<span class="cp-setting-desc">When an auction page opens, switch straight to Buy Auction instead of Inventory and return when closed.</span>
+								</span>
+								<span class="cp-switch-wrap">
+									<input id="cp-auto-switch-auction-buy" class="cp-toggle-input" type="checkbox" :checked="ui.autoSwitchAuctionBuy" @change="setAutoSwitchAuctionBuy($event.target.checked)">
+									<span class="cp-switch" aria-hidden="true"></span>
+								</span>
+							</label>
+							<div class="cp-setting-row">
+								<span class="cp-setting-info">
+									<span class="cp-setting-title" id="cp-buy-confirm-label">Auction purchase confirmation</span>
+									<span class="cp-setting-desc">Choose whether clicking Buy on Auction opens a confirmation dialog or switches to Inventory.</span>
+								</span>
+								<div class="cp-segmented" role="group" aria-labelledby="cp-buy-confirm-label">
+									<button type="button" class="cp-seg-btn" :class="{ active: ui.buyConfirmMode === 'inventory' }" :aria-pressed="ui.buyConfirmMode === 'inventory'" @click="setBuyConfirmMode('inventory')">Inventory</button>
+									<button type="button" class="cp-seg-btn" :class="{ active: ui.buyConfirmMode === 'dialog' }" :aria-pressed="ui.buyConfirmMode === 'dialog'" @click="setBuyConfirmMode('dialog')">Dialog</button>
+								</div>
+							</div>
+						</div>
+					</div>
 					<SellTimingSettings :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
 				</section>
 			</section>
@@ -286,12 +368,38 @@
 		<div v-if="ui.tab !== 'chat' && !compactControl && !dockExpanded && ui.chatFilters.chat" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in ui.chatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>
 		<PlayerHud v-if="ui.state.player && ui.state.protocolVersion >= 7 && !ui.dock.hudCollapsed" :player="ui.state.player" :items="hotbar" :icons="icons" :offhand="offhand" :enabled="canHoldInput && ui.state.screen?.gameplay === true" :status-mode="hudStatusMode" @select="selectHotbar" />
 		<Teleport to="body"><div v-if="boardView && ui.mode === 'interact' && ui.state.screen?.carried.count" class="carried-cursor" :style="{ left: ui.pointerX + 'px', top: ui.pointerY + 'px' }"><img v-if="icons[ui.state.screen.carried.iconKey]" :src="icons[ui.state.screen.carried.iconKey]" alt=""><span>{{ ui.state.screen.carried.count }}</span></div></Teleport>
+		<dialog ref="buy-confirm-dialog" class="buy-confirm-dialog" aria-labelledby="buy-confirm-title" @cancel.prevent="cancelBuyConfirm">
+			<template v-if="buyConfirmDialogVisible">
+				<header class="buy-confirm-header">
+					<h2 id="buy-confirm-title">{{ containerTitle }}</h2>
+					<button class="inv-btn inv-btn-icon" type="button" aria-label="Close confirmation dialog" :disabled="!canHoldInput" @click="cancelBuyConfirm"><UiIcon name="close" /></button>
+				</header>
+				<div v-if="ui.buyConfirmDialog.listing" class="buy-confirm-summary">
+					<span v-if="icons[ui.buyConfirmDialog.listing.iconKey]" class="buy-confirm-icon"><img :src="icons[ui.buyConfirmDialog.listing.iconKey]" alt=""></span>
+					<div class="buy-confirm-meta">
+						<strong>{{ ui.buyConfirmDialog.listing.name }}</strong>
+						<span>Qty {{ ui.buyConfirmDialog.listing.quantity }} &middot; ${{ ui.buyConfirmDialog.listing.rawPrice }}</span>
+					</div>
+				</div>
+				<div class="buy-confirm-body">
+					<section class="game-panel board-panel buy-confirm-panel">
+						<SlotGrid v-if="containerSlots.length" :items="containerSlots" :icons="icons" label="Purchase confirmation slots" layout local-tooltip :tooltips="true" :disabled="!canAct" @select="clickBuyConfirmSlot" />
+					</section>
+					<p class="buy-confirm-hint">Click Confirm below or click any slot in the menu above.</p>
+				</div>
+				<footer class="buy-confirm-footer">
+					<button class="inv-btn inv-btn-sm buy-confirm-inv-btn" type="button" title="Open in Inventory tab" @click="openBuyConfirmInInventory"><UiIcon name="inventory" /><span>Inventory</span></button>
+					<button class="inv-btn" type="button" :disabled="!canHoldInput" @click="cancelBuyConfirm">Cancel</button>
+					<button v-if="buyConfirmSlot" class="inv-btn inv-btn-positive" type="button" :disabled="!canAct" @click="clickBuyConfirmSlot(buyConfirmSlot)">Confirm purchase</button>
+				</footer>
+			</template>
+		</dialog>
 		<div class="body-overlay"><div v-if="ui.state.screen?.carried.count && boardView" class="cursor-strip" role="status"><img v-if="icons[ui.state.screen.carried.iconKey]" :src="icons[ui.state.screen.carried.iconKey]" alt=""><strong>On cursor: {{ ui.state.screen.carried.name }} x{{ ui.state.screen.carried.count }}</strong><button class="inv-btn inv-btn-sm" type="button" :disabled="!canHoldInput" @click="closeMenu">Cancel / close (Esc)</button></div></div>
 	</main>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, markRaw, useTemplateRef, nextTick } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, markRaw, useTemplateRef, nextTick, watch } from 'vue';
 import SlotGrid from './components/SlotGrid.vue';
 import UiIcon from './components/UiIcon.vue';
 import ChatMessage from './components/ChatMessage.vue';
@@ -322,19 +430,30 @@ import { delay } from '../../shared/async.js';
 
 const appName = __APP_NAME__;
 const appTagline = __APP_TAGLINE__;
+const appVersion = __APP_VERSION__;
 document.title = appName;
 const worldControls = useTemplateRef('world-controls');
 const chatDock = useTemplateRef('chat-dock');
+const buyConfirmDialogEl = useTemplateRef('buy-confirm-dialog');
 const donutTabs = [{ id: 'buy', label: 'Buy Auction' }, { id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }, { id: 'market', label: 'Market' }];
 const tabs = [{ id: 'control', label: 'Control', icon: 'world' }, { id: 'inventory', label: 'Inventory' }, { id: 'chat', label: 'Chat' }, { id: 'donutsmp', label: 'DonutSMP' }, { id: 'control-panel', label: 'Control Panel', icon: 'settings' }];
 const modes = [{ id: 'interact', label: 'Interact' }, { id: 'inspect', label: 'Inspect' }, { id: 'left', label: 'Left click' }, { id: 'right', label: 'Right click' }, { id: 'quick-move', label: 'Shift click' }];
 const pipStateKey = `${__APP_SLUG_NAME__}:pip-open`;
 const pipDockKey = `${__APP_SLUG_NAME__}:pip-floating`;
+const autoSwitchContainerKey = `${__APP_SLUG_NAME__}:auto-switch-container`;
+const autoSwitchAuctionBuyKey = `${__APP_SLUG_NAME__}:auto-switch-auction-buy`;
+const buyConfirmModeKey = `${__APP_SLUG_NAME__}:buy-confirm-mode`;
 let savedPipState = false;
 let savedPipFloating = false;
+let savedAutoSwitchContainer = true;
+let savedAutoSwitchAuctionBuy = false;
+let savedBuyConfirmMode = 'inventory';
 try { savedPipState = localStorage.getItem(pipStateKey) === 'true'; } catch { }
 try { savedPipFloating = localStorage.getItem(pipDockKey) === 'true'; } catch { }
-const ui = reactive({ password: '', guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, donutTab: 'sell', lastView: 'inventory', controlChatOpen: false, mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+try { if (localStorage.getItem(autoSwitchContainerKey) === 'false') savedAutoSwitchContainer = false; } catch { }
+try { savedAutoSwitchAuctionBuy = localStorage.getItem(autoSwitchAuctionBuyKey) === 'true'; } catch { }
+try { if (localStorage.getItem(buyConfirmModeKey) === 'dialog') savedBuyConfirmMode = 'dialog'; } catch { }
+const ui = reactive({ password: '', showPassword: false, guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, buyConfirmDialog: { open: false, listing: null }, donutTab: 'sell', lastView: 'inventory', controlChatOpen: false, mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -351,7 +470,8 @@ const landscapeControl = computed(() => ui.tab === 'control' && touchDevice && u
 const compactControl = computed(() => ui.tab === 'control' && (ui.viewport.width <= 760 || touchDevice));
 const hudStatusMode = computed(() => landscapeControl.value && ui.dock.statusMode === 'normal' ? 'compact' : ui.dock.statusMode);
 const dockExpanded = computed(() => compactControl.value ? ui.controlChatOpen : !ui.dock.collapsed && ui.tab !== 'chat');
-const pipDocked = computed(() => ui.pip && ui.state.protocolVersion >= 6 && dockExpanded.value && !ui.pipFloating);
+const pipActive = computed(() => ui.pip && ui.state.protocolVersion >= 6 && ui.tab !== 'control');
+const pipDocked = computed(() => pipActive.value && dockExpanded.value && !ui.pipFloating);
 function togglePip() {
 	setPip(!ui.pip);
 }
@@ -362,6 +482,26 @@ function setPip(open) {
 function setPipFloating(floating) {
 	ui.pipFloating = floating;
 	try { localStorage.setItem(pipDockKey, String(floating)); } catch { }
+}
+function setAutoSwitchContainer(enabled) {
+	ui.autoSwitchContainer = Boolean(enabled);
+	try { localStorage.setItem(autoSwitchContainerKey, String(ui.autoSwitchContainer)); } catch { }
+}
+function setAutoSwitchAuctionBuy(enabled) {
+	ui.autoSwitchAuctionBuy = Boolean(enabled);
+	try { localStorage.setItem(autoSwitchAuctionBuyKey, String(ui.autoSwitchAuctionBuy)); } catch { }
+}
+function setBuyConfirmMode(mode) {
+	ui.buyConfirmMode = mode === 'dialog' ? 'dialog' : 'inventory';
+	try { localStorage.setItem(buyConfirmModeKey, ui.buyConfirmMode); } catch { }
+}
+function viewAuctionAsTable(always = false) {
+	if (always) setAutoSwitchAuctionBuy(true);
+	if (containerReturnTab) {
+		changeTab('donutsmp', { donutTab: 'buy', automatic: true });
+	} else {
+		openDonutTab('buy');
+	}
 }
 const dockStyle = computed(() => ({ '--chat-bottom': `${ui.dock.bottom}dvh`, '--chat-side': `${ui.dock.right}vw` }));
 function saveDock() { try { localStorage.setItem(dockKey, JSON.stringify(ui.dock)); } catch { ui.error = 'Dock layout could not be saved in this browser.'; } }
@@ -698,6 +838,7 @@ let desktop;
 let escapeInput;
 let containerReturnTab;
 let containerReturnDonutTab;
+let pendingAuctionBuy = null;
 let lastPress = { slot: -1, button: -1, time: 0 };
 const boardView = computed(() => ui.tab === 'inventory');
 const inventoryOpen = computed(() => Boolean(ui.state.screen?.interactive && ui.state.screen.inventory));
@@ -748,11 +889,8 @@ const canClick = computed(() => canAct.value && ui.state.screen?.interactive && 
 function openDonutTab(donutTab, automatic = false) {
 	if (onDonutSmp.value) changeTab('donutsmp', { donutTab, automatic });
 }
-async function openStreamingFromPip() {
-	setPip(false);
+function openControlFromPip() {
 	changeTab('control');
-	await nextTick();
-	worldControls.value?.openStreaming();
 }
 function readTabRoute() {
 	const path = location.pathname.replace(/\/$/, '');
@@ -798,8 +936,13 @@ function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory
 	if (tab === 'donutsmp' && !onDonutSmp.value) tab = 'inventory';
 	if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab;
 	if (tab === 'control' && ui.tab !== 'control') {
-		setPip(false);
 		ui.controlChatOpen = false;
+	}
+	if (!automatic) {
+		containerReturnTab = undefined;
+		containerReturnDonutTab = undefined;
+		pendingAuctionBuy = null;
+		ui.buyConfirmDialog.open = false;
 	}
 	ui.gesture = null;
 	ui.tab = tab;
@@ -828,7 +971,7 @@ function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory
 function setMode(mode) { ui.gesture = null; ui.mode = mode; }
 function applyState(state) {
 	if (ui.state.session === state.session && state.sequence !== undefined && ui.state.sequence !== undefined && state.sequence < ui.state.sequence) return;
-	if (ui.state.session !== state.session) { containerReturnTab = undefined; containerReturnDonutTab = undefined; }
+	if (ui.state.session !== state.session) { containerReturnTab = undefined; containerReturnDonutTab = undefined; pendingAuctionBuy = null; ui.buyConfirmDialog.open = false; }
 	if (chatSession !== state.session) {
 		chatSession = state.session;
 		seenMessages.clear();
@@ -852,13 +995,49 @@ function applyState(state) {
 	if (wasOnDonutSmp && !onDonutSmp.value) leaveDonutSmp();
 	if (!wasOnDonutSmp && onDonutSmp.value) showRunningDonutJob();
 	const container = `${state.session}:${state.screen?.generation}`;
+	const isAuctionScreen = onDonutSmp.value && auctionPage(state.screen) !== null;
 	if (container !== ui.lastContainer) { ui.gesture = null; desktop?.cancel(); }
-	if (state.screen?.interactive && container !== ui.lastContainer && !isRunning.value && !(ui.tab === 'control' && state.capabilities?.menuPointer) && !(ui.tab === 'donutsmp' && ui.donutTab === 'orders' && state.screen.title.startsWith('Orders')) && !(ui.tab === 'donutsmp' && ['market', 'buy'].includes(ui.donutTab) && auctionPage(state.screen) !== null)) {
-		if (ui.tab !== 'inventory') { containerReturnTab = ui.tab; containerReturnDonutTab = ui.donutTab; }
-		changeTab('inventory', { automatic: true });
+	if (state.screen?.interactive && container !== ui.lastContainer && !isRunning.value) {
+		if (ui.tab === 'control') {
+			if (isAuctionScreen && ui.autoSwitchAuctionBuy) {
+				containerReturnTab = 'control';
+				containerReturnDonutTab = ui.donutTab;
+				changeTab('donutsmp', { donutTab: 'buy', automatic: true });
+			} else if (ui.autoSwitchContainer) {
+				containerReturnTab = 'control';
+				containerReturnDonutTab = ui.donutTab;
+				changeTab('inventory', { automatic: true });
+			}
+		} else if (ui.tab === 'inventory' && isAuctionScreen && ui.autoSwitchAuctionBuy) {
+			if (!containerReturnTab) {
+				containerReturnTab = 'inventory';
+				containerReturnDonutTab = ui.donutTab;
+			}
+			changeTab('donutsmp', { donutTab: 'buy', automatic: true });
+		} else if (ui.tab === 'donutsmp' && ui.donutTab === 'buy' && pendingAuctionBuy && auctionPage(state.screen) === null) {
+			const pending = pendingAuctionBuy;
+			pendingAuctionBuy = null;
+			if (ui.buyConfirmMode === 'dialog') {
+				ui.buyConfirmDialog = { open: true, listing: pending.listing };
+			} else {
+				if (!containerReturnTab) {
+					containerReturnTab = 'donutsmp';
+					containerReturnDonutTab = 'buy';
+				}
+				changeTab('inventory', { automatic: true });
+			}
+		}
+	} else if (container !== ui.lastContainer && isAuctionScreen) {
+		pendingAuctionBuy = null;
+		ui.buyConfirmDialog.open = false;
 	}
 	if (menuClosed) {
-		if (boardView.value && containerReturnTab) changeTab(containerReturnTab, { donutTab: containerReturnDonutTab, automatic: true });
+		pendingAuctionBuy = null;
+		ui.buyConfirmDialog.open = false;
+		ui.selected = null;
+		ui.confirmDrop = false;
+		const onAutoSwitchedView = boardView.value || (ui.tab === 'donutsmp' && ui.donutTab === 'buy');
+		if (onAutoSwitchedView && containerReturnTab) changeTab(containerReturnTab, { donutTab: containerReturnDonutTab, automatic: true });
 		containerReturnTab = undefined;
 		containerReturnDonutTab = undefined;
 	}
@@ -943,7 +1122,58 @@ async function clickAuctionSlot(selection) {
 		expectValue(['screen', 'carried', 'count'], 0),
 		expectValue(['screen', 'slots', slot, 'fingerprint'], fingerprint)
 	];
-	await act('container-input', { expect, clicks: [{ slot, input: 'PICKUP', button: 0 }] });
+	if (selection.buy) pendingAuctionBuy = { listing: selection.listing || null };
+	const ok = await act('container-input', { expect, clicks: [{ slot, input: 'PICKUP', button: 0 }] });
+	if (!ok && selection.buy) pendingAuctionBuy = null;
+}
+const buyConfirmDialogVisible = computed(() => ui.buyConfirmDialog.open && ui.tab === 'donutsmp' && ui.donutTab === 'buy' && containerOpen.value && auctionPage(ui.state.screen) === null);
+const buyConfirmSlot = computed(() =>
+	containerSlots.value.find(item => item.count > 0 && /\bconfirm\b/i.test(item.name || ''))
+	|| containerSlots.value.find(item => item.count > 0 && /^(minecraft:)?(lime|green)_stained_glass/.test(item.itemId || '') && item.name?.trim() && !/\bcancel\b/i.test(item.name))
+	|| null
+);
+const buyConfirmCancelSlot = computed(() =>
+	containerSlots.value.find(item => item.count > 0 && /\bcancel\b/i.test(item.name || ''))
+	|| containerSlots.value.find(item => item.count > 0 && /^(minecraft:)?red_stained_glass/.test(item.itemId || '') && item.name?.trim() && !/\bconfirm\b/i.test(item.name))
+	|| null
+);
+watch(buyConfirmDialogVisible, async visible => {
+	await nextTick();
+	const dialog = buyConfirmDialogEl.value;
+	if (!dialog) return;
+	if (visible && !dialog.open) dialog.showModal();
+	else if (!visible && dialog.open) dialog.close();
+});
+async function clickBuyConfirmSlot(slot) {
+	if (!canAct.value || !slot || !slot.count) return;
+	const { screen } = ui.state;
+	if (!screen?.interactive) return;
+	const expect = [
+		expectValue(['screen', 'generation'], screen.generation),
+		expectValue(['screen', 'stateId'], screen.stateId),
+		expectValue(['screen', 'carried', 'count'], 0),
+		expectValue(['screen', 'slots', slot.slot, 'fingerprint'], slot.fingerprint)
+	];
+	await act('container-input', { expect, clicks: [{ slot: slot.slot, input: 'PICKUP', button: 0 }] });
+}
+async function cancelBuyConfirm() {
+	if (buyConfirmCancelSlot.value && canAct.value) {
+		await clickBuyConfirmSlot(buyConfirmCancelSlot.value);
+		return;
+	}
+	if (canHoldInput.value && ui.state.screen?.interactive) {
+		await closeMenu();
+		return;
+	}
+	ui.buyConfirmDialog.open = false;
+}
+function openBuyConfirmInInventory() {
+	ui.buyConfirmDialog.open = false;
+	if (!containerReturnTab) {
+		containerReturnTab = 'donutsmp';
+		containerReturnDonutTab = 'buy';
+	}
+	changeTab('inventory', { automatic: true });
 }
 async function clickOrder(item) {
 	const current = ui.state.screen?.slots.find(slot => slot.slot === item.slot && slot.itemId === item.itemId && slot.name === item.name);
@@ -975,6 +1205,10 @@ function leaveDonutSmp() {
 	watchlistGeneration++;
 	if (marketJobWaiter) { marketJobWaiter.resolve({ ...ui.market.run, running: false, phase: 'error' }); marketJobWaiter = undefined; }
 }
+function setLoginRole(guest) {
+	ui.guest = Boolean(guest);
+	ui.loginError = '';
+}
 async function connect(restore = false) {
 	ui.connecting = true;
 	ui.loginError = '';
@@ -999,6 +1233,7 @@ async function connect(restore = false) {
 		escapeInput = createInputController({ remote, getState: () => ui.state, onError: error => { ui.error = error.message; } });
 		desktop = createContainerController({ remote, getState: () => ui.state, setState: applyState, onBusy: busy => { ui.desktopBusy = busy; }, onError: message => { ui.error = message; ui.gesture = null; } });
 		ui.password = '';
+		ui.showPassword = false;
 		ui.offline = false;
 		restoreTab();
 	} catch (error) { ui.loginError = error.message; }
@@ -1507,6 +1742,217 @@ img { image-rendering: pixelated; }
 .cp-card-meta { color: var(--muted); font-size: 11px; }
 .cp-card-body { padding: 10px 12px; }
 .cp-guest-note { font-size: 12px; }
+.cp-settings-list {
+	display: flex;
+	flex-direction: column;
+	padding: 0;
+}
+.cp-setting-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+	padding: 10px 12px;
+}
+.cp-setting-row + .cp-setting-row {
+	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.cp-toggle-row { cursor: pointer; }
+.cp-toggle-row:hover { background: color-mix(in srgb, var(--market-hover) 70%, transparent); }
+.cp-setting-info {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.cp-setting-title {
+	font-size: 12.5px;
+	color: var(--white);
+}
+.cp-setting-desc {
+	font-size: 11px;
+	color: var(--muted);
+	line-height: 1.35;
+}
+.cp-switch-wrap {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+}
+.cp-toggle-input {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	opacity: 0;
+	cursor: pointer;
+}
+.cp-switch {
+	position: relative;
+	width: 36px;
+	height: 20px;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 999px;
+	background: #101010;
+	transition: background .15s ease, border-color .15s ease;
+}
+.cp-switch::after {
+	content: '';
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 14px;
+	height: 14px;
+	border-radius: 50%;
+	background: var(--muted);
+	transition: transform .15s ease, background .15s ease;
+}
+.cp-toggle-input:checked + .cp-switch {
+	background: color-mix(in srgb, var(--accent) 18%, #181818);
+	border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.cp-toggle-input:checked + .cp-switch::after {
+	transform: translateX(16px);
+	background: var(--accent);
+}
+.cp-toggle-input:focus-visible + .cp-switch {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.cp-segmented {
+	display: inline-flex;
+	flex: none;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #101010;
+	overflow: hidden;
+}
+.cp-seg-btn {
+	min-height: 26px;
+	padding: 2px 10px;
+	border: 0;
+	background: transparent;
+	color: var(--muted);
+	font-size: 11.5px;
+	white-space: nowrap;
+}
+.cp-seg-btn + .cp-seg-btn {
+	border-left: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+.cp-seg-btn:hover { color: var(--white); background: var(--market-hover); }
+.cp-seg-btn.active {
+	background: color-mix(in srgb, var(--accent) 16%, #181818);
+	color: var(--accent);
+}
+.buy-confirm-dialog {
+	width: min(440px, calc(100vw - 24px));
+	max-height: calc(100dvh - 24px);
+	padding: 0;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 4px;
+	background: #151515;
+	color: var(--text);
+	box-shadow: var(--pip-shadow);
+	overflow: hidden;
+}
+.buy-confirm-dialog[open] {
+	display: flex;
+	flex-direction: column;
+}
+.buy-confirm-dialog::backdrop {
+	background: var(--modal-backdrop);
+	touch-action: none;
+}
+.buy-confirm-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 12px;
+	background: #1a1a1a;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.buy-confirm-header h2 {
+	font-size: 14px;
+	color: var(--white);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.buy-confirm-header-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+}
+.buy-confirm-summary {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 12px;
+	background: #121212;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.buy-confirm-icon {
+	display: grid;
+	place-items: center;
+	width: 34px;
+	height: 34px;
+	flex: none;
+	background: #1c1c1c;
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	border-radius: 3px;
+}
+.buy-confirm-icon img { width: 26px; height: 26px; object-fit: contain; }
+.buy-confirm-meta {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	gap: 1px;
+}
+.buy-confirm-meta strong {
+	font-size: 13px;
+	font-weight: normal;
+	color: var(--white);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.buy-confirm-meta span {
+	font-size: 11.5px;
+	color: var(--accent);
+}
+.buy-confirm-body {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px;
+	overflow: auto;
+}
+.buy-confirm-panel {
+	width: 100%;
+	margin: 0;
+	padding: 8px;
+}
+.buy-confirm-hint {
+	font-size: 11px;
+	color: var(--muted);
+}
+.buy-confirm-footer {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 8px 12px;
+	background: #1a1a1a;
+	border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.buy-confirm-inv-btn {
+	margin-right: auto;
+}
 
 .control-panel .session-controls {
 	display: flex;
@@ -1673,6 +2119,7 @@ img { image-rendering: pixelated; }
 	display: none;
 	align-items: center;
 	justify-content: space-between;
+	flex-wrap: wrap;
 	gap: 8px;
 	width: 100%;
 	min-height: 32px;
@@ -1683,6 +2130,13 @@ img { image-rendering: pixelated; }
 	color: var(--accent);
 	font-size: 11.5px;
 	line-height: 1.25;
+}
+.feedback-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	flex-wrap: wrap;
 }
 .interaction-feedback.visible { display: flex; }
 .interaction-feedback.ready {
@@ -1992,8 +2446,247 @@ img { image-rendering: pixelated; }
 @keyframes chat-arrive { from { opacity: 0; transform: translateY(calc(-1 * var(--gap-sm))); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .chat-toast { animation: none; } }
 .carried-cursor { position: fixed; z-index: var(--tooltip-layer); width: var(--cursor-size); height: var(--cursor-size); pointer-events: none; } .carried-cursor img { width: 100%; height: 100%; } .carried-cursor span { position: absolute; bottom: 0; right: 0; font: var(--font-count); text-shadow: var(--count-shadow); }
-.login-screen { min-height: 100dvh; display: grid; place-items: center; padding: var(--gap); }
-.login { width: min(100%, 420px); display: flex; flex-direction: column; gap: var(--gap); } .login h1 { text-align: center; font-size: 26px; } .login > p { text-align: center; }
+.login-screen {
+	min-height: 100dvh;
+	display: grid;
+	place-items: center;
+	padding: clamp(16px, 4vw, 32px);
+	background:
+		radial-gradient(640px 320px at 50% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 72%),
+		linear-gradient(rgb(255 255 255 / 2.2%) 1px, transparent 1px),
+		linear-gradient(90deg, rgb(255 255 255 / 2.2%) 1px, transparent 1px),
+		#121212;
+	background-size: 100% 100%, 28px 28px, 28px 28px, 100% 100%;
+}
+.login-shell {
+	width: min(100%, 400px);
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.login-card {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	padding: 24px 22px 22px;
+	background: #161616;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 6px;
+	box-shadow: 0 18px 48px rgb(0 0 0 / 55%);
+	overflow: hidden;
+}
+.login-card::before {
+	content: '';
+	position: absolute;
+	inset: 0 0 auto 0;
+	height: 2px;
+	background: linear-gradient(90deg, transparent, var(--accent-dim) 25%, var(--accent) 50%, var(--accent-dim) 75%, transparent);
+	opacity: .85;
+	pointer-events: none;
+}
+.login-brand {
+	display: flex;
+	align-items: flex-start;
+	gap: 13px;
+}
+.login-emblem {
+	position: relative;
+	display: grid;
+	place-items: center;
+	width: 40px;
+	height: 40px;
+	flex: none;
+	margin-top: 2px;
+	border-radius: 5px;
+	background: linear-gradient(145deg, #1f1f19, #121212);
+	border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+}
+.login-emblem-core {
+	width: 14px;
+	height: 14px;
+	border-radius: 2px;
+	background: var(--accent);
+	box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent), 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
+	transform: rotate(45deg);
+}
+.login-heading {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+.login-heading h1 {
+	font-size: 21px;
+	line-height: 1.15;
+	letter-spacing: .03em;
+	color: var(--white);
+}
+.login-tagline {
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--muted);
+}
+.login-role {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 4px;
+	padding: 3px;
+	background: #0e0e0e;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+}
+.login-role-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 32px;
+	padding: 4px 10px;
+	border: 1px solid transparent;
+	border-radius: 3px;
+	background: transparent;
+	color: var(--muted);
+	font-size: 12px;
+}
+.login-role-btn :deep(svg) { width: 14px; height: 14px; }
+.login-role-btn:hover { color: var(--white); background: var(--market-hover); }
+.login-role-btn.active {
+	background: color-mix(in srgb, var(--accent) 13%, #191919);
+	border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+	color: var(--accent);
+}
+.login-role-note {
+	margin-top: -6px;
+	padding: 7px 10px;
+	border-radius: 3px;
+	background: #121212;
+	border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	font-size: 11.5px;
+	line-height: 1.4;
+	color: var(--muted);
+}
+.login-field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.login-label-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.login-label-row label {
+	font-size: 12px;
+	color: var(--text);
+	letter-spacing: .01em;
+}
+.login-optional {
+	font-size: 11px;
+	color: var(--muted);
+}
+.login-input-wrap {
+	display: flex;
+	align-items: center;
+	background: #0c0c0c;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 4px;
+	transition: border-color .12s ease, box-shadow .12s ease;
+}
+.login-input-wrap:focus-within {
+	border-color: var(--accent-dim);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.login-input-icon {
+	width: 15px;
+	height: 15px;
+	margin-left: 11px;
+	color: var(--muted);
+	flex: none;
+}
+.login-input-wrap input {
+	flex: 1;
+	min-width: 0;
+	min-height: 38px;
+	padding: 6px 8px 6px 9px;
+	border: 0;
+	background: transparent;
+	color: var(--white);
+	font-size: 13px;
+	outline: none;
+}
+.login-input-wrap input::placeholder { color: #6a6a6a; }
+.login-reveal-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 34px;
+	height: 34px;
+	margin-right: 2px;
+	padding: 0;
+	border: 0;
+	border-radius: 3px;
+	background: transparent;
+	color: var(--muted);
+	flex: none;
+}
+.login-reveal-btn :deep(svg) { width: 15px; height: 15px; }
+.login-reveal-btn:hover { color: var(--white); background: var(--market-hover); }
+.login-error {
+	padding: 8px 10px;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--danger) 18%, #151515);
+	border: 1px solid color-mix(in srgb, var(--error) 45%, transparent);
+	color: #ffd6d6;
+	font-size: 12px;
+	line-height: 1.4;
+}
+.login-submit {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 40px;
+	padding: 8px 14px;
+	border: 1px solid color-mix(in srgb, var(--accent) 48%, transparent);
+	border-radius: 4px;
+	background: #2c2a17;
+	color: var(--accent);
+	font-size: 13px;
+	letter-spacing: .01em;
+	transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.login-submit :deep(svg) { width: 15px; height: 15px; }
+.login-submit:hover:not(:disabled) {
+	background: #3a371d;
+	border-color: var(--accent);
+	color: var(--white);
+}
+.login-submit:disabled {
+	opacity: .6;
+}
+.login-spinner {
+	width: 13px;
+	height: 13px;
+	border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+	border-top-color: var(--accent);
+	border-radius: 50%;
+	animation: login-spin .7s linear infinite;
+}
+@keyframes login-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .login-spinner { animation: none; } }
+.login-footer {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 7px;
+	font-size: 11px;
+	color: color-mix(in srgb, var(--muted) 75%, transparent);
+}
+.login-footer-sep { opacity: .5; }
 
 @container (max-width: 940px) {
 	.workspace.with-sidebar { grid-template-columns: minmax(0, 1fr) var(--sidebar-narrow); }

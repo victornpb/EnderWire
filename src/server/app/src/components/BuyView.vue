@@ -251,7 +251,7 @@
 								<span v-else-if="marketStats.failed" class="cell-dash">Unavailable</span>
 								<span v-else class="cell-dash">No history</span>
 							</td>
-							<td role="cell" class="buy-action"><div class="row-actions"><button class="buy-btn buy-btn-market" type="button" :aria-label="'View ' + row.name + ' in Market'" :title="'View ' + row.name + ' (x' + row.quantity + ') in Market'" @click="openRowInMarket(row)"><UiIcon name="market" /></button><button class="buy-btn buy-btn-buy" :aria-label="'Buy ' + row.name" :disabled="!canClick" @click="$emit('click-slot', row.selection)">Buy</button></div></td>
+							<td role="cell" class="buy-action"><div class="row-actions"><button class="buy-btn buy-btn-market" type="button" :aria-label="'View ' + row.name + ' in Market'" :title="'View ' + row.name + ' (x' + row.quantity + ') in Market'" @click="openRowInMarket(row)"><UiIcon name="market" /></button><button class="buy-btn buy-btn-buy" :aria-label="'Buy ' + row.name" :disabled="!canClick" @click="$emit('click-slot', { ...row.selection, buy: true, listing: { name: row.name, quantity: row.quantity, rawPrice: row.rawPrice, iconKey: row.iconKey } })">Buy</button></div></td>
 						</tr>
 					</tbody>
 				</table>

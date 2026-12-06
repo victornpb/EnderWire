@@ -184,15 +184,147 @@ for (const width of [390, 1280]) {
 	});
 }
 
-test('new container opens automatically, while an unchanged container does not steal the tab', async ({ page }) => {
-	const state = fixture(); state.enabled = true;
+test('containers auto-switch only from Control, return on close, and respect Control Panel setting', async ({ page }) => {
+	const state = fixture();
+	state.enabled = true;
+	state.capabilities.menuPointer = true;
+	state.screen.interactive = false;
+	state.screen.gameplay = true;
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
-	await page.getByRole('button', { name: 'Chat', exact: true }).click();
-	await page.waitForTimeout(500);
+	const views = page.getByRole('navigation', { name: 'Remote views' });
+
+	// Non-Control tabs (e.g. Chat) must not be stolen when a container opens.
+	await views.getByRole('button', { name: 'Chat', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Live chat', exact: true })).toBeVisible();
+	state.screen.interactive = true;
+	state.screen.gameplay = false;
 	state.screen.generation++;
-	state.screen.title = 'Confirm Purchase';
-	await expect(page.getByRole('heading', { name: 'Confirm Purchase', exact: true, level: 1 })).toBeVisible();
+	state.screen.title = 'Chest';
+	await page.waitForTimeout(600);
+	await expect(page.getByRole('heading', { name: 'Live chat', exact: true })).toBeVisible();
+
+	// On Control, opening a container auto-switches to Inventory (even with menuPointer) and returns when closed.
+	state.screen.interactive = false;
+	state.screen.gameplay = true;
+	await views.getByRole('button', { name: 'Control', exact: true }).click();
+	await expect(views.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-current', 'true');
+	await page.waitForTimeout(500);
+	state.screen.interactive = true;
+	state.screen.gameplay = false;
+	state.screen.generation++;
+	state.screen.title = 'Ender Chest';
+	await expect(page.getByRole('heading', { name: 'Ender Chest', exact: true, level: 1 })).toBeVisible();
+	await expect(views.getByRole('button', { name: 'Inventory', exact: true })).toHaveAttribute('aria-current', 'true');
+
+	state.screen.interactive = false;
+	state.screen.gameplay = true;
+	await expect(views.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-current', 'true');
+
+	// Disabling Auto-switch on Control keeps the user on Control.
+	await views.getByRole('button', { name: 'Control Panel', exact: true }).click();
+	const autoSwitch = page.getByLabel('Auto-switch on Control');
+	await expect(autoSwitch).toBeChecked();
+	await autoSwitch.uncheck();
+	await expect(autoSwitch).not.toBeChecked();
+
+	await views.getByRole('button', { name: 'Control', exact: true }).click();
+	state.screen.interactive = true;
+	state.screen.gameplay = false;
+	state.screen.generation++;
+	state.screen.title = 'Barrel';
+	await page.waitForTimeout(600);
+	await expect(views.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-current', 'true');
+});
+
+test('auction page offer can enable auto-opening Buy Auction and still returns to Control', async ({ page }) => {
+	const state = fixture();
+	state.enabled = true;
+	state.screen.interactive = false;
+	state.screen.gameplay = true;
+	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	const views = page.getByRole('navigation', { name: 'Remote views' });
+	const donutViews = page.getByRole('navigation', { name: 'DonutSMP views' });
+
+	await views.getByRole('button', { name: 'Control', exact: true }).click();
+	await page.waitForTimeout(500);
+
+	// First auction page opens Inventory with both View as table and Always view as table buttons.
+	state.screen.interactive = true;
+	state.screen.gameplay = false;
+	state.screen.generation++;
+	state.screen.title = 'Auction (Page 1)';
+	await expect(page.getByRole('button', { name: 'View as table', exact: true })).toBeVisible();
+	const alwaysBtn = page.getByRole('button', { name: 'Always view as table', exact: true });
+	await expect(alwaysBtn).toBeVisible();
+	await alwaysBtn.click();
+
+	await expect(donutViews.getByRole('button', { name: 'Buy Auction', exact: true })).toHaveAttribute('aria-current', 'true');
+
+	// Closing the auction returns to Control since we were auto-switched from Control.
+	state.screen.interactive = false;
+	state.screen.gameplay = true;
+	await expect(views.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-current', 'true');
+
+	// Next auction page jumps directly to Buy Auction without stopping at Inventory.
+	state.screen.interactive = true;
+	state.screen.gameplay = false;
+	state.screen.generation++;
+	state.screen.title = 'Auction (Page 1)';
+	await expect(donutViews.getByRole('button', { name: 'Buy Auction', exact: true })).toHaveAttribute('aria-current', 'true');
+
+	// Closing returns to Control again.
+	state.screen.interactive = false;
+	state.screen.gameplay = true;
+	await expect(views.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-current', 'true');
+});
+
+test('Buy Auction purchase confirmation dialog mode confirms in-place without leaving Buy Auction', async ({ page }) => {
+	const state = fixture();
+	state.enabled = true;
+	const auctionSlots = Array.from({ length: 54 }, (_, slot) => ({ slot, itemId: 'minecraft:air', name: '', count: 0, tooltip: [], fingerprint: `ah${slot}`, playerInventory: false, active: true, x: 8 + (slot % 9) * 18, y: 18 + Math.floor(slot / 9) * 18 }));
+	auctionSlots[0] = { ...auctionSlots[0], itemId: 'minecraft:diamond', name: 'Diamond', count: 16, maxStackSize: 64, tooltip: ['Diamond', '$ 40K'], fingerprint: 'listing-diamond', iconKey: 'diamond' };
+	const confirmSlots = Array.from({ length: 27 }, (_, slot) => ({ slot, itemId: 'minecraft:air', name: '', count: 0, tooltip: [], fingerprint: `cf${slot}`, playerInventory: false, active: true, x: 8 + (slot % 9) * 18, y: 18 + Math.floor(slot / 9) * 18 }));
+	confirmSlots[11] = { ...confirmSlots[11], itemId: 'minecraft:red_stained_glass_pane', name: 'Cancel', count: 1, tooltip: ['Cancel'], fingerprint: 'cancel-btn', iconKey: 'pickaxe' };
+	confirmSlots[13] = { ...confirmSlots[13], itemId: 'minecraft:diamond', name: 'Diamond', count: 16, tooltip: ['Diamond', 'Price: $40K', 'Seller: Example'], fingerprint: 'confirm-item', iconKey: 'diamond' };
+	confirmSlots[15] = { ...confirmSlots[15], itemId: 'minecraft:lime_stained_glass_pane', name: 'Confirm', count: 1, tooltip: ['Confirm'], fingerprint: 'confirm-btn', iconKey: 'diamond' };
+	Object.assign(state.screen, { title: 'Auction (Page 1)', generation: state.screen.generation + 1, interactive: true, gameplay: false, inventory: false, slots: auctionSlots });
+	const calls = [];
+	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	await page.route('**/api/action', route => {
+		const body = route.request().postDataJSON();
+		calls.push(body);
+		if (body.action === 'container-input' && body.clicks?.[0]?.slot === 0) {
+			Object.assign(state.screen, { title: 'Confirm Purchase', generation: state.screen.generation + 1, stateId: state.screen.stateId + 1, slots: confirmSlots });
+		} else if (body.action === 'container-input' && body.clicks?.[0]?.slot === 15) {
+			state.screen.interactive = false;
+			state.screen.gameplay = true;
+		}
+		return route.fulfill({ json: { ok: true, state } });
+	});
+
+	const views = page.getByRole('navigation', { name: 'Remote views' });
+	const donutViews = page.getByRole('navigation', { name: 'DonutSMP views' });
+
+	await views.getByRole('button', { name: 'Control Panel', exact: true }).click();
+	await page.getByRole('group', { name: 'Auction purchase confirmation' }).getByRole('button', { name: 'Dialog', exact: true }).click();
+	await page.screenshot({ path: '.local/control-panel-containers.png', fullPage: true });
+
+	await views.getByRole('button', { name: 'DonutSMP', exact: true }).click();
+	await donutViews.getByRole('button', { name: 'Buy Auction', exact: true }).click();
+	await page.getByRole('button', { name: 'Buy Diamond', exact: true }).click();
+
+	const dialog = page.getByRole('dialog', { name: 'Confirm Purchase' });
+	await expect(dialog).toBeVisible();
+	await expect(donutViews.getByRole('button', { name: 'Buy Auction', exact: true })).toHaveAttribute('aria-current', 'true');
+	await expect(dialog).toContainText('Diamond');
+	await expect(dialog).toContainText('Qty 16');
+	await expect(dialog).toContainText('$40K');
+	await page.screenshot({ path: '.local/buy-confirm-dialog.png', fullPage: true });
+
+	await dialog.getByRole('button', { name: 'Confirm purchase', exact: true }).click();
+	await expect(dialog).not.toBeVisible();
+	await expect(donutViews.getByRole('button', { name: 'Buy Auction', exact: true })).toHaveAttribute('aria-current', 'true');
+	expect(calls.map(call => call.clicks?.[0]?.slot)).toEqual([0, 15]);
 });
 
 test('inventory has a close button and Escape cancels the carried item through menu close', async ({ page }) => {

@@ -14,7 +14,8 @@
 		<template v-else-if="name === 'collapse'"><path d="m6 14 6-6 6 6" /></template>
 		<template v-else-if="name === 'settings'"><path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6" /></template>
 		<template v-else-if="name === 'expand-screen'"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" /></template>
-		<template v-else-if="name === 'pip-dock'"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M14 4v16" /></template>
+		<template v-else-if="name === 'pip-dock'"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16M7 12h5m-2.5-2.5L12 12l-2.5 2.5" /></template>
+		<template v-else-if="name === 'pip-float'"><path d="M14 4h6v6M11 13l9-9M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" /></template>
 		<template v-else-if="name === 'refresh'"><path d="M20 4v5h-5M4 20v-5h5M4.8 9a7.5 7.5 0 0 1 12.4-4l2.8 4M4 15l2.8 4a7.5 7.5 0 0 0 12.4-4" /></template>
 		<template v-else-if="name === 'expand'"><path d="m6 10 6 6 6-6" /></template>
 		<template v-else-if="name === 'effects'"><path d="M9 2h6M10 2v6L5 17a3 3 0 0 0 3 4h8a3 3 0 0 0 3-4l-5-9V2M8 14h8" /></template>
@@ -50,6 +51,8 @@
 		<template v-else-if="name === 'history'"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" /></template>
 		<template v-else-if="name === 'chevron-left'"><path d="m15 18-6-6 6-6" /></template>
 		<template v-else-if="name === 'chevron-right'"><path d="m9 6 6 6-6 6" /></template>
+		<template v-else-if="name === 'eye'"><path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6Z" /><circle cx="12" cy="12" r="2.75" /></template>
+		<template v-else-if="name === 'eye-off'"><path d="M3 3l18 18M10.6 10.7a2.7 2.7 0 0 0 3.7 3.7M9.4 5.3A10.7 10.7 0 0 1 12 5c6.2 0 10 7 10 7a17.6 17.6 0 0 1-3.4 4.2M6.2 6.4A17.7 17.7 0 0 0 2 12s3.8 7 10 7a10.4 10.4 0 0 0 4.6-1" /></template>
 	</svg>
 </template>
 <script setup>

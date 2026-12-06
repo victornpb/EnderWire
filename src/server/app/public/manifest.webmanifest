@@ -1,0 +1,8 @@
+{
+	"name": "EnderWire",
+	"short_name": "EnderWire",
+	"start_url": "/",
+	"display": "standalone",
+	"background_color": "#141414",
+	"theme_color": "#111916"
+}

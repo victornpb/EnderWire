@@ -1,7 +1,30 @@
 <template>
-	<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+	<svg :viewBox="pixelViewBox || '0 0 24 24'" :fill="pixelViewBox ? 'currentColor' : 'none'" :stroke="pixelViewBox ? 'none' : 'currentColor'" :shape-rendering="pixelViewBox ? 'crispEdges' : undefined" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 		<template v-if="name === 'hand'"><path d="M8 13V6a2 2 0 0 1 4 0v5-7a2 2 0 0 1 4 0v7-4a2 2 0 0 1 4 0v8c0 4-3 7-7 7H9l-6-7a2 2 0 0 1 3-3l2 2" /></template>
-		<template v-else-if="name === 'mine'"><path d="m4 20 11-11M7 5l3-2c5 1 9 5 11 10l-2 3C16 11 12 7 7 5Z" /></template>
+		<template v-else-if="name === 'mine'">
+			<path opacity=".62" d="M1 13h2v2H1v-2Zm1-1h2v1H2v-1Zm1-1h2v1H3v-1Zm1-1h2v1H4v-1Zm1-1h2v1H5V9Zm1-1h2v1H6V8Zm1-1h2v1H7V7Zm1-1h2v1H8V6Zm1-1h2v1H9V5Z" />
+			<path opacity=".85" d="M2 13h1v1H2v-1Zm1-1h1v1H3v-1Zm1-1h1v1H4v-1Zm1-1h1v1H5v-1Zm1-1h1v1H6V9Zm1-1h1v1H7V8Zm1-1h1v1H8V7Zm1-1h1v1H9V6Z" />
+			<path d="M5 1h6v1h2v1h1v2h1v6h-1v1h-2v-2h1V5h-1V4h-2V3H6v1H4V2h1V1Z" />
+			<path opacity=".55" d="M4 3h2v1H4V3Zm6 1h2v1h-2V4Zm2 6h1v2h-1v-2Z" />
+		</template>
+		<template v-else-if="name === 'place'">
+			<path d="M9 1h3v10h1V7h3v5h1V9h3v4h1v-2h2v5h-1v2h-1v2h-1v2H8v-4H7v-2H6v-2H5v-1H4v-1H3v-2h3v1h1v1h1v1h1V1Z" />
+			<path opacity=".32" d="M8 20h11v2H8v-2Z" />
+		</template>
+		<template v-else-if="name === 'jump'">
+			<path d="M10 1h5v5h-5V1ZM9 7h6v7H9V7Zm6 5h4v2h-1v4h-2v-4h-1v-2Z" />
+			<path opacity=".74" d="M17 2h3v3h-1v2h-2v2h-2V7h1V5h1V2ZM7 7h2v2H8v3H5V8h2V7Zm1 7h4v2h-1v1h-1v1H8v1H5v-2h2v-1h1v-2Z" />
+			<path opacity=".35" d="M5 21h14v1H5v-1Zm2 1h10v1H7v-1Z" />
+		</template>
+		<template v-else-if="name === 'sprint'">
+			<path d="M13 2h5v5h-5V2Zm-3 6h6v6h-6V8Zm3 6h4v2h2v5h-3v-4h-3v-3Z" />
+			<path opacity=".74" d="M16 9h3v1h2v2h-3v-1h-2V9ZM7 9h3v2H8v2H6v-2h1V9Zm1 5h3v2h-1v1H9v1H8v1H6v1H3v-2h2v-1h1v-1h1v-1h1v-1Z" />
+			<path opacity=".45" d="M2 6h5v2H2V6ZM1 10h4v2H1v-2Z" />
+		</template>
+		<template v-else-if="name === 'sneak'">
+			<path d="M13 5h5v5h-5V5ZM7 11h8v2h-1v3H6v-4h1v-1Zm4 5h5v2h1v4h-4v-4h-2v-2Z" />
+			<path opacity=".74" d="M15 12h2v1h2v2h-3v-1h-1v-2ZM6 16h4v2H9v2h1v2H5v-4h1v-2Z" />
+		</template>
 		<template v-else-if="name === 'interact'"><path d="M5 3v17l5-5 4 7 3-2-4-7h7Z" fill="currentColor" stroke="none" /></template>
 		<template v-else-if="name === 'inspect'"><path d="M9 2h6v7h7v6h-7v7H9v-7H2V9h7Z" fill="currentColor" stroke="none" /></template>
 		<template v-else-if="name === 'left' || name === 'right' || name === 'quick-move'">
@@ -53,10 +76,14 @@
 		<template v-else-if="name === 'chevron-right'"><path d="m9 6 6 6-6 6" /></template>
 		<template v-else-if="name === 'eye'"><path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6Z" /><circle cx="12" cy="12" r="2.75" /></template>
 		<template v-else-if="name === 'eye-off'"><path d="M3 3l18 18M10.6 10.7a2.7 2.7 0 0 0 3.7 3.7M9.4 5.3A10.7 10.7 0 0 1 12 5c6.2 0 10 7 10 7a17.6 17.6 0 0 1-3.4 4.2M6.2 6.4A17.7 17.7 0 0 0 2 12s3.8 7 10 7a10.4 10.4 0 0 0 4.6-1" /></template>
+		<template v-else-if="name === 'keyboard'"><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12.5h.01M10 12.5h.01M14 12.5h.01M18 12.5h.01M8 16h8" /></template>
 	</svg>
 </template>
 <script setup>
-defineProps({ name: { type: String, required: true } });
+import { computed } from 'vue';
+const props = defineProps({ name: { type: String, required: true } });
+const pixelViewBoxes = { mine: '0 0 16 16', place: '0 0 24 24', jump: '0 0 24 24', sprint: '0 0 24 24', sneak: '0 0 24 24' };
+const pixelViewBox = computed(() => pixelViewBoxes[props.name] || '');
 </script>
 <style scoped>
 svg { width: var(--icon-size); height: var(--icon-size); flex: none; }

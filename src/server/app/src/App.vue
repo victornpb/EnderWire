@@ -52,7 +52,7 @@
 			</footer>
 		</div>
 	</main>
-	<main v-else class="app-shell" :class="{ 'dock-right': chatPosition === 'right', 'chat-collapsed': !dockExpanded, 'control-shell': ui.tab === 'control', 'landscape-control': landscapeControl }" :style="dockStyle">
+	<main v-else class="app-shell" :class="{ 'dock-right': chatPosition === 'right', 'chat-collapsed': !dockExpanded, 'control-shell': ui.tab === 'control', 'landscape-control': landscapeControl, 'landscape-immersive': landscapeControl && ui.landscapeImmersive }" :style="dockStyle">
 		<div class="app-body" :class="{ 'chat-page': ui.tab === 'chat', 'world-page': ui.tab === 'control' }">
 		<header id="more-menu" class="topbar" :class="{ 'info-popover compact-session': compactControl, 'no-stats': !(ui.state.connected && !ui.offline) }" :popover="compactControl ? 'auto' : null" aria-label="Session and game settings">
 			<div class="brand">
@@ -169,7 +169,12 @@
 					<span>{{ tab.label }}</span>
 				</button>
 			</nav>
+			<button v-if="landscapeControl" class="nav-tab mobile-menu-trigger" type="button" aria-label="Fullscreen" title="Maximize game view" @click="toggleLandscapeFullscreen"><UiIcon name="expand-screen" /></button>
 			<button v-if="compactControl" id="more-trigger" class="nav-tab mobile-menu-trigger" :class="{ 'has-alert': ui.offline || !ui.state.connected }" type="button" popovertarget="more-menu" aria-label="More" :title="ui.offline ? ui.connectionError : !ui.state.connected ? 'Player offline' : 'Session and game settings'"><UiIcon name="more" /><span v-if="ui.offline || !ui.state.connected" class="menu-alert-dot" aria-hidden="true"></span></button>
+		</div>
+		<div v-if="landscapeControl && ui.landscapeImmersive" class="immersive-bar" data-local-keys>
+			<button class="immersive-btn" type="button" aria-label="Exit fullscreen" title="Show navigation bar" @click="toggleLandscapeFullscreen"><UiIcon name="collapse" /></button>
+			<button class="immersive-btn" :class="{ 'has-alert': ui.offline || !ui.state.connected }" type="button" popovertarget="more-menu" aria-label="More" :title="ui.offline ? ui.connectionError : !ui.state.connected ? 'Player offline' : 'Session and game settings'"><UiIcon name="more" /><span v-if="ui.offline || !ui.state.connected" class="menu-alert-dot" aria-hidden="true"></span></button>
 		</div>
 		<div v-if="ui.journal.error" class="message-bar error" role="alert">{{ ui.journal.error }}</div>
 		<div v-if="ui.error" class="message-bar error" role="alert"><span>{{ ui.error }}</span><button class="text-button" @click="ui.error = ''">Dismiss</button></div>
@@ -177,7 +182,7 @@
 		<div v-if="ui.notice" class="message-bar" role="status"><span>{{ ui.notice }}</span><button class="text-button" @click="ui.notice = ''">Dismiss</button></div>
 		<div class="workspace" :class="{ 'with-sidebar': hasSidebar, 'board-workspace': boardView }">
 			<section class="main-view" :class="{ 'interaction-blocked': boardView && ui.mode !== 'inspect' && interactionBlock }" :data-tap-mode="boardView ? ui.mode : null">
-				<ControlView v-if="ui.tab === 'control' || pipActive" ref="world-controls" :active="ui.tab === 'control'" :compact="compactControl" :orientation="ui.viewport.width > ui.viewport.height ? 'landscape' : 'portrait'" :pip="pipActive" :pip-docked="pipDocked" :can-dock-pip="dockExpanded" @toggle-pip-dock="setPipFloating(!ui.pipFloating)" @open-streaming="openControlFromPip" @close-pip="setPip(false)" :remote="ui.remote" :state="ui.state" :guest="ui.guest" :enabled="canHoldInput" @error="ui.error = $event" @hotbar="selectHotbar" />
+				<ControlView v-if="ui.tab === 'control' || pipActive" ref="world-controls" :active="ui.tab === 'control'" :compact="compactControl" :orientation="ui.viewport.width > ui.viewport.height ? 'landscape' : 'portrait'" :pip="pipActive" :pip-docked="pipDocked" :can-dock-pip="dockExpanded" @toggle-pip-dock="setPipFloating(!ui.pipFloating)" @open-streaming="openControlFromPip" @close-pip="setPip(false)" :remote="ui.remote" :state="ui.state" :guest="ui.guest" :offline="ui.offline" :busy="ui.busy" :active-task="activeTask" :enabled="canHoldInput" @stop="stop" @enable="enable" @resume-game="act('resume-game')" @error="ui.error = $event" @hotbar="selectHotbar" />
 				<template v-if="ui.tab === 'donutsmp' && onDonutSmp">
 					<div class="subnav-bar">
 						<nav aria-label="DonutSMP views">
@@ -324,6 +329,25 @@
 						</div>
 					</div>
 					<SellTimingSettings :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
+					<div class="cp-card">
+						<div class="cp-card-header">
+							<h2>Preferences</h2>
+							<span class="cp-card-meta">This browser</span>
+						</div>
+						<div class="cp-card-body cp-settings-list">
+							<div class="cp-setting-row">
+								<span class="cp-setting-info">
+									<span class="cp-setting-title">Reset all preferences</span>
+									<span class="cp-setting-desc">Restores layout, dock, PiP, Control, and display preferences to defaults without deleting market history, bookmarks, Auto Sell config, or touch layouts.</span>
+								</span>
+								<div v-if="ui.confirmResetPrefs" class="cp-reset-actions">
+									<button type="button" class="inv-btn" @click="ui.confirmResetPrefs = false">Cancel</button>
+									<button type="button" class="inv-btn inv-btn-danger" @click="resetAllPreferences">Confirm reset</button>
+								</div>
+								<button v-else type="button" class="inv-btn" @click="ui.confirmResetPrefs = true">Reset defaults</button>
+							</div>
+						</div>
+					</div>
 				</section>
 			</section>
 			<aside v-if="hasSidebar" class="side-view">
@@ -366,7 +390,7 @@
 			<div v-show="pipDocked" id="pip-dock" class="pip-dock"></div>
 		</div>
 		<div v-if="ui.tab !== 'chat' && !compactControl && !dockExpanded && ui.chatFilters.chat" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in ui.chatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>
-		<PlayerHud v-if="ui.state.player && ui.state.protocolVersion >= 7 && !ui.dock.hudCollapsed" :player="ui.state.player" :items="hotbar" :icons="icons" :offhand="offhand" :enabled="canHoldInput && ui.state.screen?.gameplay === true" :status-mode="hudStatusMode" @select="selectHotbar" />
+		<PlayerHud v-if="ui.state.player && ui.state.protocolVersion >= 7 && !ui.dock.hudCollapsed" :player="ui.state.player" :items="hotbar" :icons="icons" :offhand="offhand" :enabled="canHoldInput && ui.state.screen?.gameplay === true" :status-mode="hudStatusMode" @select="selectHotbar" @collapse="editDock('hudCollapsed', true)" />
 		<Teleport to="body"><div v-if="boardView && ui.mode === 'interact' && ui.state.screen?.carried.count" class="carried-cursor" :style="{ left: ui.pointerX + 'px', top: ui.pointerY + 'px' }"><img v-if="icons[ui.state.screen.carried.iconKey]" :src="icons[ui.state.screen.carried.iconKey]" alt=""><span>{{ ui.state.screen.carried.count }}</span></div></Teleport>
 		<dialog ref="buy-confirm-dialog" class="buy-confirm-dialog" aria-labelledby="buy-confirm-title" @cancel.prevent="cancelBuyConfirm">
 			<template v-if="buyConfirmDialogVisible">
@@ -438,22 +462,27 @@ const buyConfirmDialogEl = useTemplateRef('buy-confirm-dialog');
 const donutTabs = [{ id: 'buy', label: 'Buy Auction' }, { id: 'market', label: 'Market' }, { id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }];
 const tabs = [{ id: 'control', label: 'Control', icon: 'world' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP' }, { id: 'chat', label: 'Chat' }, { id: 'control-panel', label: 'Control Panel', icon: 'settings' }];
 const modes = [{ id: 'interact', label: 'Interact' }, { id: 'inspect', label: 'Inspect' }, { id: 'left', label: 'Left click' }, { id: 'right', label: 'Right click' }, { id: 'quick-move', label: 'Shift click' }];
+const touchDevice = matchMedia('(pointer: coarse)').matches;
+const mobileLaunch = touchDevice || innerWidth <= 760;
 const pipStateKey = `${__APP_SLUG_NAME__}:pip-open`;
 const pipDockKey = `${__APP_SLUG_NAME__}:pip-floating`;
 const autoSwitchContainerKey = `${__APP_SLUG_NAME__}:auto-switch-container`;
 const autoSwitchAuctionBuyKey = `${__APP_SLUG_NAME__}:auto-switch-auction-buy`;
 const buyConfirmModeKey = `${__APP_SLUG_NAME__}:buy-confirm-mode`;
-let savedPipState = false;
+let savedPipState = !mobileLaunch;
 let savedPipFloating = false;
 let savedAutoSwitchContainer = true;
 let savedAutoSwitchAuctionBuy = false;
 let savedBuyConfirmMode = 'inventory';
-try { savedPipState = localStorage.getItem(pipStateKey) === 'true'; } catch { }
+try {
+	const saved = localStorage.getItem(pipStateKey);
+	if (saved === 'true' || saved === 'false') savedPipState = saved === 'true';
+} catch { }
 try { savedPipFloating = localStorage.getItem(pipDockKey) === 'true'; } catch { }
 try { if (localStorage.getItem(autoSwitchContainerKey) === 'false') savedAutoSwitchContainer = false; } catch { }
 try { savedAutoSwitchAuctionBuy = localStorage.getItem(autoSwitchAuctionBuyKey) === 'true'; } catch { }
 try { if (localStorage.getItem(buyConfirmModeKey) === 'dialog') savedBuyConfirmMode = 'dialog'; } catch { }
-const ui = reactive({ password: '', showPassword: false, guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, buyConfirmDialog: { open: false, listing: null }, donutTab: 'sell', lastView: 'inventory', controlChatOpen: false, mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: false, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+const ui = reactive({ password: '', showPassword: false, guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, buyConfirmDialog: { open: false, listing: null }, donutTab: 'sell', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -462,11 +491,66 @@ try {
 	if (saved && ['auto', 'bottom', 'right'].includes(saved.position) && Number.isFinite(saved.bottom) && saved.bottom >= 10 && saved.bottom <= 60 && Number.isFinite(saved.right) && saved.right >= 10 && saved.right <= 60 && typeof saved.collapsed === 'boolean' && typeof saved.hudCollapsed === 'boolean' && ['compact', 'normal', 'hidden'].includes(saved.statusMode)) Object.assign(ui.dock, saved);
 } catch { }
 const chatPosition = computed(() => ui.viewport.height >= ui.viewport.width || ui.dock.position === 'bottom' ? 'bottom' : 'right');
-function resizeViewport() { ui.viewport.width = innerWidth; ui.viewport.height = innerHeight; }
+function standaloneDisplay() {
+	return Boolean(window.navigator?.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches);
+}
+let viewportResetTimer;
+function resizeViewport() {
+	ui.viewport.width = innerWidth;
+	ui.viewport.height = innerHeight;
+	if (!touchDevice) return;
+	const vv = window.visualViewport;
+	const visualHeight = vv ? Math.round(vv.height) : innerHeight;
+	const keyboardOpen = visualHeight > 0 && visualHeight < innerHeight - 80;
+	document.documentElement.style.setProperty('--app-height', keyboardOpen ? `${visualHeight}px` : '');
+}
+function handleOrientationChange() {
+	clearTimeout(viewportResetTimer);
+	if (touchDevice && document.activeElement instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+		document.activeElement.blur();
+	}
+	const sync = () => {
+		resizeViewport();
+		if (landscapeControl.value && !standaloneDisplay()) {
+			window.scrollTo(0, 1);
+		} else if (window.scrollX !== 0 || window.scrollY !== 0) {
+			window.scrollTo(0, 0);
+		}
+	};
+	sync();
+	viewportResetTimer = setTimeout(sync, 250);
+}
+function handleFocusOut() {
+	if (!touchDevice) return;
+	setTimeout(() => {
+		const active = document.activeElement;
+		if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
+		resizeViewport();
+		if (!landscapeControl.value && (window.scrollX !== 0 || window.scrollY !== 0)) window.scrollTo(0, 0);
+	}, 80);
+}
+function toggleLandscapeFullscreen() {
+	const entering = !ui.landscapeImmersive;
+	ui.landscapeImmersive = entering;
+	if (entering) {
+		if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+			document.documentElement.requestFullscreen().catch(() => { });
+		}
+		if (!standaloneDisplay()) window.scrollTo(0, 1);
+	} else if (document.fullscreenElement && document.exitFullscreen) {
+		document.exitFullscreen().catch(() => { });
+	}
+}
 const onDonutSmp = computed(() => !ui.offline && isDonutSmp(ui.state));
 const remoteTabs = computed(() => tabs.filter(tab => tab.id !== 'donutsmp' || onDonutSmp.value));
-const touchDevice = matchMedia('(pointer: coarse)').matches;
 const landscapeControl = computed(() => ui.tab === 'control' && touchDevice && ui.viewport.width > ui.viewport.height);
+watch(landscapeControl, active => {
+	if (!active) ui.landscapeImmersive = false;
+	const collapseBrowserChrome = Boolean(active && touchDevice && !standaloneDisplay());
+	document.body.classList.toggle('landscape-scroll-collapse', collapseBrowserChrome);
+	if (collapseBrowserChrome) requestAnimationFrame(() => window.scrollTo(0, 1));
+	else if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+}, { immediate: true });
 const compactControl = computed(() => ui.tab === 'control' && (ui.viewport.width <= 760 || touchDevice));
 const hudStatusMode = computed(() => landscapeControl.value && ui.dock.statusMode === 'normal' ? 'compact' : ui.dock.statusMode);
 const dockExpanded = computed(() => compactControl.value ? ui.controlChatOpen : !ui.dock.collapsed && ui.tab !== 'chat');
@@ -502,6 +586,28 @@ function viewAuctionAsTable(always = false) {
 	} else {
 		openDonutTab('buy');
 	}
+}
+function resetAllPreferences() {
+	const prefix = `${__APP_SLUG_NAME__}:`;
+	const preserveDataKeys = new Set([`${prefix}sell-config`, `${prefix}auction-search-history`]);
+	try {
+		for (const key of Object.keys(localStorage)) {
+			if (key.startsWith(prefix) && !preserveDataKeys.has(key)) localStorage.removeItem(key);
+		}
+	} catch { }
+	const isMobile = touchDevice || innerWidth <= 760;
+	ui.pip = !isMobile && !ui.guest;
+	ui.pipFloating = false;
+	ui.autoSwitchContainer = true;
+	ui.autoSwitchAuctionBuy = false;
+	ui.buyConfirmMode = 'inventory';
+	Object.assign(ui.dock, { position: 'auto', bottom: 20, right: 25, collapsed: isMobile, hudCollapsed: false, statusMode: 'compact' });
+	Object.assign(ui.chatFilters, { chat: true, event: true });
+	Object.assign(ui.market.view, defaultMarketView());
+	hasMarketDraft = false;
+	worldControls.value?.resetPreferences?.();
+	ui.confirmResetPrefs = false;
+	ui.notice = 'All preferences reset to defaults.';
 }
 const dockStyle = computed(() => ({ '--chat-bottom': `${ui.dock.bottom}dvh`, '--chat-side': `${ui.dock.right}vw` }));
 function saveDock() { try { localStorage.setItem(dockKey, JSON.stringify(ui.dock)); } catch { ui.error = 'Dock layout could not be saved in this browser.'; } }
@@ -566,7 +672,10 @@ function syncBuyUrl({ query = '', search = '', push = false } = {}) {
 	if (push) history.pushState(null, '', url);
 	else history.replaceState(null, '', url);
 }
-ui.market = { form: { query: '', pages: 3, stackSize: null, details: '', auctionSort: 'lowest-price' }, run: { id: null, version: -1, phase: 'idle', running: false, page: 0, observed: 0, results: [], countdown: null, form: {} }, history: [], distributions: [], historyMode: false, historyLoading: false, historyTruncated: false, lastItem: null, catalog: { items: [], total: 0 }, catalogLoading: false, watchlistRun: { running: false, index: 0, total: 0, current: '' }, view: { catalogSearch: '', librarySort: 'active', libraryPriceBasis: 'item', libraryCategory: 'all', watchlist: [], hideFilledShulkers: true, hideEnchanted: false, libraryPageSize: 50, compareSize: 64, distributionScope: 'all', distributionQuantity: 1, distributionBuyQuantity: 64, distributionSellQuantity: 1, distributionRange: 'typical', distributionAxis: 'units', distributionScale: 'auto', distributionGrouping: 'exact', distributionPlot: 'scatter', distributionPriceBasis: 'item', distributionPriceFrom: 0, distributionPriceTo: 100, distributionTrimPercentile: 0, heatmapQuantity: null, period: 'all', from: '', to: '', fee: 2, grouped: true, onlyDeals: false, pageSize: 50, variant: null }, sortBy: 'unit-price', direction: 'asc' };
+function defaultMarketView() {
+	return { catalogSearch: '', librarySort: 'active', libraryPriceBasis: 'item', libraryCategory: 'all', watchlist: [], hideFilledShulkers: true, hideEnchanted: false, libraryPageSize: 50, compareSize: 64, distributionScope: 'all', distributionQuantity: 1, distributionBuyQuantity: 64, distributionSellQuantity: 1, distributionRange: 'typical', distributionAxis: 'units', distributionScale: 'auto', distributionGrouping: 'exact', distributionPlot: 'scatter', distributionPriceBasis: 'item', distributionPriceFrom: 0, distributionPriceTo: 100, distributionTrimPercentile: 0, heatmapQuantity: null, period: 'all', from: '', to: '', fee: 2, grouped: true, onlyDeals: false, pageSize: 50, variant: null };
+}
+ui.market = { form: { query: '', pages: 3, stackSize: null, details: '', auctionSort: 'lowest-price' }, run: { id: null, version: -1, phase: 'idle', running: false, page: 0, observed: 0, results: [], countdown: null, form: {} }, history: [], distributions: [], historyMode: false, historyLoading: false, historyTruncated: false, lastItem: null, catalog: { items: [], total: 0 }, catalogLoading: false, watchlistRun: { running: false, index: 0, total: 0, current: '' }, view: defaultMarketView(), sortBy: 'unit-price', direction: 'asc' };
 const marketDraftKey = __APP_SLUG_NAME__ + ':market-draft';
 let hasMarketDraft = false;
 try { const saved = JSON.parse(localStorage.getItem(marketDraftKey)); if (saved?.form) { Object.assign(ui.market, { form: saved.form, sortBy: saved.sortBy, direction: saved.direction }); if (saved.view) Object.assign(ui.market.view, saved.view); hasMarketDraft = true; } } catch { }
@@ -847,6 +956,13 @@ const containerTitle = computed(() => String(ui.state.screen?.title || '').repla
 const hasSidebar = computed(() => Boolean(ui.selected && boardView.value));
 const updated = computed(() => ui.state.protocolVersion >= 2);
 const isRunning = computed(() => ui.sell.running || ui.sell.refreshingAuction || ui.orders.run.running || ui.market.run.running || ui.market.watchlistRun.running);
+const activeTask = computed(() => {
+	if (ui.sell.running) return 'Auto Sell';
+	if (ui.sell.refreshingAuction) return 'the auction refresh';
+	if (ui.orders.run.running) return 'Order collection';
+	if (ui.market.watchlistRun.running || ui.market.run.running) return 'the Market scan';
+	return '';
+});
 const canAct = computed(() => Boolean(!ui.guest && ui.state.connected && ui.state.enabled && !ui.offline && !ui.busy && !ui.desktopBusy && !isRunning.value));
 const canRefreshSellAuction = computed(() => typeof ui.sell.refreshingAuction === 'boolean'
 	&& (canAct.value || Boolean(ui.sell.running && !ui.guest && ui.state.enabled && !ui.offline && ui.sell.session === ui.state.session)));
@@ -949,6 +1065,7 @@ function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory
 	ui.donutTab = donutTab;
 	ui.selected = null;
 	ui.confirmDrop = false;
+	ui.confirmResetPrefs = false;
 	cancelStopConfirm();
 	if (fromHistory) return;
 	if (tab === 'donutsmp' && donutTab === 'buy' && (buyUrlState.query || buyUrlState.search)) {
@@ -1448,6 +1565,9 @@ function containerKey(event) {
 }
 onMounted(async () => {
 	window.addEventListener('resize', resizeViewport);
+	window.addEventListener('orientationchange', handleOrientationChange);
+	window.visualViewport?.addEventListener('resize', resizeViewport);
+	document.addEventListener('focusout', handleFocusOut);
 	window.addEventListener('popstate', restoreTab);
 	chatTimer = setInterval(() => { ui.chatOverlay = ui.chatOverlay.filter(message => message.expires > Date.now()); }, 500);
 	window.addEventListener('pointermove', movePointer); window.addEventListener('pointerup', endGesture); window.addEventListener('pointercancel', cancelGesture); window.addEventListener('blur', cancelGesture); window.addEventListener('keydown', containerKey);
@@ -1458,7 +1578,7 @@ onMounted(async () => {
 	} catch { }
 	finally { ui.connecting = false; }
 });
-onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('popstate', restoreTab); clearInterval(chatTimer); clearTimeout(stopConfirmTimer); escapeInput?.close(); ui.remote?.close(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
+onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('orientationchange', handleOrientationChange); window.visualViewport?.removeEventListener('resize', resizeViewport); document.removeEventListener('focusout', handleFocusOut); clearTimeout(viewportResetTimer); document.body.classList.remove('landscape-scroll-collapse'); document.documentElement.style.removeProperty('--app-height'); window.removeEventListener('popstate', restoreTab); clearInterval(chatTimer); clearTimeout(stopConfirmTimer); escapeInput?.close(); ui.remote?.close(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
 </script>
 
 <style>
@@ -1485,7 +1605,7 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window
 	--compact-chat-height: 240px; --chat-log-size: 14px; --chat-preview-size: 13px; --sell-content-width: 720px; --sell-inventory-width: 420px; --sell-card-width: 280px; --sell-editor-width: 640px; --delay-icon-size: 28px; --pip-width: 320px; --pip-min-width: 160px; --pip-shadow: 0 8px 24px rgb(0 0 0 / 55%); --world-panel-width: 336px; --world-touch: 44px; --world-screen-off: #000;
 	--touch-stick-size: 152px; --touch-actions-width: 212px; --touch-key-min: 44px; --touch-key-size: 52px; --touch-actions-height: calc(2 * var(--touch-key-size) + var(--touch-key-min) + 2 * var(--gap-sm)); --touch-key-radius: 12px; --touch-jump-icon: 26px; --touch-edit-handle: 24px; --touch-edit-stick-min: 72px;
 	--touch-portrait-stick-size: 184px; --touch-portrait-deck-min: 212px; --touch-grid-line: rgb(255 255 255 / 26%); --touch-grid-subline: rgb(255 255 255 / 10%);
-	--landscape-nav-height: 36px; --landscape-menu-key-height: 28px;
+	--landscape-nav-height: 30px; --landscape-menu-key-height: 28px;
 	--menu-shortcut-width: 54px; --menu-shortcut-height: 34px; --touch-deck: #1a2222; --touch-key: #354443; --touch-jump: #47633a; --touch-edge: #70817e;
 	--panel-gap: 12px; --nav-size: 12px; --status-size: 11px; --sidebar-narrow: 240px; --empty-height: 160px;
 	--status-layer: 20; --status-width: 460px;
@@ -1496,9 +1616,18 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window
 	--price-listed: #80bfff; --price-tax: #f0b55a; --price-final: #ff8888; --tax-input-width: 100px;
 }
 * { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; background: var(--bg); }
 body { margin: 0; background: var(--bg); color: var(--text); font: var(--font); }
+body.landscape-scroll-collapse { min-height: calc(100lvh + 1px); overscroll-behavior-y: none; }
 body:has(dialog[open]) { overflow: hidden; overscroll-behavior: none; }
 button, input, select, textarea { font: inherit; color: inherit; border-radius: 0; }
+@supports (-webkit-touch-callout: none) {
+	input:not([type='checkbox']):not([type='radio']):not([type='range']),
+	select,
+	textarea {
+		font-size: max(16px, 1em) !important;
+	}
+}
 button { cursor: pointer; }
 [data-tap-mode='inspect'] .tile { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24'%3E%3Cpath d='M9 2h6v7h7v6h-7v7H9v-7H2V9h7Z' fill='white' stroke='black' stroke-width='2'/%3E%3C/svg%3E") 12 12, crosshair; }
 [data-tap-mode='interact'] .tile { cursor: default; }
@@ -1546,7 +1675,8 @@ img { image-rendering: pixelated; }
 </style>
 
 <style scoped>
-.app-shell { height: 100dvh; display: grid; grid-template-areas: 'body' 'hud' 'chat'; grid-template-rows: minmax(0, 1fr) auto clamp(var(--dock-min-height), var(--chat-bottom), 60dvh); padding-bottom: env(safe-area-inset-bottom); }
+.app-shell { height: var(--app-height, 100dvh); display: grid; grid-template-areas: 'body' 'hud' 'chat'; grid-template-rows: minmax(0, 1fr) auto clamp(var(--dock-min-height), var(--chat-bottom), 60dvh); padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+.app-shell.landscape-control { position: sticky; top: 0; }
 .app-shell.chat-collapsed { grid-template-rows: minmax(0, 1fr) auto 0; }
 .app-shell.dock-right { grid-template-areas: 'body chat' 'hud chat'; grid-template-columns: minmax(0, 1fr) clamp(var(--dock-min-width), var(--chat-side), 60vw); grid-template-rows: minmax(0, 1fr) auto; }
 .app-shell.dock-right.chat-collapsed { grid-template-columns: minmax(0, 1fr) 0; }
@@ -1846,6 +1976,12 @@ img { image-rendering: pixelated; }
 	background: color-mix(in srgb, var(--accent) 16%, #181818);
 	color: var(--accent);
 }
+.cp-reset-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+}
 .buy-confirm-dialog {
 	width: min(440px, calc(100vw - 24px));
 	max-height: calc(100dvh - 24px);
@@ -2045,14 +2181,44 @@ img { image-rendering: pixelated; }
 .subnav-tab.active { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 .world-page:has(.mobile-menu-trigger) > .toolbar { flex: none; margin-bottom: var(--gap-xs); }
 .landscape-control .world-page {
-	padding-block: var(--gap-xs);
+	padding-block: 2px;
 	padding-inline: max(var(--gap-xs), env(safe-area-inset-left)) max(var(--gap-xs), env(safe-area-inset-right));
 }
-.landscape-control .toolbar { margin-bottom: var(--gap-xs); }
+.landscape-control .toolbar { margin-bottom: 2px; }
 .landscape-control .toolbar nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 1 1 0; min-width: 0; }
-.landscape-control .nav-tab { flex-direction: row; gap: 5px; min-height: var(--landscape-nav-height); padding: 4px 8px; font-size: var(--nav-size); }
+.landscape-control .nav-tab { flex-direction: row; gap: 5px; min-height: var(--landscape-nav-height); padding: 2px 6px; font-size: var(--nav-size); }
 .landscape-control .nav-tab span { white-space: nowrap; }
-.landscape-control :deep(.player-hud) { padding-block: 0; }
+.landscape-control :deep(.player-hud) { padding-block: 2px; }
+.landscape-immersive .toolbar { display: none; }
+.immersive-bar {
+	position: absolute;
+	z-index: 6;
+	top: 10px;
+	right: max(46px, calc(env(safe-area-inset-right) + 46px));
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+	background: #141414cc;
+	backdrop-filter: blur(4px);
+}
+.immersive-btn {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 30px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: 3px;
+	background: transparent;
+	color: var(--text);
+}
+.immersive-btn :deep(svg) { width: 15px; height: 15px; }
+.immersive-btn:hover { background: var(--market-hover); color: var(--white); }
 .compact-session:not(:popover-open) { display: none; }
 .compact-session:popover-open {
 	inset: calc(var(--touch) + 2 * var(--gap-sm)) var(--gap-sm) auto auto;
@@ -2073,6 +2239,7 @@ img { image-rendering: pixelated; }
 .compact-session .top-stats { order: 1; margin-left: 0; margin-right: 0; padding: 8px 12px; border-left: 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); justify-content: space-between; }
 .compact-session .app-menu { order: 2; display: flex; flex-direction: column; }
 #mobile-game-settings { order: 3; padding: 8px 10px; border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+#mobile-game-settings:empty { display: none; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--panel-gap); align-items: start; }
 .workspace.with-sidebar { grid-template-columns: minmax(0, 1fr) var(--sidebar-width); }
 .workspace.board-workspace { max-width: 520px; margin-inline: auto; gap: 10px 14px; }
@@ -2447,10 +2614,10 @@ img { image-rendering: pixelated; }
 @media (prefers-reduced-motion: reduce) { .chat-toast { animation: none; } }
 .carried-cursor { position: fixed; z-index: var(--tooltip-layer); width: var(--cursor-size); height: var(--cursor-size); pointer-events: none; } .carried-cursor img { width: 100%; height: 100%; } .carried-cursor span { position: absolute; bottom: 0; right: 0; font: var(--font-count); text-shadow: var(--count-shadow); }
 .login-screen {
-	min-height: 100dvh;
+	min-height: var(--app-height, 100dvh);
 	display: grid;
 	place-items: center;
-	padding: clamp(16px, 4vw, 32px);
+	padding: max(clamp(16px, 4vw, 32px), env(safe-area-inset-top)) max(clamp(16px, 4vw, 32px), env(safe-area-inset-right)) max(clamp(16px, 4vw, 32px), env(safe-area-inset-bottom)) max(clamp(16px, 4vw, 32px), env(safe-area-inset-left));
 	background:
 		radial-gradient(640px 320px at 50% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 72%),
 		linear-gradient(rgb(255 255 255 / 2.2%) 1px, transparent 1px),

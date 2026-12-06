@@ -119,3 +119,151 @@ test('desktop layout displays the game board and inspector together', async ({ p
 	expect(inspector.x).toBeGreaterThan(board.x + board.width);
 	await page.screenshot({ path: '.local/desktop-container-v2.png', fullPage: true });
 });
+
+test.describe('iOS mobile viewport and landscape fullscreen', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+	test('prevents iOS auto-zoom, serves standalone manifest, and supports collapsible landscape Control fullscreen', async ({ page }) => {
+		const viewportContent = await page.locator('meta[name="viewport"]').getAttribute('content');
+		expect(viewportContent).toContain('maximum-scale=1.0');
+		expect(viewportContent).toContain('viewport-fit=cover');
+		expect(await page.locator('meta[name="apple-mobile-web-app-capable"]').getAttribute('content')).toBe('yes');
+		const manifest = await page.request.get('/manifest.webmanifest');
+		expect(manifest.status()).toBe(200);
+		expect((await manifest.json()).display).toBe('standalone');
+
+		const state = fixture();
+		state.enabled = true;
+		state.capabilities.keyboardInput = true;
+		state.screen = { ...state.screen, gameplay: true, interactive: false, title: 'Game' };
+		await page.route('**/api/state', route => route.fulfill({ json: state }));
+
+		await page.getByRole('button', { name: 'Control', exact: true }).click();
+		await expect(page.locator('body')).not.toHaveClass(/landscape-scroll-collapse/);
+
+		// Rotate to landscape (iPhone dimensions).
+		await page.setViewportSize({ width: 844, height: 390 });
+		await expect(page.locator('.app-shell')).toHaveClass(/landscape-control/);
+		await expect(page.locator('body')).toHaveClass(/landscape-scroll-collapse/);
+		const normalGameBox = await page.locator('.world-layout').boundingBox();
+		await page.screenshot({ path: '.local/ios-landscape-control.png' });
+
+		// Enter immersive fullscreen to hide the nav bar and maximize the game viewport.
+		await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+		await expect(page.locator('.app-shell')).toHaveClass(/landscape-immersive/);
+		await expect(page.locator('.toolbar')).toBeHidden();
+		await expect(page.getByRole('button', { name: 'Exit fullscreen', exact: true })).toBeVisible();
+		const fullscreenGameBox = await page.locator('.world-layout').boundingBox();
+		expect(fullscreenGameBox.height).toBeGreaterThan(normalGameBox.height + 20);
+		await page.screenshot({ path: '.local/ios-landscape-fullscreen.png' });
+
+		// Exit fullscreen restores the navigation bar.
+		await page.getByRole('button', { name: 'Exit fullscreen', exact: true }).click();
+		await expect(page.locator('.toolbar')).toBeVisible();
+
+		// Rotate back to portrait clears landscape scroll-collapse cleanly.
+		await page.setViewportSize({ width: 390, height: 844 });
+		await expect(page.locator('.app-shell')).not.toHaveClass(/landscape-control/);
+		await expect(page.locator('body')).not.toHaveClass(/landscape-scroll-collapse/);
+
+		// In mobile portrait, the OSD sits cleanly above the game video so nothing covers the stream,
+		// and growing coords or long block names never wrap or shift the game screen.
+		const osdBox = await page.locator('.preview-osd').boundingBox();
+		const gameBox = await page.locator('.game-view').boundingBox();
+		expect(osdBox.y + osdBox.height).toBeLessThanOrEqual(gameBox.y + 1);
+		state.player.x = 60423;
+		state.player.y = -53;
+		state.player.z = -47255;
+		state.target = { type: 'block', name: 'Waxed Weathered Cut Copper Stairs' };
+		await expect(page.locator('.preview-target')).toContainText('Waxed Weathered Cut Copper Stairs');
+		const gameBoxAfter = await page.locator('.game-view').boundingBox();
+		expect(gameBoxAfter.y).toBe(gameBox.y);
+		await page.screenshot({ path: '.local/ios-portrait-control.png' });
+
+		// In mobile portrait edit mode, the Reset/Cancel/Save bar is centered over the game screen (game-view), clear of controls,
+		// and the Keyboard touch button is present and adjustable alongside the other touch buttons.
+		await expect(page.locator('[data-touch-slot="keyboard"]')).toBeVisible();
+		await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+		await page.getByRole('button', { name: 'Edit layout', exact: true }).click();
+		const editBar = page.getByRole('group', { name: 'Edit touch layout', exact: true });
+		await expect(editBar).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Adjust Keyboard', exact: true })).toBeVisible();
+		const previewBox = await page.locator('.game-view').boundingBox();
+		const editBox = await editBar.boundingBox();
+		expect(editBox.y + editBox.height / 2).toBeCloseTo(previewBox.y + previewBox.height / 2, 0);
+		await page.screenshot({ path: '.local/ios-portrait-edit-layout.png' });
+		await editBar.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(editBar).toHaveCount(0);
+	});
+});
+
+test('Control view overlays FPS, coords, and target on top-left and puts all settings in top-right menu', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	const state = fixture();
+	state.enabled = true;
+	state.screen = { ...state.screen, gameplay: true, interactive: false, title: 'Game' };
+	await page.route('**/api/state', route => route.fulfill({ json: state }));
+
+	await page.getByRole('button', { name: 'Control', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Capture cursor', exact: true })).toBeVisible();
+	const readouts = page.locator('.preview-readouts');
+	const targetOverlay = page.locator('.preview-target');
+	await expect(readouts).toContainText('FPS');
+	await expect(readouts).not.toContainText('XYZ');
+	await expect(targetOverlay).toContainText('Looking at');
+	await expect(targetOverlay).toContainText('Air');
+	await page.screenshot({ path: '.local/control-overlay-desktop.png' });
+
+	// Open the unified top-right Control settings menu.
+	const menuBtn = page.getByRole('button', { name: 'Control settings', exact: true });
+	await menuBtn.click();
+	const menu = page.getByRole('group', { name: 'Control settings', exact: true });
+	await expect(menu).toBeVisible();
+	await expect(menu.getByRole('button', { name: 'Streaming quality', exact: true })).toBeVisible();
+	await expect(menu.getByRole('button', { name: 'Release inputs', exact: true })).toBeVisible();
+	await expect(menu.getByLabel('Show looking at')).toBeChecked();
+	await expect(menu.getByLabel('Show coordinates')).not.toBeChecked();
+	await expect(menu.getByLabel('Show FPS')).toBeChecked();
+	await expect(menu.getByLabel('Show bitrate')).not.toBeChecked();
+	const sensitivity = menu.getByLabel(/Drag look sensitivity/);
+	await expect(menu).toContainText('2.0x');
+	await sensitivity.fill('3.5');
+	await expect(menu).toContainText('3.5x');
+	await page.screenshot({ path: '.local/control-menu-desktop.png' });
+
+	// Toggle HUD readouts individually and verify they update cleanly.
+	await menu.getByLabel('Show FPS').uncheck();
+	await expect(readouts).toHaveCount(0);
+	await menu.getByLabel('Show looking at').uncheck();
+	await expect(targetOverlay).toHaveCount(0);
+
+	// Enable coordinates and verify XYZ -> Y-only shows compact "Y 64" without masked placeholders.
+	await menu.getByLabel('Show coordinates').check();
+	await expect(readouts).toContainText('XYZ');
+	await expect(readouts).toContainText('128 / 64 / -32');
+	await menu.getByRole('group', { name: 'Coordinate detail' }).getByRole('button', { name: 'Y only', exact: true }).click();
+	await expect(readouts.locator('.coordinates')).toHaveText('Y64');
+	await menu.getByRole('group', { name: 'Input layout' }).getByRole('button', { name: 'Touch', exact: true }).click();
+	await expect(menu.getByRole('button', { name: 'Edit layout', exact: true })).toBeVisible();
+	await menu.getByRole('group', { name: 'Input layout' }).getByRole('button', { name: 'Off', exact: true }).click();
+	await expect(page.locator('.input-pane')).toHaveCount(0);
+
+	// Control Panel Reset all preferences restores defaults without deleting data keys.
+	await page.evaluate(() => localStorage.setItem('enderwire:auction-search-history', JSON.stringify(['diamond'])));
+	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
+	await page.getByLabel('Auto-switch on Control').uncheck();
+	await page.getByRole('group', { name: 'Auction purchase confirmation' }).getByRole('button', { name: 'Dialog', exact: true }).click();
+	const prefsCard = page.locator('.cp-card').filter({ hasText: 'Reset all preferences' });
+	await prefsCard.getByRole('button', { name: 'Reset defaults', exact: true }).click();
+	await prefsCard.getByRole('button', { name: 'Confirm reset', exact: true }).click();
+
+	await expect(page.locator('.message-bar[role="status"]')).toContainText('All preferences reset to defaults.');
+	await expect(page.getByLabel('Auto-switch on Control')).toBeChecked();
+	await expect(page.getByRole('group', { name: 'Auction purchase confirmation' }).getByRole('button', { name: 'Inventory', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	expect(await page.evaluate(() => localStorage.getItem('enderwire:auction-search-history'))).toBe('["diamond"]');
+	expect(await page.evaluate(() => localStorage.getItem('enderwire:look-sensitivity'))).toBeNull();
+	await page.getByRole('button', { name: 'Control', exact: true }).click();
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	await expect(menu.getByLabel('Show coordinates')).not.toBeChecked();
+	await expect(menu).toContainText('2.0x');
+});

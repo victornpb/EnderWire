@@ -1,7 +1,7 @@
 <template>
-	<section ref="panel" class="game-pip" :class="{ docked, dragging, tucked: Boolean(tuckedSide), 'tucked-left': tuckedSide === 'left', 'tucked-right': tuckedSide === 'right', untucking }" aria-label="Game picture-in-picture" data-local-keys
+	<section ref="panel" class="game-pip" :class="{ docked, dragging, 'controls-open': controlsOpen, tucked: Boolean(tuckedSide), 'tucked-left': tuckedSide === 'left', 'tucked-right': tuckedSide === 'right', untucking }" aria-label="Game picture-in-picture" data-local-keys
 		:style="[{ '--pip-ratio': box.ratio }, !docked && { left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', aspectRatio: box.ratio }]"
-		@pointerdown="start($event)" @pointermove="move" @lostpointercapture="end">
+		@pointerdown="start($event)" @pointermove="move" @pointerup="end" @pointercancel="end" @lostpointercapture="end">
 		<div class="pip-viewport">
 			<img v-if="image" :src="image" alt="Live Minecraft game view" draggable="false" @load="fitImage">
 			<div v-else class="waiting">
@@ -9,7 +9,7 @@
 				<span class="waiting-text">Waiting for game view...</span>
 			</div>
 			<button v-if="docked" class="pip-dock-open" type="button" aria-label="Open Control view" title="Click to open Control view"
-				@click="emit('open-streaming')"></button>
+				@pointerdown="dockPointerDown" @click="onDockedTap"></button>
 			<button v-if="tuckedSide" class="pip-untuck-tab" type="button" aria-label="Restore picture-in-picture" title="Bring picture-in-picture back onscreen"
 				@pointerdown.stop @click="untuck">
 				<UiIcon :name="tuckedSide === 'left' ? 'chevron-right' : 'chevron-left'" />
@@ -84,10 +84,49 @@ const box = reactive({ left: 0, top: 0, width: 0, ratio: 16 / 9 });
 const viewport = reactive({ width: 0, height: 0 });
 const dragging = ref(false);
 const untucking = ref(false);
-let drag;
+const controlsOpen = ref(false);
+const pointers = new Map();
+let drag = null;
+let pinch = null;
+let gestureMoved = false;
+let lastDockPointerType = 'mouse';
 let minWidth;
 let edgeGap = 16;
 let untuckTimer;
+let controlsTimer;
+
+function showControls() {
+	controlsOpen.value = true;
+	scheduleHideControls();
+}
+function hideControls() {
+	controlsOpen.value = false;
+	clearTimeout(controlsTimer);
+}
+function scheduleHideControls() {
+	clearTimeout(controlsTimer);
+	if (qualityMenu.value?.matches(':popover-open')) return;
+	controlsTimer = setTimeout(() => { controlsOpen.value = false; }, 3000);
+}
+function outsidePointerDown(event) {
+	if (!controlsOpen.value) return;
+	if (panel.value?.contains(event.target) || qualityMenu.value?.contains(event.target)) return;
+	hideControls();
+}
+function dockPointerDown(event) {
+	lastDockPointerType = event.pointerType || 'mouse';
+}
+function onDockedTap() {
+	if (lastDockPointerType === 'touch') {
+		lastDockPointerType = 'mouse';
+		if (!controlsOpen.value) {
+			showControls();
+			return;
+		}
+		hideControls();
+	}
+	emit('open-streaming');
+}
 
 const tuckedSide = computed(() => {
 	if (props.docked || !box.width || !viewport.width) return null;
@@ -137,18 +176,76 @@ function resize(origin, corner, width) {
 	const nextWidth = Math.min(Math.max(minWidth, availableX), Math.max(minWidth, availableY * box.ratio), Math.max(minWidth, width));
 	fit(anchorX - (corner.x < 0 ? nextWidth : 0), anchorY - (corner.y < 0 ? nextWidth / box.ratio : 0), nextWidth);
 }
+function capturePointer(element, pointerId) {
+	try { element?.setPointerCapture?.(pointerId); } catch { }
+}
 function start(event, corner) {
-	if (props.docked || event.button !== 0 || drag) return;
+	if (props.docked) return;
+	if (event.pointerType === 'mouse' && event.button !== 0) return;
 	untucking.value = false;
 	clearTimeout(untuckTimer);
-	event.currentTarget.setPointerCapture(event.pointerId);
-	drag = { ...box, x: event.clientX, y: event.clientY, pointer: event.pointerId, corner };
-	dragging.value = true;
+	if (corner) {
+		if (drag || pinch) return;
+		capturePointer(event.currentTarget, event.pointerId);
+		drag = { ...box, x: event.clientX, y: event.clientY, pointer: event.pointerId, corner, touch: event.pointerType === 'touch', moved: true };
+		gestureMoved = true;
+		dragging.value = true;
+		return;
+	}
+	if (drag?.corner) return;
+	capturePointer(event.currentTarget, event.pointerId);
+	pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, pointerType: event.pointerType });
+	if (pointers.size === 1) {
+		gestureMoved = false;
+		drag = { ...box, x: event.clientX, y: event.clientY, pointer: event.pointerId, corner: null, touch: event.pointerType === 'touch', moved: false };
+		if (event.pointerType !== 'touch') dragging.value = true;
+	} else if (pointers.size === 2) {
+		drag = null;
+		gestureMoved = true;
+		dragging.value = true;
+		hideControls();
+		const [p1, p2] = [...pointers.values()];
+		const startDist = Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+		const midX = (p1.x + p2.x) / 2;
+		const midY = (p1.y + p2.y) / 2;
+		const height = box.width / box.ratio;
+		pinch = {
+			startDist,
+			startWidth: box.width,
+			relX: (midX - box.left) / box.width,
+			relY: (midY - box.top) / height
+		};
+	}
 }
 function move(event) {
-	if (event.pointerId !== drag?.pointer) return;
+	if (pointers.has(event.pointerId)) {
+		const entry = pointers.get(event.pointerId);
+		entry.x = event.clientX;
+		entry.y = event.clientY;
+	}
+	if (pinch && pointers.size >= 2) {
+		const [p1, p2] = [...pointers.values()];
+		const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+		const midX = (p1.x + p2.x) / 2;
+		const midY = (p1.y + p2.y) / 2;
+		const { clientWidth, clientHeight } = document.documentElement;
+		const maxWidth = Math.max(1, Math.min(clientWidth, clientHeight * box.ratio));
+		const clampedWidth = Math.min(maxWidth, Math.max(Math.min(minWidth, maxWidth), pinch.startWidth * (dist / pinch.startDist)));
+		const nextLeft = midX - pinch.relX * clampedWidth;
+		const nextTop = midY - pinch.relY * (clampedWidth / box.ratio);
+		fit(nextLeft, nextTop, clampedWidth, { allowOffscreen: true });
+		return;
+	}
+	if (!drag || event.pointerId !== drag.pointer) return;
 	const dx = event.clientX - drag.x;
 	const dy = event.clientY - drag.y;
+	if (drag.touch && !drag.corner && !drag.moved) {
+		if (Math.hypot(dx, dy) < 6) return;
+		drag.moved = true;
+		gestureMoved = true;
+		dragging.value = true;
+		hideControls();
+	}
 	if (drag.corner) {
 		// Project the pointer delta onto the resize diagonal.
 		const widthDelta = (dx * drag.corner.x + dy * drag.corner.y / box.ratio) / (1 + 1 / box.ratio ** 2);
@@ -156,10 +253,40 @@ function move(event) {
 	} else fit(drag.left + dx, drag.top + dy, drag.width, { allowOffscreen: true });
 }
 function end(event) {
-	if (event.pointerId === drag?.pointer) { drag = null; dragging.value = false; savePlacement(); }
+	if (drag?.corner && event.pointerId === drag.pointer) {
+		drag = null;
+		dragging.value = false;
+		savePlacement();
+		return;
+	}
+	if (!pointers.has(event.pointerId)) return;
+	const entry = pointers.get(event.pointerId);
+	pointers.delete(event.pointerId);
+	if (pinch && pointers.size < 2) {
+		pinch = null;
+		savePlacement();
+		if (pointers.size === 1) {
+			const [remId, rem] = [...pointers.entries()][0];
+			drag = { ...box, x: rem.x, y: rem.y, pointer: remId, corner: null, touch: rem.pointerType === 'touch', moved: true };
+			return;
+		}
+	}
+	if (pointers.size === 0) {
+		const wasTap = !gestureMoved && entry.pointerType === 'touch';
+		drag = null;
+		pinch = null;
+		dragging.value = false;
+		if (wasTap) {
+			if (controlsOpen.value) hideControls();
+			else showControls();
+		} else {
+			savePlacement();
+		}
+	}
 }
 async function toggleDock(event) {
 	const button = event.currentTarget;
+	if (controlsOpen.value) scheduleHideControls();
 	emit('toggle-dock');
 	await nextTick();
 	button.focus();
@@ -176,7 +303,11 @@ function schedulePositionQuality() {
 }
 function positionQuality() {
 	const menu = qualityMenu.value;
-	if (!menu.matches(':popover-open')) return;
+	if (!menu.matches(':popover-open')) {
+		if (controlsOpen.value) scheduleHideControls();
+		return;
+	}
+	clearTimeout(controlsTimer);
 	menu.style.maxHeight = '';
 	const pip = panel.value.getBoundingClientRect();
 	const { offsetWidth: width, offsetHeight: height } = menu;
@@ -245,8 +376,14 @@ onMounted(() => {
 	} else fit(document.documentElement.clientWidth - width - edgeGap, document.documentElement.clientHeight - width / box.ratio - edgeGap, width);
 	savePlacement();
 	window.addEventListener('resize', fitViewport);
+	window.addEventListener('pointerdown', outsidePointerDown, true);
 });
-onUnmounted(() => { clearTimeout(untuckTimer); window.removeEventListener('resize', fitViewport); });
+onUnmounted(() => {
+	clearTimeout(untuckTimer);
+	clearTimeout(controlsTimer);
+	window.removeEventListener('resize', fitViewport);
+	window.removeEventListener('pointerdown', outsidePointerDown, true);
+});
 </script>
 
 <style scoped>
@@ -405,14 +542,23 @@ onUnmounted(() => { clearTimeout(untuckTimer); window.removeEventListener('resiz
 .game-pip:not(.docked) .pip-bar-bottom {
 	padding: 14px 12px 10px 8px;
 }
-.game-pip:hover .pip-bar,
-.game-pip:focus-within .pip-bar,
-.game-pip.dragging .pip-bar {
+.game-pip.controls-open .pip-bar,
+.game-pip:has(:focus-visible) .pip-bar {
 	opacity: 1;
 }
-.game-pip:hover .pip-bar button,
-.game-pip:focus-within .pip-bar button {
+.game-pip.controls-open .pip-bar button,
+.game-pip:has(:focus-visible) .pip-bar button {
 	pointer-events: auto;
+}
+@media (hover: hover) {
+	.game-pip:hover .pip-bar,
+	.game-pip:focus-within .pip-bar {
+		opacity: 1;
+	}
+	.game-pip:hover .pip-bar button,
+	.game-pip:focus-within .pip-bar button {
+		pointer-events: auto;
+	}
 }
 
 .pip-status {
@@ -522,9 +668,14 @@ onUnmounted(() => { clearTimeout(untuckTimer); window.removeEventListener('resiz
 	opacity: 0;
 	pointer-events: none;
 }
-.game-pip:hover .pip-corner-cue,
+.game-pip.controls-open .pip-corner-cue,
 .game-pip.dragging .pip-corner-cue {
 	opacity: .85;
+}
+@media (hover: hover) {
+	.game-pip:hover .pip-corner-cue {
+		opacity: .85;
+	}
 }
 
 .resize-handle {
@@ -628,9 +779,5 @@ onUnmounted(() => { clearTimeout(untuckTimer); window.removeEventListener('resiz
 	.pip-ctrl-btn :deep(svg) { width: 12px; height: 12px; }
 	.pip-expand { width: 28px; height: 28px; min-height: 28px; }
 	.pip-expand :deep(svg) { width: 15px; height: 15px; }
-}
-@media (hover: none) {
-	.pip-bar { opacity: 1; }
-	.pip-bar button { pointer-events: auto; }
 }
 </style>

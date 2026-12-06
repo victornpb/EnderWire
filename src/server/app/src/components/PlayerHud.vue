@@ -21,6 +21,9 @@
 					<UiIcon name="effects" />
 					<span v-if="player.effects.length" class="effect-badge" aria-hidden="true">{{ player.effects.length }}</span>
 				</button>
+				<button type="button" class="hud-collapse" aria-label="Hide hotbar" title="Hide hotbar" @click="$emit('collapse')">
+					<UiIcon name="collapse" />
+				</button>
 			</div>
 		</div>
 		<div id="player-details" class="player-details" popover data-local-keys>
@@ -66,7 +69,7 @@ import PlayerStatus from './PlayerStatus.vue';
 import UiIcon from './UiIcon.vue';
 import ItemTooltip from './ItemTooltip.vue';
 const props = defineProps({ player: { type: Object, required: true }, items: { type: Array, required: true }, icons: { type: Object, required: true }, offhand: { type: Object, default: null }, enabled: Boolean, statusMode: { type: String, required: true } });
-defineEmits(['select']);
+defineEmits(['select', 'collapse']);
 const ui = reactive({ offhand: false, x: 0, y: 0 });
 const selectedItem = computed(() => props.items.find(item => item.index === props.player.selectedSlot));
 const offhandLabel = computed(() => props.offhand?.count ? `Offhand: ${props.offhand.name}, ${props.offhand.count}` : 'Offhand: empty');
@@ -140,6 +143,25 @@ function focusOffhand(event) { const rect = event.target.getBoundingClientRect()
 	color: var(--muted);
 }
 .hud-details :deep(svg) { width: 16px; height: 16px; }
+.hud-collapse {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 32px;
+	min-height: 28px;
+	padding: 0;
+	border: 1px solid transparent;
+	border-radius: 3px;
+	background: transparent;
+	color: var(--muted);
+	flex: none;
+}
+.hud-collapse :deep(svg) { width: 15px; height: 15px; transform: rotate(180deg); }
+.hud-collapse:hover {
+	background: var(--market-hover);
+	color: var(--white);
+}
 
 .effect-pill {
 	display: inline-grid;
@@ -331,5 +353,6 @@ function focusOffhand(event) { const rect = event.target.getBoundingClientRect()
 	.compact-vitals :deep(.vital img) { width: 11px; height: 11px; }
 	.hands { --hands-gap: 4px; }
 	.hud-details { width: 30px; height: 30px; min-height: 30px; }
+	.hud-collapse { width: 20px; height: 28px; }
 }
 </style>

@@ -45,7 +45,19 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 	const sell = createSellService({ bridge, preferences: sellPreferences, channel: streams.channel });
 	const orders = createSellService({ bridge, preferences: orderPreferences, channel: streams.channel, mode: 'collect' });
 	const auctionHistory = createAuctionHistory(auctionHistoryPreferences);
-	let touchLayouts = touchLayoutPreferences?.read() ?? { portrait: null, landscape: null };
+	function normalizeTouchLayouts(raw) {
+		return {
+			desktop: {
+				portrait: raw?.desktop?.portrait ?? null,
+				landscape: raw?.desktop?.landscape ?? null
+			},
+			mobile: {
+				portrait: raw?.mobile?.portrait ?? raw?.portrait ?? null,
+				landscape: raw?.mobile?.landscape ?? raw?.landscape ?? null
+			}
+		};
+	}
+	let touchLayouts = normalizeTouchLayouts(touchLayoutPreferences?.read());
 	const marketDatabase = marketStore || createMarketStore();
 	const market = createMarketService({ bridge, channel: streams.channel, store: marketDatabase });
 	let recorder; let journalRecorder;
@@ -53,22 +65,50 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 		if (method === 'journal') return { status: 200, body: journal.snapshot() };
 		if (method === 'touch-layouts') return { status: 200, body: touchLayouts };
 		if (method === 'save-touch-layout') {
-			const { orientation, layout } = body;
+			const { device = 'mobile', orientation, layout } = body;
+			if (device !== 'desktop' && device !== 'mobile') return { status: 400, body: { error: 'Invalid touch layout device.' } };
 			if (orientation !== 'portrait' && orientation !== 'landscape') return { status: 400, body: { error: 'Invalid touch layout orientation.' } };
 			let nextLayout = null;
 			if (layout !== null) {
 				nextLayout = {};
-				for (const id of ['stick', 'jump', 'sneak', 'sprint', 'attack', 'use']) {
+				const requiredIds = ['stick', 'jump', 'sneak', 'sprint', 'attack', 'use'];
+				const optionalIds = ['keyboard'];
+				for (const id of [...requiredIds, ...optionalIds]) {
 					const item = layout?.[id];
+					if (item == null && optionalIds.includes(id)) continue;
+					if (item?.unit === 'ratio') {
+						if (![item.x, item.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+							|| ![item.width, item.height].every(value => Number.isFinite(value) && value > 0 && value <= 1)
+							|| item.x + item.width > 1.0001 || item.y + item.height > 1.0001) {
+							return { status: 400, body: { error: 'Invalid touch control position or size.' } };
+						}
+						nextLayout[id] = { x: item.x, y: item.y, width: item.width, height: item.height, unit: 'ratio' };
+						continue;
+					}
 					if (!item || ![item.x, item.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)
 						|| ![item.width, item.height].every(value => Number.isFinite(value) && value >= 1 && value <= 8192)
 						|| (id === 'stick' && item.width !== item.height)) {
 						return { status: 400, body: { error: 'Invalid touch control position or size.' } };
 					}
-					nextLayout[id] = { x: item.x, y: item.y, width: item.width, height: item.height };
+					const normalized = { x: item.x, y: item.y, width: item.width, height: item.height };
+					if (item.unit === 'grid') {
+						if (!['left', 'right'].includes(item.anchorX) || !['top', 'bottom'].includes(item.anchorY)
+							|| ![item.offsetX, item.offsetY].every(value => Number.isFinite(value) && value >= 0 && value <= 1000)) {
+							return { status: 400, body: { error: 'Invalid touch control grid anchor.' } };
+						}
+						normalized.unit = 'grid';
+						normalized.anchorX = item.anchorX;
+						normalized.offsetX = item.offsetX;
+						normalized.anchorY = item.anchorY;
+						normalized.offsetY = item.offsetY;
+					}
+					nextLayout[id] = normalized;
 				}
 			}
-			const next = { ...touchLayouts, [orientation]: nextLayout };
+			const next = {
+				...touchLayouts,
+				[device]: { ...touchLayouts[device], [orientation]: nextLayout }
+			};
 			try { touchLayoutPreferences?.save(next); }
 			catch { return { status: 500, body: { error: 'Could not save the touch layout on the server.' } }; }
 			touchLayouts = next;
@@ -258,7 +298,7 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 			try { if (!(await stat(file)).isFile()) file = resolve(dist, 'index.html'); }
 			catch { file = extname(path) ? null : resolve(dist, 'index.html'); }
 			if (!file) { json(404, { error: 'File not found' }); return; }
-			const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff': 'font/woff' };
+			const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff': 'font/woff', '.webmanifest': 'application/manifest+json' };
 			const content = await readFile(file);
 			response.writeHead(200, { 'Content-Type': `${mime[extname(file)] || 'application/octet-stream'}; charset=utf-8` });
 			response.end(request.method === 'HEAD' ? undefined : content);

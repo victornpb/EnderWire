@@ -10,7 +10,24 @@ test.beforeEach(async ({ page, request }) => {
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 });
 
+test('first launch opens chat and PiP on desktop and keeps both off on mobile', async ({ page, request }) => {
+	// Default Playwright viewport is mobile (390x844): both chat panel and PiP start off.
+	await expect(page.getByRole('region', { name: 'Docked chat' })).toHaveCount(0);
+	await expect(page.getByRole('region', { name: 'Game picture-in-picture' })).toHaveCount(0);
+
+	// Fresh desktop launch (1440x900) with empty storage: both chat panel and PiP start open.
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.evaluate(() => localStorage.clear());
+	await page.goto('/');
+	await expect(page.getByRole('region', { name: 'Docked chat' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Game picture-in-picture' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Game picture-in-picture' })).toHaveCSS('position', 'absolute');
+});
+
 test('chat follows window orientation while the hotbar always stays horizontal and its header is one row', async ({ page }) => {
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await page.keyboard.press('Escape');
 	for (const width of [390, 1440, 390]) {
 		await page.setViewportSize({ width, height: 1000 });
 		await expect(page.locator('.app-shell')).toHaveClass(width > 1000 ? /dock-right/ : /app-shell(?!.*dock-right)/);
@@ -50,6 +67,7 @@ test('PiP docks with chat and can switch to a floating window', async ({ page })
 	const dockToggle = pip.getByRole('button', { name: 'Dock picture-in-picture', exact: true });
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await menu.click();
+	await chatToggle.click();
 	await toggle.click();
 	await page.keyboard.press('Escape');
 	await expect(pip).toHaveCSS('position', 'absolute');
@@ -88,6 +106,10 @@ test('PiP docks with chat and can switch to a floating window', async ({ page })
 
 test('drag and keyboard resizing, collapse, position and hotbar choices persist on refresh', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 1000 });
+	const menu = page.getByRole('button', { name: 'Menu', exact: true });
+	await menu.click();
+	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await page.getByLabel('Chat position', { exact: true }).selectOption('bottom');
 	let handle = page.getByRole('separator', { name: 'Resize chat', exact: true });
 	const initial = await handle.boundingBox();
@@ -103,7 +125,6 @@ test('drag and keyboard resizing, collapse, position and hotbar choices persist 
 	await page.mouse.move(right.x + right.width / 2, right.y + right.height / 2);
 	await page.mouse.down(); await page.mouse.move(right.x - 100, right.y + right.height / 2); await page.mouse.up();
 	const size = await handle.getAttribute('aria-valuenow');
-	const menu = page.getByRole('button', { name: 'Menu', exact: true });
 	await menu.click();
 	await page.getByRole('button', { name: 'Toggle hotbar', exact: true }).click();
 	await page.keyboard.press('Escape');
@@ -130,6 +151,9 @@ test('effect descriptions and held-item text stay in the status popover', async 
 	await page.getByRole('button', { name: 'Player status and effects', exact: true }).click();
 	await expect(page.getByText('Night Vision', { exact: false })).toBeVisible();
 	await expect(page.getByText('Infinite', { exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
 	await page.keyboard.press('Escape');
 	await page.getByLabel('Chat position', { exact: true }).selectOption('right');
 	await page.getByRole('button', { name: 'Player status and effects', exact: true }).click();
@@ -196,6 +220,14 @@ test('top bar toggles the complete hotbar and chat and follows the equipped slot
 	await expect(page.getByRole('contentinfo', { name: 'Player HUD' })).toHaveCount(0);
 	await hotbar.click();
 	await expect(page.getByRole('contentinfo', { name: 'Player HUD' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Hide hotbar', exact: true }).click();
+	await expect(page.getByRole('contentinfo', { name: 'Player HUD' })).toHaveCount(0);
+	await menu.click();
+	await hotbar.click();
+	await expect(page.getByRole('contentinfo', { name: 'Player HUD' })).toBeVisible();
+	await top.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await expect(page.getByRole('region', { name: 'Docked chat' })).toBeVisible();
 	await top.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
 	await expect(page.getByRole('region', { name: 'Docked chat' })).toHaveCount(0);
 	await top.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();

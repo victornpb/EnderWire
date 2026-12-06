@@ -1,37 +1,58 @@
 <template>
 	<section v-show="active" class="world-controls" aria-label="Control">
-		<Teleport to="#mobile-game-settings" defer :disabled="!compact">
-			<header v-show="active" class="world-heading" :class="{ 'compact-heading': compact }" aria-label="Game settings">
-				<h1 class="sr-only">Control</h1>
-				<div class="world-readouts">
-					<button v-if="state.player && !guest" type="button" class="world-readout coordinates" aria-label="Cycle coordinate visibility" :aria-description="coordinateLabels[ui.coords]" @click="toggleCoords" data-local-keys>
-						<UiIcon name="world" /><span class="readout-label">XYZ</span>
-						<strong v-if="ui.coords === 'all'">{{ Math.floor(state.player.x) }} / {{ Math.floor(state.player.y) }} / {{ Math.floor(state.player.z) }}</strong>
-						<strong v-else-if="ui.coords === 'height'">&bull;&bull;&bull; / {{ Math.floor(state.player.y) }} / &bull;&bull;&bull;</strong>
-						<strong v-else>&bull;&bull;&bull; / &bull;&bull;&bull; / &bull;&bull;&bull;</strong>
+		<h1 class="sr-only">Control</h1>
+		<div v-if="state.protocolVersion < 6" class="message-bar">Install the updated mod to use binary previews and cursor controls.</div>
+		<input v-if="(mobileMenu || touchMode) && nativeKeyboard" ref="menu-keyboard" type="text" class="menu-keyboard-input" tabindex="-1" aria-label="Type in Minecraft"
+			inputmode="text" enterkeyhint="enter" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" data-local-keys
+			@focus="ui.menuKeyboard = true" @blur="ui.menuKeyboard = false" @input="handleMenuText"
+			@compositionend="finishMenuComposition" @keydown="menuKeyboardKey">
+		<div ref="touch-stage" class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-touch': touchMode, 'with-panel': !menuOpen && ui.controls === 'panel', 'with-menu': menuOpen, 'custom-touch': touchMode && touchLayout, 'editing-touch': isEditingLayout, 'portrait-view': compact && orientation === 'portrait', 'portrait-touch': portraitTouch, 'landscape-touch': mobileMenu && orientation === 'landscape' }" :style="stageStyle" @pointerdown="startStageLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
+			<section v-if="state.protocolVersion >= 6" class="preview-pane" aria-label="Game view">
+				<div class="preview-osd">
+					<div v-if="hasTopReadouts" class="preview-readouts">
+						<output v-if="ui.preview && !pip && ui.showFps" class="world-readout" aria-label="Displayed preview FPS" aria-live="off">{{ ui.displayedFps }} FPS</output>
+						<output v-if="ui.preview && !pip && ui.showBitrate" class="world-readout" aria-label="Average preview bitrate" aria-live="off">
+							<span v-if="ui.bitrateKbps >= 1000">{{ bitrateMbps }} Mbps</span>
+							<span v-else>{{ ui.bitrateKbps }} kbps</span>
+						</output>
+						<button v-if="state.player && !guest && ui.showCoords" type="button" class="world-readout coordinates" aria-label="Cycle coordinate visibility" :aria-description="coordinateLabels[ui.coords]" @pointerdown.stop @click="toggleCoords" data-local-keys>
+							<UiIcon name="world" /><span class="readout-label">{{ ui.coords === 'all' ? 'XYZ' : 'Y' }}</span>
+							<strong v-if="ui.coords === 'all'">{{ Math.floor(state.player.x) }} / {{ Math.floor(state.player.y) }} / {{ Math.floor(state.player.z) }}</strong>
+							<strong v-else>{{ Math.floor(state.player.y) }}</strong>
+						</button>
+					</div>
+					<div v-if="state.protocolVersion >= 6 && ui.showTarget" class="preview-target">
+						<div class="world-readout target-line">
+							<span class="readout-label">Looking at</span>
+							<strong v-if="state.target?.type === 'block' || state.target?.type === 'entity'" :title="state.target.name">{{ state.target.name }}</strong>
+							<strong v-else>Air</strong>
+						</div>
+					</div>
+					<button v-if="!isEditingLayout" ref="control-menu-trigger" class="control-menu-trigger" type="button" popovertarget="control-settings-menu" aria-label="Control settings" title="Control settings" @pointerdown.stop data-local-keys>
+						<UiIcon name="settings" />
 					</button>
-					<div v-if="state.protocolVersion >= 6" class="world-readout target-line">
-						<span class="readout-label">Looking at</span>
-						<strong v-if="state.target?.type === 'block' || state.target?.type === 'entity'" :title="state.target.name">{{ state.target.name }}</strong>
-						<strong v-else>Air</strong>
+				</div>
+				<div ref="game-view" class="game-view" :class="{ controllable: canControl, captured: ui.captured, 'screen-off': !ui.preview }">
+					<div v-if="isEditingLayout" class="layout-edit-bar" role="group" aria-label="Edit touch layout" @pointerdown.stop>
+						<p id="touch-edit-help" class="sr-only">{{ layoutLabel }} layout. Drag to move or resize from the corner. Controls snap to the grid.</p>
+						<span class="layout-edit-tag">{{ layoutLabel }}</span>
+						<div class="layout-edit-actions">
+							<button class="ctrl-btn" type="button" :disabled="layout.saving" @click="resetTouchLayoutDraft">Reset defaults</button>
+							<button class="ctrl-btn" type="button" :disabled="layout.saving" @click="cancelTouchLayout">Cancel</button>
+							<button class="ctrl-btn ctrl-btn-accent" type="button" :disabled="layout.saving" @click="saveTouchLayout"><span v-if="layout.saving">Saving...</span><span v-else>Save</span></button>
+						</div>
+					</div>
+					<img v-if="ui.preview && !pip && ui.frame?.session === state.session && ui.frame?.image" :src="ui.frame.image" alt="Live Minecraft game view" draggable="false" @load="countFrame">
+					<div v-else-if="pip" class="preview-placeholder">Picture-in-picture is open</div>
+					<div v-else-if="ui.preview" class="preview-placeholder">Waiting for game view...</div>
+					<div v-if="menuReady" class="menu-hit-area" tabindex="0" aria-label="Minecraft menu preview" data-local-keys @pointerdown="focusMenuPreview" @keydown="forwardKey($event, $event.repeat ? -1 : 1, true)" @keyup="forwardKey($event, 0, true)" @blur="input.release" @pointermove="menu.move($event, true)" @pointerup="menu.end" @pointercancel="menu.end" @lostpointercapture="menu.end" @wheel.prevent="menu.scroll($event, true)">
+						<div v-if="menu.cursor.visible" class="menu-cursor-area" :style="{ left: menuCursorArea.left + 'px', top: menuCursorArea.top + 'px', width: menuCursorArea.width + 'px', height: menuCursorArea.height + 'px' }">
+							<UiIcon name="interact" class="menu-cursor" :style="{ left: menu.cursor.x * 100 + '%', top: menu.cursor.y * 100 + '%' }" />
+						</div>
 					</div>
 				</div>
-				<div v-if="state.protocolVersion >= 6" class="world-tools">
-					<button class="ctrl-btn" type="button" ref="streaming-trigger" popovertarget="streaming-settings" style="anchor-name: --streaming-settings">Streaming</button>
-					<button class="ctrl-btn" :class="{ 'is-off': !ui.preview }" type="button" :aria-pressed="ui.preview" @click="togglePreview">
-						<span v-if="ui.preview">Hide screen</span>
-						<span v-else>Show screen</span>
-					</button>
-					<button class="ctrl-btn" :aria-expanded="ui.controls !== 'off'" :disabled="isEditingLayout" @click="cycleControls">
-						Controls
-						<span v-if="ui.controls === 'off'" class="ctrl-mode-tag is-off">Off</span>
-						<span v-else-if="ui.controls === 'touch'" class="ctrl-mode-tag">Touch</span>
-						<span v-else class="ctrl-mode-tag">Keys</span>
-					</button>
-					<template v-if="touchMode && !isEditingLayout">
-						<button ref="edit-layout-trigger" class="ctrl-btn" type="button" @click="editTouchLayout">Edit layout</button>
-					</template>
-					<div id="streaming-settings" ref="streaming-menu" class="streaming-menu" popover role="group" aria-label="Streaming settings" data-local-keys>
+				<div id="control-settings-menu" ref="control-menu" class="control-menu" popover role="group" aria-label="Control settings" @pointerdown.stop data-local-keys>
+					<div class="control-menu-section">
 						<form class="preview-settings" @submit.prevent="configurePreview">
 							<div class="preset-picker">
 								<label id="streaming-quality-label" for="streaming-quality">Streaming quality</label>
@@ -61,54 +82,66 @@
 								</div>
 								<button class="ctrl-btn ctrl-btn-accent" type="submit" :disabled="!ui.preview" aria-label="Apply preview settings">Apply</button>
 							</template>
-							<div class="streaming-readout-options">
-								<label class="ctrl-switch-row"><span>Show FPS counter</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showFps" @change="saveReadoutVisibility('showFps', showFpsKey)"></label>
-								<label class="ctrl-switch-row"><span>Show average bitrate</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showBitrate" @change="saveReadoutVisibility('showBitrate', showBitrateKey)"></label>
-							</div>
 						</form>
+						<label class="ctrl-switch-row">
+							<span>Game screen</span>
+							<input class="ctrl-toggle" type="checkbox" :checked="ui.preview" @change="togglePreview">
+						</label>
 					</div>
-					<button v-if="mobileMenu && !menuOpen && menuKeyboardReady" type="button" class="ctrl-btn" :aria-pressed="ui.menuKeyboard" @pointerdown.prevent @click="openGameplayKeyboard">Keyboard</button>
-					<button class="ctrl-btn ctrl-btn-danger stop-button" @click="release">Release inputs</button>
-				</div>
-			</header>
-		</Teleport>
-		<div v-if="state.protocolVersion < 6" class="message-bar">Install the updated mod to use binary previews and cursor controls.</div>
-		<input v-if="mobileMenu && nativeKeyboard" ref="menu-keyboard" type="text" class="menu-keyboard-input" tabindex="-1" aria-label="Type in Minecraft"
-			inputmode="text" enterkeyhint="enter" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" data-local-keys
-			@focus="ui.menuKeyboard = true" @blur="ui.menuKeyboard = false" @input="handleMenuText"
-			@compositionend="finishMenuComposition" @keydown="menuKeyboardKey">
-		<div ref="touch-stage" class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-touch': touchMode, 'with-panel': !menuOpen && ui.controls === 'panel', 'with-menu': menuOpen, 'custom-touch': touchMode && touchLayout, 'editing-touch': isEditingLayout, 'portrait-touch': portraitTouch, 'landscape-touch': mobileMenu && orientation === 'landscape' }" :style="stageStyle" @pointerdown="startStageLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
-			<div v-if="isEditingLayout" class="layout-edit-bar" role="group" aria-label="Edit touch layout">
-				<p id="touch-edit-help" class="sr-only"><span v-if="orientation === 'portrait'">Portrait layout.</span><span v-else>Landscape layout.</span> Drag to move or resize from the corner. Controls snap to the grid.</p>
-				<button class="ctrl-btn" type="button" :disabled="layout.saving" @click="finishTouchLayout(false)">Reset layout</button>
-				<button class="ctrl-btn ctrl-btn-accent" type="button" :disabled="layout.saving" @click="finishTouchLayout(true)"><span v-if="layout.saving">Saving...</span><span v-else>Done</span></button>
-			</div>
-			<section v-if="state.protocolVersion >= 6" class="preview-pane" aria-label="Game view">
-				<div ref="game-view" class="game-view" :class="{ controllable: canControl, captured: ui.captured, 'screen-off': !ui.preview }">
-					<img v-if="ui.preview && !pip && ui.frame?.session === state.session && ui.frame?.image" :src="ui.frame.image" alt="Live Minecraft game view" draggable="false" @load="countFrame">
-					<div v-else-if="pip" class="preview-placeholder">Picture-in-picture is open</div>
-					<div v-else-if="ui.preview" class="preview-placeholder">Waiting for game view...</div>
-					<div v-if="menuReady" class="menu-hit-area" tabindex="0" aria-label="Minecraft menu preview" data-local-keys @pointerdown="focusMenuPreview" @keydown="forwardKey($event, $event.repeat ? -1 : 1, true)" @keyup="forwardKey($event, 0, true)" @blur="input.release" @pointermove="menu.move($event, true)" @pointerup="menu.end" @pointercancel="menu.end" @lostpointercapture="menu.end" @wheel.prevent="menu.scroll($event, true)">
-						<div v-if="menu.cursor.visible" class="menu-cursor-area" :style="{ left: menuCursorArea.left + 'px', top: menuCursorArea.top + 'px', width: menuCursorArea.width + 'px', height: menuCursorArea.height + 'px' }">
-							<UiIcon name="interact" class="menu-cursor" :style="{ left: menu.cursor.x * 100 + '%', top: menu.cursor.y * 100 + '%' }" />
+					<div class="control-menu-section">
+						<div class="control-menu-heading">HUD overlays</div>
+						<label class="ctrl-switch-row"><span>Show looking at</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showTarget" @change="saveReadoutVisibility('showTarget', showTargetKey)"></label>
+						<template v-if="state.player && !guest">
+							<label class="ctrl-switch-row"><span>Show coordinates</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showCoords" @change="saveReadoutVisibility('showCoords', showCoordsKey)"></label>
+							<div v-if="ui.showCoords" class="control-mode-row coords-privacy-row">
+								<span class="control-mode-label" id="coords-mode-label">Coordinate detail</span>
+								<div class="ctrl-segmented" role="group" aria-labelledby="coords-mode-label">
+									<button type="button" class="ctrl-seg-btn" :class="{ active: ui.coords === 'all' }" :aria-pressed="ui.coords === 'all'" @click="setCoordsMode('all')">XYZ</button>
+									<button type="button" class="ctrl-seg-btn" :class="{ active: ui.coords === 'height' }" :aria-pressed="ui.coords === 'height'" @click="setCoordsMode('height')">Y only</button>
+								</div>
+							</div>
+						</template>
+						<label class="ctrl-switch-row"><span>Show FPS</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showFps" @change="saveReadoutVisibility('showFps', showFpsKey)"></label>
+						<label class="ctrl-switch-row"><span>Show bitrate</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showBitrate" @change="saveReadoutVisibility('showBitrate', showBitrateKey)"></label>
+					</div>
+					<div class="control-menu-section">
+						<div class="control-menu-heading">Controls</div>
+						<div class="control-mode-row">
+							<span class="control-mode-label" id="control-type-label">Input layout</span>
+							<div class="ctrl-segmented" role="group" aria-labelledby="control-type-label">
+								<button type="button" class="ctrl-seg-btn" :class="{ active: ui.controls === 'panel' }" :aria-pressed="ui.controls === 'panel'" :disabled="isEditingLayout" @click="setControlMode('panel')">Keys</button>
+								<button type="button" class="ctrl-seg-btn" :class="{ active: ui.controls === 'touch' }" :aria-pressed="ui.controls === 'touch'" :disabled="isEditingLayout" @click="setControlMode('touch')">Touch</button>
+								<button type="button" class="ctrl-seg-btn" :class="{ active: ui.controls === 'off' }" :aria-pressed="ui.controls === 'off'" :disabled="isEditingLayout" @click="setControlMode('off')">Off</button>
+							</div>
 						</div>
-					</div>
-					<div v-if="ui.preview && !pip && (ui.showFps || ui.showBitrate)" class="preview-readouts">
-						<output v-if="ui.showFps" class="world-readout" aria-label="Displayed preview FPS" aria-live="off">{{ ui.displayedFps }} FPS</output>
-						<output v-if="ui.showBitrate" class="world-readout" aria-label="Average preview bitrate" aria-live="off">
-							<span v-if="ui.bitrateKbps >= 1000">{{ bitrateMbps }} Mbps</span>
-							<span v-else>{{ ui.bitrateKbps }} kbps</span>
-						</output>
+						<div v-if="(touchMode && !isEditingLayout) || (mobileMenu && !menuOpen && menuKeyboardReady)" class="control-menu-actions">
+							<button v-if="touchMode && !isEditingLayout" ref="edit-layout-trigger" class="ctrl-btn" type="button" @click="editTouchLayout">Edit layout</button>
+							<button v-if="mobileMenu && !menuOpen && menuKeyboardReady" type="button" class="ctrl-btn" :aria-pressed="ui.menuKeyboard" @pointerdown.prevent @click="openGameplayKeyboardFromMenu">Keyboard</button>
+						</div>
+						<label class="ctrl-slider-row" for="control-look-sensitivity">
+							<span class="ctrl-slider-head">
+								<span>Drag look sensitivity</span>
+								<output class="ctrl-slider-value">{{ ui.lookSensitivity.toFixed(1) }}x</output>
+							</span>
+							<input id="control-look-sensitivity" class="ctrl-range" type="range" min="0.5" max="4" step="0.1" v-model.number="ui.lookSensitivity" @input="saveLookSensitivity">
+						</label>
+						<button class="ctrl-btn ctrl-btn-danger stop-button" type="button" @click="releaseFromMenu">Release inputs</button>
 					</div>
 				</div>
 				<p v-if="ui.preview && ui.captureError" class="preview-message error" role="alert">{{ ui.captureError }}</p>
 				<p v-else-if="ui.captured" class="preview-message world-hint">Left click to mine, right click to use, Esc to release.</p>
+				<div v-else-if="controlBlock && !isEditingLayout" class="control-feedback" :class="{ 'is-error': controlBlock.error }" role="status" aria-label="Control status">
+					<span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>{{ controlBlock.message }}</span>
+					<button v-if="controlBlock.action === 'stop'" class="ctrl-btn ctrl-btn-sm ctrl-btn-danger" type="button" @click="emit('stop')">Stop</button>
+					<button v-else-if="controlBlock.action === 'enable'" class="ctrl-btn ctrl-btn-sm ctrl-btn-positive" type="button" :disabled="busy" @click="emit('enable')">Enable controls</button>
+					<button v-else-if="controlBlock.action === 'resume'" class="ctrl-btn ctrl-btn-sm ctrl-btn-positive" type="button" :disabled="busy" @click="emit('resume-game')">Resume game</button>
+				</div>
 				<button v-if="ui.captured" class="cursor-toggle is-captured" type="button" @click="release">Release cursor (Esc)</button>
-				<button v-else-if="!menuOpen && ui.preview && !pip" class="cursor-toggle capture-toggle" type="button" :disabled="!canControl" @click="captureCursor">Capture cursor</button>
+				<button v-else-if="canCaptureCursor && canControl && !menuOpen && !isEditingLayout && ui.preview && !pip" class="cursor-toggle capture-toggle" type="button" @click="captureCursor">Capture cursor</button>
 			</section>
 			<section v-if="menuOpen" class="menu-controls" aria-label="Menu controls">
 				<p v-if="!menuSupported" class="world-hint menu-notice">Update the Minecraft mod to use the menu cursor.</p>
-				<p v-else-if="!enabled" class="world-hint menu-notice">Enable controls to interact with this menu.</p>
+				<p v-else-if="!enabled" class="world-hint menu-notice">{{ menuDisabledHint }}</p>
 				<p v-else-if="pip" class="world-hint menu-notice">Close picture-in-picture to control this menu.</p>
 				<button v-else-if="!ui.preview" class="ctrl-btn ctrl-btn-accent" type="button" @click="togglePreview">Show screen</button>
 				<p v-else-if="!menuReady" class="world-hint menu-notice" role="status">Waiting for the current menu...</p>
@@ -144,16 +177,14 @@
 				</div>
 			</section>
 			<section v-else-if="state.protocolVersion >= 6 && ui.controls !== 'off'" class="input-pane" :class="{ 'keys-panel': !touchMode }" aria-label="Game input">
-				<p v-if="!canControl && !isEditingLayout" class="world-hint control-status-hint">
-					<span v-if="!state.enabled">Enable controls to move and interact.</span>
-					<span v-else>Resume the game and close its menus to move and interact.</span>
-				</p>
 				<div v-if="touchMode" class="move-stick" data-touch-slot="stick" :style="touchStyle('stick')" role="group" aria-label="Movement thumbstick" :aria-disabled="!canControl" :class="{ active: stick.pointer !== null }" @pointerdown="startStick" @pointermove="moveStick" @pointerup="endStick" @pointercancel="endStick" @lostpointercapture="endStick" @contextmenu.prevent>
-					<span class="stick-mark north" aria-hidden="true"></span>
-					<span class="stick-mark east" aria-hidden="true"></span>
-					<span class="stick-mark south" aria-hidden="true"></span>
-					<span class="stick-mark west" aria-hidden="true"></span>
-					<span class="stick-thumb" :style="{ transform: `translate(${stick.x}px, ${stick.y}px)` }" aria-hidden="true"></span>
+					<div class="stick-dial">
+						<span class="stick-mark north" aria-hidden="true"></span>
+						<span class="stick-mark east" aria-hidden="true"></span>
+						<span class="stick-mark south" aria-hidden="true"></span>
+						<span class="stick-mark west" aria-hidden="true"></span>
+						<span class="stick-thumb" :style="{ transform: `translate(${stick.x}px, ${stick.y}px)` }" aria-hidden="true"></span>
+					</div>
 				</div>
 				<div v-else class="control-groups">
 					<div role="group" aria-labelledby="world-movement">
@@ -173,18 +204,18 @@
 					</div>
 				</div>
 				<div class="action-pad" :class="{ 'touch-actions': touchMode }" role="group" aria-label="Player actions" @contextmenu.prevent>
-					<button v-for="control in actions" :key="control.id" type="button" class="hold-button" :data-touch-slot="touchMode ? control.id : null" :style="touchMode ? touchStyle(control.id) : null" :class="[control.id, { 'keycap-btn': !touchMode, held: ui.held.includes(control.id) }]" :aria-label="control.label" :disabled="!canControl" :aria-pressed="ui.held.includes(control.id)" @pointerdown="hold($event, control.id)" @pointerup="unhold($event, control.id)" @pointercancel="unhold($event, control.id)" @lostpointercapture="unhold($event, control.id)" @blur="press(control.id, false)" @keydown.enter.prevent="press(control.id, true)" @keyup.enter.prevent="press(control.id, false)" @keydown.space.prevent="press(control.id, true)" @keyup.space.prevent="press(control.id, false)">
+					<button v-for="control in actions" :key="control.id" type="button" class="hold-button" :data-touch-slot="touchMode ? control.id : null" :style="touchMode ? touchStyle(control.id) : null" :class="[control.id, { 'keycap-btn': !touchMode, held: ui.held.includes(control.id) }]" :aria-label="control.label" :title="touchMode ? control.label : undefined" :disabled="!canControl" :aria-pressed="ui.held.includes(control.id)" @pointerdown="hold($event, control.id)" @pointerup="unhold($event, control.id)" @pointercancel="unhold($event, control.id)" @lostpointercapture="unhold($event, control.id)" @blur="press(control.id, false)" @keydown.enter.prevent="press(control.id, true)" @keyup.enter.prevent="press(control.id, false)" @keydown.space.prevent="press(control.id, true)" @keyup.space.prevent="press(control.id, false)">
 						<template v-if="touchMode">
-							<template v-if="control.id === 'jump'"><UiIcon name="collapse" /><span>Jump</span></template>
-							<template v-else-if="control.id === 'attack'"><UiIcon name="mine" /><span>Mine</span></template>
-							<template v-else-if="control.id === 'use'"><UiIcon name="hand" /><span>Use</span></template>
-							<span v-else>{{ control.label }}</span>
+							<UiIcon :name="touchIcons[control.id]" />
 						</template>
 						<template v-else>
 							<UiIcon v-if="control.id === 'attack'" name="mine" />
-							<UiIcon v-else-if="control.id === 'use'" name="hand" />
+							<UiIcon v-else-if="control.id === 'use'" name="place" />
 							<span>{{ control.label }}</span>
 						</template>
+					</button>
+					<button v-if="showTouchKeyboard" type="button" class="touch-keyboard" :class="{ held: ui.menuKeyboard }" data-touch-slot="keyboard" :style="touchStyle('keyboard')" aria-label="Keyboard" title="Keyboard" :disabled="!menuKeyboardReady" :aria-pressed="ui.menuKeyboard" @pointerdown.stop.prevent @click="toggleMenuKeyboard">
+						<UiIcon name="keyboard" />
 					</button>
 				</div>
 				<template v-if="isEditingLayout">
@@ -200,17 +231,17 @@
 	</Teleport>
 </template>
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, reactive, watch, useTemplateRef } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch, useTemplateRef } from 'vue';
 import { createInputController } from '../remote.js';
 import { createMenuPointer } from '../menu-pointer.js';
 import { defaultPreviewSettings, previewLimits, validatePreviewSettings } from '../../../shared/preview.js';
 import UiIcon from './UiIcon.vue';
 import GamePip from './GamePip.vue';
 import PreviewQualityFields from './PreviewQualityFields.vue';
-const props = defineProps({ remote: { type: Object, required: true }, state: { type: Object, required: true }, enabled: Boolean, guest: Boolean, active: Boolean, compact: Boolean, orientation: { type: String, required: true }, pip: Boolean, pipDocked: Boolean, canDockPip: Boolean });
-const emit = defineEmits(['error', 'hotbar', 'open-streaming', 'close-pip', 'toggle-pip-dock']);
-const streamingMenu = useTemplateRef('streaming-menu');
-const streamingTrigger = useTemplateRef('streaming-trigger');
+const props = defineProps({ remote: { type: Object, required: true }, state: { type: Object, required: true }, enabled: Boolean, guest: Boolean, offline: Boolean, busy: Boolean, activeTask: { type: String, default: '' }, active: Boolean, compact: Boolean, orientation: { type: String, required: true }, pip: Boolean, pipDocked: Boolean, canDockPip: Boolean });
+const emit = defineEmits(['error', 'hotbar', 'open-streaming', 'close-pip', 'toggle-pip-dock', 'stop', 'enable', 'resume-game']);
+const controlMenu = useTemplateRef('control-menu');
+const controlMenuTrigger = useTemplateRef('control-menu-trigger');
 const gameView = useTemplateRef('game-view');
 const touchStage = useTemplateRef('touch-stage');
 const menuKeyboard = useTemplateRef('menu-keyboard');
@@ -233,23 +264,35 @@ const streamPresets = [
 const previewKey = `${__APP_SLUG_NAME__}:preview-settings`;
 const showBitrateKey = `${__APP_SLUG_NAME__}:show-preview-bitrate`;
 const showFpsKey = `${__APP_SLUG_NAME__}:show-preview-fps`;
+const showCoordsKey = `${__APP_SLUG_NAME__}:show-preview-coords`;
+const showTargetKey = `${__APP_SLUG_NAME__}:show-preview-target`;
 const fpsKey = `${__APP_SLUG_NAME__}:preview-fps`;
 const coordsKey = `${__APP_SLUG_NAME__}:redact-coordinates`;
 const controlsKey = `${__APP_SLUG_NAME__}:controls-mode`;
+const lookSensitivityKey = `${__APP_SLUG_NAME__}:look-sensitivity`;
 const controlModes = ['panel', 'touch', 'off'];
 let controlMode = mobileMenu ? 'touch' : 'panel';
+let lookSensitivity = 2.0;
 try {
 	const saved = localStorage.getItem(controlsKey);
 	if (controlModes.includes(saved)) controlMode = saved;
 } catch { }
+try {
+	const saved = Number(localStorage.getItem(lookSensitivityKey));
+	if (Number.isFinite(saved) && saved >= 0.5 && saved <= 4) lookSensitivity = Math.round(saved * 10) / 10;
+} catch { }
 const savedPreview = { ...defaultPreviewSettings };
 let savedMode;
-const coordinateLabels = { all: 'All coordinates shown', height: 'Only Y shown', hidden: 'All coordinates hidden' };
+const coordinateLabels = { all: 'All coordinates shown', height: 'Only Y shown' };
 const coordinateModes = Object.keys(coordinateLabels);
 let showFps = true;
 let showBitrate = false;
+let showCoords = false;
+let showTarget = true;
 try { showBitrate = localStorage.getItem(showBitrateKey) === 'true'; } catch { }
 try { showFps = localStorage.getItem(showFpsKey) !== 'false'; } catch { }
+try { showCoords = localStorage.getItem(showCoordsKey) === 'true'; } catch { }
+try { showTarget = localStorage.getItem(showTargetKey) !== 'false'; } catch { }
 let coords = 'all';
 try {
 	const fps = JSON.parse(localStorage.getItem(fpsKey));
@@ -266,9 +309,8 @@ try {
 try {
 	const saved = localStorage.getItem(coordsKey);
 	if (coordinateModes.includes(saved)) coords = saved;
-	else if (saved === 'true') coords = 'hidden';
 } catch { }
-const ui = reactive({ held: [], menuKeyboard: false, menuShift: false, preview: true, controls: controlMode, ...savedPreview, displayedFps: 0, bitrateKbps: 0, showFps, showBitrate, coords, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
+const ui = reactive({ held: [], menuKeyboard: false, menuShift: false, preview: true, controls: controlMode, lookSensitivity, ...savedPreview, displayedFps: 0, bitrateKbps: 0, showFps, showBitrate, showCoords, showTarget, coords, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
 const pipKey = `${__APP_SLUG_NAME__}:pip-settings`;
 const defaultPipSettings = { width: 480, fps: 5, quality: 20 };
 const pipSettings = reactive({ ...defaultPipSettings });
@@ -302,12 +344,26 @@ const stageObserver = new ResizeObserver(([entry]) => {
 	stageSize.width = entry.contentRect.width;
 	stageSize.height = entry.contentRect.height;
 });
+function touchGridCounts(orientation = props.orientation, device = layoutDevice.value) {
+	if (device === 'desktop') {
+		return orientation === 'portrait'
+			? { cols: 40, rows: 100, major: 5 }
+			: { cols: 100, rows: 40, major: 5 };
+	}
+	return orientation === 'portrait' ? { cols: 30, rows: 48, major: 6 } : { cols: 72, rows: 30, major: 6 };
+}
+function gridRect(col, row, wCols, hRows, orientation, device = 'mobile') {
+	const { cols, rows } = touchGridCounts(orientation, device);
+	return { x: col / cols, y: row / rows, width: wCols / cols, height: hRows / rows, unit: 'ratio' };
+}
 const stageStyle = computed(() => {
-	const step = touchGridStep(stageSize);
+	const { cols, rows, major } = touchGridCounts(props.orientation, layoutDevice.value);
 	return {
 		'--preview-ratio': ui.frame ? ui.frame.width + ' / ' + ui.frame.height : '16 / 9',
-		'--touch-grid-step': step * 5 + 'px',
-		'--touch-grid-substep': step + 'px'
+		'--touch-grid-cols': cols,
+		'--touch-grid-rows': rows,
+		'--touch-grid-major-x': cols / major,
+		'--touch-grid-major-y': rows / major
 	};
 });
 const previewSize = reactive({ width: 0, height: 0 });
@@ -347,23 +403,90 @@ const keyboardMovement = new Set();
 const buttonPointers = new Map();
 const movement = [{ id: 'forward', label: 'Move forward', key: 'W', position: 'forward' }, { id: 'left', label: 'Move left', key: 'A', position: 'left' }, { id: 'back', label: 'Move backward', key: 'S', position: 'back' }, { id: 'right', label: 'Move right', key: 'D', position: 'right' }];
 const actions = [{ id: 'jump', label: 'Jump' }, { id: 'sneak', label: 'Sneak' }, { id: 'sprint', label: 'Sprint' }, { id: 'attack', label: 'Attack / mine' }, { id: 'use', label: 'Use / place' }];
-const editableControls = [{ id: 'stick', label: 'Movement thumbstick' }, ...actions];
+const touchIcons = { jump: 'jump', sneak: 'sneak', sprint: 'sprint', attack: 'mine', use: 'place', keyboard: 'keyboard' };
+const showTouchKeyboard = computed(() => touchMode.value && nativeKeyboard.value);
+const editableControls = computed(() => [
+	{ id: 'stick', label: 'Movement thumbstick' },
+	...actions,
+	...(showTouchKeyboard.value ? [{ id: 'keyboard', label: 'Keyboard' }] : [])
+]);
 const defaultPortraitLayout = {
-	stick: { x: 0.04247104247104247, y: 0.8913383481045655, width: 165, height: 165 },
-	jump: { x: 1, y: 0.7423922868333835, width: 55, height: 66 },
-	sneak: { x: 1, y: 0.8908707442000603, width: 55, height: 66 },
-	sprint: { x: 1, y: 1, width: 60, height: 44 },
-	attack: { x: 0.6430769230769231, y: 0.6363362458571858, width: 99, height: 66 },
-	use: { x: 0.9815384615384616, y: 0.5302802048809883, width: 99, height: 66 }
+	stick: gridRect(0, 27, 14, 12, 'portrait', 'mobile'),
+	jump: gridRect(23, 21, 7, 6, 'portrait', 'mobile'),
+	sneak: gridRect(23, 45, 7, 3, 'portrait', 'mobile'),
+	sprint: gridRect(15, 45, 7, 3, 'portrait', 'mobile'),
+	attack: gridRect(15, 39, 7, 5, 'portrait', 'mobile'),
+	use: gridRect(23, 39, 7, 5, 'portrait', 'mobile'),
+	keyboard: gridRect(0, 44, 6, 4, 'portrait', 'mobile')
 };
-const layout = reactive({ saved: null, drafts: { portrait: null, landscape: null }, saving: false });
+const defaultTouchLayouts = {
+	desktop: {
+		portrait: defaultPortraitLayout,
+		landscape: {
+			stick: gridRect(0, 24, 15, 15, 'landscape', 'desktop'),
+			jump: gridRect(93, 24, 7, 5, 'landscape', 'desktop'),
+			sneak: gridRect(93, 36, 7, 3, 'landscape', 'desktop'),
+			sprint: gridRect(85, 36, 7, 3, 'landscape', 'desktop'),
+			attack: gridRect(85, 30, 7, 5, 'landscape', 'desktop'),
+			use: gridRect(93, 30, 7, 5, 'landscape', 'desktop'),
+			keyboard: gridRect(17, 36, 7, 3, 'landscape', 'desktop')
+		}
+	},
+	mobile: {
+		portrait: defaultPortraitLayout,
+		landscape: {
+			stick: gridRect(0, 6, 12, 18, 'landscape', 'mobile'),
+			jump: gridRect(64, 2, 8, 6, 'landscape', 'mobile'),
+			sneak: gridRect(64, 26, 8, 4, 'landscape', 'mobile'),
+			sprint: gridRect(55, 26, 8, 4, 'landscape', 'mobile'),
+			attack: gridRect(55, 19, 8, 6, 'landscape', 'mobile'),
+			use: gridRect(64, 19, 8, 6, 'landscape', 'mobile'),
+			keyboard: gridRect(0, 26, 7, 4, 'landscape', 'mobile')
+		}
+	}
+};
+const coarseQuery = matchMedia('(pointer: coarse)');
+const hoverNoneQuery = matchMedia('(hover: none)');
+const touchDevice = ref(coarseQuery.matches);
+const hoverNone = ref(hoverNoneQuery.matches);
+function updateTouchDevice(event) { touchDevice.value = event.matches; }
+function updateHoverNone(event) { hoverNone.value = event.matches; }
+const pointerLockSupported = typeof Element !== 'undefined' && typeof Element.prototype.requestPointerLock === 'function';
+const isMobileUserAgent = Boolean(navigator.userAgentData?.mobile) || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+const canCaptureCursor = computed(() => pointerLockSupported && !touchDevice.value && !hoverNone.value && !isMobileUserAgent);
+const layoutDevice = computed(() => touchDevice.value ? 'mobile' : 'desktop');
+const layout = reactive({ saved: null, drafts: {}, resets: {}, previewDefault: false, saving: false });
 let layoutRequest;
 let layoutDrag = null;
-const touchDraft = computed(() => layout.drafts[props.orientation]);
-const touchLayout = computed(() => touchDraft.value ?? layout.saved?.[props.orientation]
-	?? (props.orientation === 'portrait' ? defaultPortraitLayout : null));
-const isEditingLayout = computed(() => touchMode.value && touchDraft.value !== null);
+const layoutKey = computed(() => `${layoutDevice.value}:${props.orientation}`);
+const layoutLabel = computed(() => `${layoutDevice.value === 'mobile' ? 'Mobile' : 'Desktop'} · ${props.orientation === 'portrait' ? 'Portrait' : 'Landscape'}`);
+const defaultTouchLayout = computed(() => defaultTouchLayouts[layoutDevice.value]?.[props.orientation] ?? null);
+const touchDraft = computed(() => layout.drafts[layoutKey.value] ?? null);
+const touchLayout = computed(() => {
+	if (layout.previewDefault) return defaultTouchLayout.value;
+	const saved = layout.saved?.[layoutDevice.value]?.[props.orientation] ?? null;
+	if (touchDraft.value) return touchDraft.value;
+	if (saved) return { ...defaultTouchLayout.value, ...saved };
+	return defaultTouchLayout.value;
+});
+const isEditingLayout = computed(() => touchMode.value && (touchDraft.value !== null || layout.previewDefault));
 const canControl = computed(() => props.active && props.enabled && !isEditingLayout.value && props.state.screen?.gameplay === true);
+const controlBlock = computed(() => {
+	if (props.state.protocolVersion < 6) return null;
+	if (props.offline || !props.state.connected) return { error: true, message: 'Controls unavailable: reconnect to the client first.' };
+	if (props.activeTask) return { error: true, action: 'stop', message: `Controls unavailable while ${props.activeTask} is running.` };
+	if (props.guest) return { message: 'Sign in to move and interact.' };
+	if (!props.state.enabled) return { action: 'enable', message: 'Controls are disabled. Enable controls to move and interact.' };
+	if (props.state.paused) return { action: 'resume', message: 'Game is paused. Resume the game to move and interact.' };
+	if (!menuOpen.value && props.state.screen?.gameplay !== true) return { message: 'Close the current menu to move and interact.' };
+	return null;
+});
+const menuDisabledHint = computed(() => {
+	if (props.guest) return 'Sign in to interact with this menu.';
+	if (props.offline || !props.state.connected) return 'Controls unavailable: reconnect to the client first.';
+	if (props.activeTask) return `Menu controls unavailable while ${props.activeTask} is running.`;
+	return 'Enable controls to interact with this menu.';
+});
 const nativeKeyboard = computed(() => props.state.capabilities?.keyboardInput === true);
 const menuKeyboardReady = computed(() => nativeKeyboard.value && !props.pip && (menuOpen.value ? menuReady.value : canControl.value));
 const input = createInputController({ remote: props.remote, getState: () => props.state, hasKeyboardCapture: () => ui.captured && nativeKeyboard.value, onError: error => { clearLocalInput(); emit('error', error.message); } });
@@ -378,14 +501,38 @@ let decoding = false;
 let pendingFrame;
 let capturedElement;
 
+const hasTopReadouts = computed(() =>
+	(ui.preview && !props.pip && (ui.showFps || ui.showBitrate))
+	|| (Boolean(props.state.player) && !props.guest && ui.showCoords)
+);
 function hasCapture() { return Boolean(gameView.value && document.pointerLockElement === gameView.value); }
 function openStreaming() {
-	const menu = streamingTrigger.value?.closest('#more-menu[popover]');
-	if (menu && !menu.matches(':popover-open')) menu.showPopover();
-	streamingTrigger.value?.focus();
-	streamingMenu.value?.showPopover();
+	controlMenuTrigger.value?.focus();
+	controlMenu.value?.showPopover();
 }
-defineExpose({ hasCapture, openStreaming });
+function releaseFromMenu() {
+	controlMenu.value?.hidePopover?.();
+	release();
+}
+function openGameplayKeyboardFromMenu(event) {
+	controlMenu.value?.hidePopover?.();
+	openGameplayKeyboard(event);
+}
+function resetPreferences() {
+	release();
+	ui.controls = mobileMenu ? 'touch' : 'panel';
+	ui.lookSensitivity = 2.0;
+	ui.preview = true;
+	ui.showFps = true;
+	ui.showBitrate = false;
+	ui.showCoords = false;
+	ui.showTarget = true;
+	ui.coords = 'all';
+	Object.assign(ui, defaultPreviewSettings);
+	Object.assign(previewDraft, defaultPreviewSettings, { preset: 'balanced' });
+	Object.assign(pipSettings, defaultPipSettings);
+}
+defineExpose({ hasCapture, openStreaming, resetPreferences });
 
 function press(name, down) {
 	if (down && !canControl.value) return;
@@ -430,7 +577,8 @@ function moveStick(event) {
 	const bounds = event.currentTarget.getBoundingClientRect();
 	const x = event.clientX - bounds.left - bounds.width / 2;
 	const y = event.clientY - bounds.top - bounds.height / 2;
-	const scale = Math.min(1, bounds.width / 4 / Math.hypot(x, y));
+	const radius = Math.min(bounds.width, bounds.height) / 4;
+	const scale = Math.min(1, radius / Math.hypot(x, y));
 	stick.x = x * scale;
 	stick.y = y * scale;
 	updateMovement();
@@ -480,7 +628,13 @@ function startLook(event) {
 }
 function dragLook(event) {
 	if (ui.captured || ui.pointer !== event.pointerId || !canControl.value) return;
-	input.look((event.clientX - ui.x) * 0.25, (event.clientY - ui.y) * 0.25); ui.x = event.clientX; ui.y = event.clientY;
+	const scale = 0.25 * ui.lookSensitivity;
+	input.look((event.clientX - ui.x) * scale, (event.clientY - ui.y) * scale); ui.x = event.clientX; ui.y = event.clientY;
+}
+function saveLookSensitivity() {
+	const clamped = Math.round(Math.max(0.5, Math.min(4, Number(ui.lookSensitivity) || 1)) * 10) / 10;
+	ui.lookSensitivity = clamped;
+	try { localStorage.setItem(lookSensitivityKey, String(clamped)); } catch { }
 }
 function endLook(event) { if (ui.pointer === event.pointerId) ui.pointer = null; }
 // SDL scancodes use USB HID keyboard usages, independent of the text layout.
@@ -542,7 +696,7 @@ function refillMenuKeyboard(field) {
 	field.setSelectionRange(field.value.length, field.value.length);
 }
 function openGameplayKeyboard(event) {
-	event.currentTarget.closest('#more-menu[popover]')?.hidePopover();
+	event?.currentTarget?.closest?.('#more-menu[popover]')?.hidePopover();
 	toggleMenuKeyboard();
 }
 function toggleMenuKeyboard() {
@@ -715,12 +869,43 @@ function configurePip(draft) {
 }
 function togglePreview() { if (ui.preview) release(); ui.preview = !ui.preview; }
 function toggleCoords() {
-	ui.coords = coordinateModes[(coordinateModes.indexOf(ui.coords) + 1) % coordinateModes.length];
+	setCoordsMode(coordinateModes[(coordinateModes.indexOf(ui.coords) + 1) % coordinateModes.length]);
+}
+function setCoordsMode(mode) {
+	if (!coordinateModes.includes(mode)) return;
+	ui.coords = mode;
 	try { localStorage.setItem(coordsKey, ui.coords); } catch { }
 }
 function touchStyle(id) {
 	const item = touchLayout.value?.[id];
 	if (!item) return null;
+	if (item.unit === 'ratio') {
+		return {
+			'--touch-left': (item.x * 100) + '%',
+			'--touch-top': (item.y * 100) + '%',
+			'--touch-width': (item.width * 100) + '%',
+			'--touch-height': (item.height * 100) + '%'
+		};
+	}
+	if (item.unit === 'grid' && stageSize.width > 0 && stageSize.height > 0) {
+		const step = Math.max(1, Math.round(Math.min(stageSize.width, stageSize.height) / 40));
+		const width = Math.min(stageSize.width, Math.max(step, item.width * step));
+		const height = Math.min(stageSize.height, Math.max(step, item.height * step));
+		const maxLeft = Math.max(0, stageSize.width - width);
+		const maxTop = Math.max(0, stageSize.height - height);
+		const rawLeft = item.anchorX && Number.isFinite(item.offsetX)
+			? (item.anchorX === 'right' ? stageSize.width - width - item.offsetX * step : item.offsetX * step)
+			: item.x * maxLeft;
+		const rawTop = item.anchorY && Number.isFinite(item.offsetY)
+			? (item.anchorY === 'bottom' ? stageSize.height - height - item.offsetY * step : item.offsetY * step)
+			: item.y * maxTop;
+		return {
+			'--touch-left': Math.max(0, Math.min(maxLeft, rawLeft)) + 'px',
+			'--touch-top': Math.max(0, Math.min(maxTop, rawTop)) + 'px',
+			'--touch-width': width + 'px',
+			'--touch-height': height + 'px'
+		};
+	}
 	return {
 		'--touch-x': item.x,
 		'--touch-y': item.y,
@@ -737,33 +922,77 @@ function loadTouchLayouts() {
 	}
 	return layoutRequest;
 }
+function measureCurrentTouchControls() {
+	const stage = touchStage.value;
+	if (!stage) return null;
+	const area = stage.getBoundingClientRect();
+	const draft = {};
+	for (const { id } of editableControls.value) {
+		const element = stage.querySelector(`[data-touch-slot="${id}"]`);
+		if (!element) continue;
+		const control = element.getBoundingClientRect();
+		draft[id] = fitTouchControl(id, area, control.left - area.left, control.top - area.top, control.width, control.height);
+	}
+	return draft;
+}
 async function editTouchLayout() {
 	try { await loadTouchLayouts(); }
 	catch (error) { emit('error', 'Could not load touch layouts. ' + error.message); return; }
 	if (!props.active || !touchMode.value || isEditingLayout.value) return;
 	await nextTick();
-	const stage = touchStage.value;
-	if (!stage) return;
-	const area = stage.getBoundingClientRect();
-	const draft = {};
-	for (const { id } of editableControls) {
-		const control = stage.querySelector(`[data-touch-slot="${id}"]`).getBoundingClientRect();
-		draft[id] = fitTouchControl(id, area, control.left - area.left, control.top - area.top, control.width, control.height);
-	}
+	const draft = measureCurrentTouchControls();
+	if (!draft) return;
+	const key = layoutKey.value;
 	release();
-	editLayoutTrigger.value?.closest('#more-menu[popover]')?.hidePopover();
-	layout.drafts[props.orientation] = draft;
+	controlMenu.value?.hidePopover?.();
+	layout.drafts[key] = draft;
+	layout.resets[key] = false;
 	await nextTick();
-	stage.querySelector('.touch-edit-target')?.focus({ preventScroll: true });
+	touchStage.value?.querySelector('.touch-edit-target')?.focus({ preventScroll: true });
 }
-async function finishTouchLayout(save) {
+async function resetTouchLayoutDraft() {
+	if (layout.saving || !isEditingLayout.value) return;
+	const key = layoutKey.value;
+	layoutDrag = null;
+	const fallback = defaultTouchLayout.value;
+	if (fallback) {
+		const copy = {};
+		for (const [id, item] of Object.entries(fallback)) copy[id] = { ...item };
+		layout.drafts[key] = copy;
+		layout.resets[key] = true;
+		return;
+	}
+	layout.previewDefault = true;
+	await nextTick();
+	const draft = measureCurrentTouchControls();
+	layout.previewDefault = false;
+	if (draft) {
+		layout.drafts[key] = draft;
+		layout.resets[key] = true;
+	}
+}
+async function cancelTouchLayout() {
+	if (layout.saving || !isEditingLayout.value) return;
+	const key = layoutKey.value;
+	layoutDrag = null;
+	layout.previewDefault = false;
+	layout.drafts[key] = null;
+	layout.resets[key] = false;
+	await nextTick();
+	controlMenuTrigger.value?.focus({ preventScroll: true });
+}
+async function saveTouchLayout() {
 	if (layout.saving || !touchDraft.value) return;
+	const device = layoutDevice.value;
 	const orientation = props.orientation;
+	const key = `${device}:${orientation}`;
+	const payload = layout.resets[key] ? null : touchDraft.value;
 	layout.saving = true;
 	layoutDrag = null;
 	try {
-		layout.saved = await props.remote.saveTouchLayout(orientation, save ? touchDraft.value : null);
-		layout.drafts[orientation] = null;
+		layout.saved = await props.remote.saveTouchLayout(device, orientation, payload);
+		layout.drafts[key] = null;
+		layout.resets[key] = false;
 	} catch (error) {
 		emit('error', 'Could not save the touch layout. ' + error.message);
 		return;
@@ -771,36 +1000,37 @@ async function finishTouchLayout(save) {
 		layout.saving = false;
 	}
 	await nextTick();
-	const trigger = props.compact ? document.getElementById('more-trigger') : editLayoutTrigger.value;
-	trigger?.focus({ preventScroll: true });
-}
-function touchGridStep({ width, height }) {
-	// Use square cells and the same pixel step in the guides and editor.
-	return Math.max(1, Math.round(Math.min(width, height) / 40));
+	controlMenuTrigger.value?.focus({ preventScroll: true });
 }
 function fitTouchControl(id, area, left, top, width, height, adjustment) {
-	const step = touchGridStep(area);
-	const snap = value => Math.round(value / step) * step;
-	if (adjustment === 'resize') {
-		width = snap(left + width) - left;
-		height = snap(top + height) - top;
-	} else if (adjustment === 'move') {
-		left = snap(left);
-		top = snap(top);
-	}
+	const { cols, rows } = touchGridCounts(props.orientation, layoutDevice.value);
+	const cellW = Math.max(1, area.width / cols);
+	const cellH = Math.max(1, area.height / rows);
 	const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-	const minSize = Number.parseFloat(getComputedStyle(touchStage.value).getPropertyValue(id === 'stick' ? '--touch-edit-stick-min' : '--touch-key-min'));
-	if (id === 'stick') {
-		const limit = Math.min(area.width, area.height);
-		width = height = clamp(width, Math.min(minSize, limit), limit);
+	const minCols = Math.max(2, Math.round(cols * (id === 'stick' ? 0.08 : 0.04)));
+	const minRows = Math.max(2, Math.round(rows * (id === 'stick' ? 0.12 : 0.05)));
+	let col = Math.round(left / cellW);
+	let row = Math.round(top / cellH);
+	let wCols = Math.round(width / cellW);
+	let hRows = Math.round(height / cellH);
+	if (adjustment === 'resize') {
+		col = clamp(col, 0, cols - minCols);
+		row = clamp(row, 0, rows - minRows);
+		wCols = clamp(Math.round((left + width) / cellW) - col, minCols, cols - col);
+		hRows = clamp(Math.round((top + height) / cellH) - row, minRows, rows - row);
 	} else {
-		width = clamp(width, Math.min(minSize, area.width), area.width);
-		height = clamp(height, Math.min(minSize, area.height), area.height);
+		wCols = clamp(wCols, minCols, cols);
+		hRows = clamp(hRows, minRows, rows);
+		col = clamp(col, 0, cols - wCols);
+		row = clamp(row, 0, rows - hRows);
 	}
-	// Store position relative to the room available after accounting for the control's size.
-	const x = area.width > width ? clamp(left / (area.width - width), 0, 1) : 0;
-	const y = area.height > height ? clamp(top / (area.height - height), 0, 1) : 0;
-	return { x, y, width, height };
+	return {
+		x: col / cols,
+		y: row / rows,
+		width: wCols / cols,
+		height: hRows / rows,
+		unit: 'ratio'
+	};
 }
 function startLayoutDrag(event, id) {
 	if (event.button !== 0 || layoutDrag || layout.saving) return;
@@ -816,11 +1046,11 @@ function dragLayoutControl(event) {
 	const dx = event.clientX - x;
 	const dy = event.clientY - y;
 	if (resize) {
-		const sizeDelta = id === 'stick' ? (dx + dy) / 2 : dx;
-		touchDraft.value[id] = fitTouchControl(id, area, left, top, width + sizeDelta, height + dy, 'resize');
+		touchDraft.value[id] = fitTouchControl(id, area, left, top, width + dx, height + dy, 'resize');
 	} else {
 		touchDraft.value[id] = fitTouchControl(id, area, left + dx, top + dy, width, height, 'move');
 	}
+	layout.resets[layoutKey.value] = false;
 }
 function endLayoutDrag(event) {
 	if (layoutDrag?.pointer === event.pointerId) layoutDrag = null;
@@ -831,18 +1061,20 @@ function nudgeLayoutControl(event, id) {
 	if (!direction) return;
 	event.preventDefault();
 	const area = touchStage.value.getBoundingClientRect();
-	const step = touchGridStep(area);
-	const [dx, dy] = direction.map(value => value * step);
+	const { cols, rows } = touchGridCounts(props.orientation, layoutDevice.value);
+	const [dx, dy] = [direction[0] * (area.width / cols), direction[1] * (area.height / rows)];
 	const control = event.currentTarget.getBoundingClientRect();
 	const left = control.left - area.left;
 	const top = control.top - area.top;
 	touchDraft.value[id] = event.shiftKey
-		? fitTouchControl(id, area, left, top, control.width + (id === 'stick' ? dx + dy : dx), control.height + dy, 'resize')
+		? fitTouchControl(id, area, left, top, control.width + dx, control.height + dy, 'resize')
 		: fitTouchControl(id, area, left + dx, top + dy, control.width, control.height, 'move');
+	layout.resets[layoutKey.value] = false;
 }
-function cycleControls() {
+function setControlMode(mode) {
+	if (!controlModes.includes(mode) || isEditingLayout.value) return;
 	release();
-	ui.controls = controlModes[(controlModes.indexOf(ui.controls) + 1) % controlModes.length];
+	ui.controls = mode;
 	try { localStorage.setItem(controlsKey, ui.controls); } catch { }
 }
 watch(touchStage, (stage, previous) => {
@@ -887,6 +1119,8 @@ watch(canControl, active => {
 onMounted(() => {
 	window.addEventListener('keydown', capturedKeyDown, true);
 	window.addEventListener('keyup', capturedKeyUp, true);
+	coarseQuery.addEventListener?.('change', updateTouchDevice);
+	hoverNoneQuery.addEventListener?.('change', updateHoverNone);
 	window.addEventListener('keydown', keyDown);
 	window.addEventListener('keyup', keyUp);
 	window.addEventListener('blur', release);
@@ -908,6 +1142,8 @@ onUnmounted(() => {
 	if (ui.frame) URL.revokeObjectURL(ui.frame.image);
 	window.removeEventListener('keydown', capturedKeyDown, true);
 	window.removeEventListener('keyup', capturedKeyUp, true);
+	coarseQuery.removeEventListener?.('change', updateTouchDevice);
+	hoverNoneQuery.removeEventListener?.('change', updateHoverNone);
 	window.removeEventListener('keydown', keyDown);
 	window.removeEventListener('keyup', keyUp);
 	window.removeEventListener('blur', release);
@@ -979,6 +1215,56 @@ onUnmounted(() => {
 	border-color: var(--error);
 	color: var(--white);
 }
+.ctrl-btn-positive {
+	background: #1b3622;
+	border-color: #3a7546;
+	color: #d0f5d8;
+}
+.ctrl-btn-positive:hover:not(:disabled) {
+	background: #23492d;
+	border-color: var(--online);
+	color: var(--white);
+}
+.ctrl-btn-sm {
+	min-height: 22px;
+	padding: 2px 8px;
+	font-size: 11px;
+}
+.control-feedback {
+	position: absolute;
+	inset: 42px 10px auto;
+	justify-self: center;
+	z-index: 3;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px;
+	width: fit-content;
+	max-width: calc(100% - 20px);
+	min-height: 30px;
+	padding: 3px 10px;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 55%, var(--line));
+	border-radius: 4px;
+	background: #151515eb;
+	backdrop-filter: blur(6px);
+	color: var(--accent);
+	font-size: 11.5px;
+	line-height: 1.25;
+	box-shadow: 0 4px 14px rgb(0 0 0 / 45%);
+}
+.control-feedback.is-error {
+	color: var(--error);
+	border-color: color-mix(in srgb, var(--error) 45%, var(--line));
+}
+.feedback-text { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.feedback-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: currentColor;
+	flex: none;
+}
 .ctrl-mode-tag {
 	padding: 0 5px;
 	border-radius: 2px;
@@ -1024,8 +1310,9 @@ onUnmounted(() => {
 	border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
 }
 .target-line strong { text-overflow: ellipsis; max-width: 180px; color: var(--white); font-weight: normal; }
-.preview-readouts .world-readout {
-	min-height: 22px;
+.preview-readouts .world-readout,
+.preview-target .world-readout {
+	min-height: 24px;
 	padding: 2px 7px;
 	background: #121212cc;
 	backdrop-filter: blur(4px);
@@ -1034,38 +1321,133 @@ onUnmounted(() => {
 	font-variant-numeric: tabular-nums;
 	color: var(--white);
 }
+.preview-readouts .coordinates {
+	pointer-events: auto;
+	cursor: pointer;
+}
+.preview-readouts .coordinates:hover {
+	border-color: var(--accent-dim);
+	color: var(--accent);
+	background: #20201ae6;
+}
 .world-hint { font-size: 12px; overflow-wrap: anywhere; }
 
-/* Streaming Settings Popover */
-.streaming-menu {
+/* Unified Top-Right Control Settings Trigger & Menu */
+.control-menu-trigger {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	z-index: 4;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 4px;
+	background: #141414d9;
+	backdrop-filter: blur(5px);
+	color: var(--text);
+	box-shadow: 0 2px 10px rgb(0 0 0 / 45%);
+	anchor-name: --control-settings-menu;
+}
+.control-menu-trigger :deep(svg) { width: 15px; height: 15px; }
+.control-menu-trigger:hover {
+	background: #222222eb;
+	border-color: var(--accent-dim);
+	color: var(--accent);
+}
+.control-menu {
 	display: block;
 	margin: 0;
 	padding: 0;
-	inline-size: min(360px, calc(100vw - 16px));
+	inline-size: min(336px, calc(100vw - 16px));
 	height: auto;
-	max-height: 75dvh;
+	max-height: 78dvh;
 	overflow-y: auto;
 	box-sizing: border-box;
 	border: 1px solid var(--line);
-	border-radius: 4px;
+	border-radius: 5px;
 	background: #151515;
 	color: var(--text);
 	box-shadow: var(--pip-shadow);
 	touch-action: pan-y pinch-zoom;
 	overscroll-behavior: contain;
 }
-.streaming-menu:not(:popover-open) { display: none; }
+.control-menu:not(:popover-open) { display: none; }
 @supports (top: anchor(bottom)) {
-	.streaming-menu {
-		position-anchor: --streaming-settings;
+	.control-menu {
+		position-anchor: --control-settings-menu;
 		inset: auto;
 		top: anchor(bottom);
-		left: anchor(left);
+		right: anchor(right);
 		margin-top: 6px;
 		position-try-fallbacks: flip-inline, flip-block;
 	}
 }
-.preview-settings { display: grid; gap: 10px; padding: 12px; }
+.control-menu-section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 12px;
+}
+.control-menu-section + .control-menu-section {
+	border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+.control-menu-heading {
+	color: var(--muted);
+	font-size: 10px;
+	letter-spacing: .06em;
+	text-transform: uppercase;
+}
+.control-mode-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+.control-mode-label {
+	font-size: 12px;
+	color: var(--text);
+}
+.coords-privacy-row {
+	padding-left: 8px;
+	border-left: 2px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.ctrl-segmented {
+	display: inline-flex;
+	flex: none;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #101010;
+	overflow: hidden;
+}
+.ctrl-seg-btn {
+	min-height: 24px;
+	padding: 2px 9px;
+	border: 0;
+	background: transparent;
+	color: var(--muted);
+	font-size: 11px;
+	white-space: nowrap;
+}
+.ctrl-seg-btn + .ctrl-seg-btn {
+	border-left: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+.ctrl-seg-btn:hover:not(:disabled) { color: var(--white); background: var(--market-hover); }
+.ctrl-seg-btn.active {
+	background: color-mix(in srgb, var(--accent) 16%, #181818);
+	color: var(--accent);
+}
+.control-menu-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.control-menu-actions > button { flex: 1 1 0; }
+.control-menu .stop-button { width: 100%; }
+.preview-settings { display: grid; gap: 10px; }
 .preset-picker { display: grid; gap: 6px; }
 .preset-picker label {
 	color: var(--muted);
@@ -1168,6 +1550,36 @@ onUnmounted(() => {
 	user-select: none;
 }
 .ctrl-switch-row:hover { color: var(--white); }
+.ctrl-slider-row {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	color: var(--text);
+	font-size: 12px;
+	user-select: none;
+}
+.ctrl-slider-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.ctrl-slider-value {
+	color: var(--accent);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+.ctrl-range {
+	width: 100%;
+	min-height: 0;
+	height: 18px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	accent-color: var(--accent);
+	cursor: pointer;
+}
 .ctrl-toggle {
 	appearance: none;
 	-webkit-appearance: none;
@@ -1206,16 +1618,35 @@ onUnmounted(() => {
 /* Touch Layout Edit Toolbar */
 .layout-edit-bar {
 	position: absolute;
-	inset-block-start: 8px;
-	inset-inline-end: 8px;
-	z-index: 4;
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	z-index: 5;
 	display: flex;
+	flex-direction: column;
+	align-items: center;
 	gap: 6px;
-	padding: 4px;
+	width: max-content;
+	max-width: calc(100% - 16px);
+	padding: 8px 10px;
 	border: 1px solid var(--accent-dim);
-	border-radius: 4px;
-	background: #151515eb;
+	border-radius: 5px;
+	background: #151515f2;
 	box-shadow: var(--pip-shadow);
+	backdrop-filter: blur(6px);
+}
+.layout-edit-tag {
+	color: var(--muted);
+	font-size: 11px;
+	letter-spacing: .02em;
+	white-space: nowrap;
+}
+.layout-edit-actions {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-wrap: wrap;
+	gap: 6px;
 }
 
 /* Main Stage & Game View */
@@ -1240,7 +1671,9 @@ onUnmounted(() => {
 .game-view.captured { cursor: none; border-color: var(--accent-dim); }
 .game-view img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .preview-placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); font-size: 13px; }
-.preview-readouts { position: absolute; inset-block-start: 8px; inset-inline-start: 8px; pointer-events: none; }
+.preview-osd { display: contents; }
+.preview-readouts { position: absolute; inset-block-start: 8px; inset-inline-start: 8px; max-width: calc(50% - 60px); gap: 4px; z-index: 3; pointer-events: none; }
+.preview-target { position: absolute; inset-block-start: 8px; inset-inline-start: 50%; transform: translateX(-50%); max-width: calc(100% - 140px); z-index: 3; pointer-events: none; }
 .preview-message {
 	position: absolute;
 	inset: 44px 10px auto;
@@ -1256,7 +1689,7 @@ onUnmounted(() => {
 .preview-message.error { border-color: color-mix(in srgb, var(--error) 55%, transparent); color: var(--error); }
 .cursor-toggle {
 	position: absolute;
-	inset-block-start: 8px;
+	inset-block-start: 40px;
 	justify-self: center;
 	align-self: start;
 	display: inline-flex;
@@ -1270,7 +1703,20 @@ onUnmounted(() => {
 	backdrop-filter: blur(6px);
 	color: var(--white);
 	font-size: 11.5px;
+	white-space: nowrap;
 	box-shadow: 0 4px 14px rgb(0 0 0 / 50%);
+}
+.cursor-toggle.capture-toggle {
+	inset-block-start: 76%;
+	inset-inline-start: 50%;
+	transform: translate(-50%, -50%);
+	min-height: 44px;
+	padding: 10px 26px;
+	border-color: color-mix(in srgb, var(--accent-dim) 60%, var(--line));
+	background: #141414e6;
+	font-size: 14.5px;
+	letter-spacing: .01em;
+	box-shadow: 0 6px 20px rgb(0 0 0 / 60%);
 }
 .cursor-toggle:hover:not(:disabled) {
 	background: #242424f0;
@@ -1287,7 +1733,7 @@ onUnmounted(() => {
 	border-color: var(--accent);
 	color: var(--white);
 }
-@media (any-pointer: coarse) and (not (any-pointer: fine)) {
+@media (pointer: coarse), (hover: none) {
 	.cursor-toggle.capture-toggle { display: none; }
 }
 
@@ -1385,14 +1831,6 @@ onUnmounted(() => {
 	padding: 12px;
 	gap: 12px;
 }
-.keys-panel .control-status-hint {
-	padding: 6px 8px;
-	border: 1px solid color-mix(in srgb, var(--accent-dim) 55%, var(--line));
-	border-radius: 3px;
-	background: #1c1b14;
-	color: var(--accent);
-	font-size: 11px;
-}
 .control-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .control-groups h2 {
 	margin-bottom: 6px;
@@ -1427,21 +1865,6 @@ onUnmounted(() => {
 	padding: var(--gap-sm);
 	min-block-size: calc(var(--touch-actions-height) + 2 * var(--gap-sm));
 }
-.with-touch .input-pane > .control-status-hint {
-	position: absolute;
-	inset-block-start: 8px;
-	inset-inline: 8px;
-	justify-self: center;
-	padding: 4px 10px;
-	border: 1px solid color-mix(in srgb, var(--accent-dim) 65%, var(--line));
-	border-radius: 3px;
-	background: #151515eb;
-	color: var(--accent);
-	font-size: 11.5px;
-	text-align: center;
-	pointer-events: none;
-	z-index: 1;
-}
 .move-stick {
 	position: relative;
 	display: grid;
@@ -1449,13 +1872,26 @@ onUnmounted(() => {
 	justify-self: center;
 	width: min(100%, var(--touch-stick-size));
 	aspect-ratio: 1;
+	container-type: size;
+	touch-action: none;
+	user-select: none;
+}
+.custom-touch .move-stick {
+	aspect-ratio: auto;
+}
+.stick-dial {
+	position: relative;
+	display: grid;
+	place-items: center;
+	width: min(100cqw, 100cqh);
+	height: min(100cqw, 100cqh);
 	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
 	border-radius: 50%;
 	background: #111111;
 	box-shadow: inset 0 0 0 4px #181818, 0 4px 16px rgb(0 0 0 / 45%);
-	touch-action: none;
-	user-select: none;
+	pointer-events: none;
 }
+.move-stick.active .stick-dial { border-color: var(--accent-dim); }
 .stick-mark {
 	position: absolute;
 	width: 7px;
@@ -1492,35 +1928,30 @@ onUnmounted(() => {
 	gap: var(--gap-sm);
 }
 .touch-actions > button {
+	container-type: size;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	gap: 5px;
 	min-width: 0;
-	padding: var(--gap-xs);
+	padding: 0;
 	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
 	border-radius: 10px;
 	background: #1f1f1f;
 	box-shadow: 0 2px 8px rgb(0 0 0 / 35%), inset 0 1px 0 rgb(255 255 255 / 6%);
-	color: var(--text);
-	font-size: 12.5px;
+	color: var(--white);
 }
-.touch-actions > button :deep(svg) { width: 16px; height: 16px; color: var(--muted); }
+.touch-actions > button :deep(svg) {
+	width: clamp(22px, min(64cqw, 78cqh), 38px);
+	height: clamp(22px, min(64cqw, 78cqh), 38px);
+	color: currentColor;
+}
 .touch-actions > button:disabled { opacity: .5; }
-.touch-actions > .jump {
-	grid-area: jump;
-	flex-direction: column;
-	background: #1d3620;
-	border-color: #3a6a40;
-	color: #dcf8de;
-	font-weight: bold;
-}
-.touch-actions > .jump :deep(svg) { width: var(--touch-jump-icon); height: var(--touch-jump-icon); color: var(--online); }
+.touch-actions > .jump { grid-area: jump; }
 .touch-actions > .attack { grid-area: attack; }
 .touch-actions > .use { grid-area: use; }
-.touch-actions > .sprint { grid-area: sprint; background: #161616; color: var(--muted); border-color: color-mix(in srgb, var(--line) 75%, transparent); }
-.touch-actions > .sneak { grid-area: sneak; background: #161616; color: var(--muted); border-color: color-mix(in srgb, var(--line) 75%, transparent); }
-.touch-actions > .attack, .touch-actions > .use { flex-wrap: wrap; align-content: center; }
+.touch-actions > .sprint { grid-area: sprint; background: #171717; color: var(--text); border-color: color-mix(in srgb, var(--line) 80%, transparent); }
+.touch-actions > .sneak { grid-area: sneak; background: #171717; color: var(--text); border-color: color-mix(in srgb, var(--line) 80%, transparent); }
+.touch-actions > .touch-keyboard { background: #171717; color: var(--text); border-color: color-mix(in srgb, var(--line) 80%, transparent); }
 .touch-actions > button.held {
 	background: color-mix(in srgb, var(--accent) 20%, #201e12);
 	border-color: var(--accent);
@@ -1546,12 +1977,75 @@ onUnmounted(() => {
 		background: transparent;
 		pointer-events: none;
 	}
-	.with-touch:not(.portrait-touch) .input-pane > .control-status-hint { inset-block-start: 44px; }
 	.with-touch:not(.portrait-touch) .move-stick { grid-area: 1 / 1; align-self: end; pointer-events: auto; }
 	.with-touch:not(.portrait-touch) .action-pad { grid-area: 1 / 3; pointer-events: auto; }
 }
 .with-preview.portrait-touch { grid-template-rows: auto minmax(min-content, 1fr); }
-.portrait-touch .preview-pane { aspect-ratio: var(--preview-ratio); max-block-size: 45dvh; }
+.portrait-view .preview-pane {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	aspect-ratio: auto;
+	max-block-size: none;
+}
+.portrait-view .game-view {
+	width: 100%;
+	aspect-ratio: var(--preview-ratio);
+	max-block-size: 45dvh;
+}
+.portrait-view .preview-osd {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 4px 6px;
+	min-height: 30px;
+}
+.portrait-view .preview-readouts {
+	grid-column: 1;
+	grid-row: 1;
+	position: static;
+	transform: none;
+	flex-wrap: nowrap;
+	overflow: hidden;
+	min-height: 30px;
+	max-width: none;
+}
+.portrait-view .preview-readouts .coordinates {
+	min-width: 0;
+	overflow: hidden;
+}
+.portrait-view .preview-readouts .coordinates strong {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.portrait-view .control-menu-trigger {
+	grid-column: 2;
+	grid-row: 1;
+	position: static;
+	transform: none;
+}
+.portrait-view .preview-target {
+	grid-column: 1 / -1;
+	grid-row: 2;
+	position: static;
+	transform: none;
+	display: flex;
+	justify-content: center;
+	min-width: 0;
+	max-width: 100%;
+	height: 24px;
+}
+.portrait-view .preview-osd:not(:has(.preview-readouts)) .preview-target {
+	grid-column: 1;
+	grid-row: 1;
+}
+.portrait-view .preview-target .target-line {
+	max-width: 100%;
+}
+.portrait-view .preview-target .target-line strong {
+	max-width: none;
+}
+.portrait-view .control-feedback { inset: auto 10px 8px; }
 .portrait-touch .input-pane { min-block-size: var(--touch-portrait-deck-min); align-content: end; padding-block-end: var(--gap); }
 .portrait-touch:not(.custom-touch) .move-stick { width: min(100%, var(--touch-portrait-stick-size)); }
 .landscape-touch .menu-shortcuts { --menu-shortcut-height: var(--landscape-menu-key-height); }
@@ -1566,14 +2060,18 @@ onUnmounted(() => {
 		linear-gradient(to bottom, var(--touch-grid-line) 1px, transparent 1px),
 		linear-gradient(to right, var(--touch-grid-subline) 1px, transparent 1px),
 		linear-gradient(to bottom, var(--touch-grid-subline) 1px, transparent 1px);
-	background-size: var(--touch-grid-step) var(--touch-grid-step), var(--touch-grid-step) var(--touch-grid-step), var(--touch-grid-substep) var(--touch-grid-substep), var(--touch-grid-substep) var(--touch-grid-substep);
+	background-size:
+		calc(100% / var(--touch-grid-major-x)) calc(100% / var(--touch-grid-major-y)),
+		calc(100% / var(--touch-grid-major-x)) calc(100% / var(--touch-grid-major-y)),
+		calc(100% / var(--touch-grid-cols)) calc(100% / var(--touch-grid-rows)),
+		calc(100% / var(--touch-grid-cols)) calc(100% / var(--touch-grid-rows));
 }
 .custom-touch .touch-actions { pointer-events: none; }
 .custom-touch [data-touch-slot], .touch-edit-target {
 	position: absolute;
 	grid-area: auto;
-	inset-inline-start: calc(var(--touch-x) * (100% - min(100%, var(--touch-width))));
-	inset-block-start: calc(var(--touch-y) * (100% - min(100%, var(--touch-height))));
+	inset-inline-start: var(--touch-left, calc(var(--touch-x, 0) * (100% - min(100%, var(--touch-width)))));
+	inset-block-start: var(--touch-top, calc(var(--touch-y, 0) * (100% - min(100%, var(--touch-height)))));
 	width: min(100%, var(--touch-width));
 	height: min(100%, var(--touch-height));
 	pointer-events: auto;

@@ -264,7 +264,10 @@ test('overlay and hidden modes leave the full width for the preview', async ({ p
 	const full = await preview.boundingBox();
 	const capture = await page.getByRole('button', { name: 'Capture cursor' }).boundingBox();
 	expect(capture.x + capture.width / 2).toBeCloseTo(full.x + full.width / 2);
-	expect(capture.y).toBeLessThan(full.y + capture.height);
+	expect(capture.height).toBeGreaterThanOrEqual(44);
+	expect(capture.y + capture.height / 2).toBeGreaterThanOrEqual(full.y + full.height * (2 / 3));
+	expect(capture.y + capture.height).toBeLessThanOrEqual(full.y + full.height);
+	await page.screenshot({ path: '.local/capture-cursor-desktop.png' });
 	expect((await page.getByRole('group', { name: 'Movement thumbstick' }).boundingBox()).height).toBeGreaterThanOrEqual(44);
 
 	await controls.click();

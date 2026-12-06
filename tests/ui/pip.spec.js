@@ -141,3 +141,67 @@ test('PiP renders cleanly when waiting, docked, floating, resized, and adjusting
 	await pip.hover();
 	await page.screenshot({ path: '.local/pip-docked-mobile.png' });
 });
+
+test('PiP supports touch tap-to-toggle controls and two-finger pinch-to-resize', async ({ page }) => {
+	const state = fixture();
+	state.enabled = true;
+	state.screen = { ...state.screen, gameplay: true, interactive: false, title: 'Game' };
+	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+
+	await page.getByRole('button', { name: 'Toggle picture-in-picture', exact: true }).click();
+	const pip = page.getByRole('region', { name: 'Game picture-in-picture' });
+	await expect(pip).toBeVisible();
+	await expect(pip).not.toHaveClass(/controls-open/);
+
+	// Docked PiP: first touch tap reveals controls without leaving Inventory
+	await pip.locator('.pip-dock-open').dispatchEvent('pointerdown', { pointerId: 1, pointerType: 'touch', button: 0 });
+	await pip.locator('.pip-dock-open').dispatchEvent('click');
+	await expect(pip).toHaveClass(/controls-open/);
+	await expect(page.getByRole('button', { name: 'Inventory', exact: true })).toHaveAttribute('aria-current', 'true');
+
+	// Undock to floating PiP
+	await pip.getByRole('button', { name: 'Dock picture-in-picture', exact: true }).click();
+	await expect(pip).toHaveCSS('position', 'fixed');
+
+	// Tap outside hides controls immediately
+	await page.getByRole('heading', { name: 'Inventory', exact: true, level: 1 }).dispatchEvent('pointerdown', { pointerId: 2, pointerType: 'touch', button: 0 });
+	await expect(pip).not.toHaveClass(/controls-open/);
+
+	// Touch tap on floating PiP toggles controls on and back off
+	const box = await pip.boundingBox();
+	const cx = box.x + box.width / 2;
+	const cy = box.y + box.height / 2;
+	await pip.dispatchEvent('pointerdown', { pointerId: 10, pointerType: 'touch', clientX: cx, clientY: cy, button: 0 });
+	await pip.dispatchEvent('pointerup', { pointerId: 10, pointerType: 'touch', clientX: cx, clientY: cy, button: 0 });
+	await expect(pip).toHaveClass(/controls-open/);
+
+	await pip.dispatchEvent('pointerdown', { pointerId: 11, pointerType: 'touch', clientX: cx, clientY: cy, button: 0 });
+	await pip.dispatchEvent('pointerup', { pointerId: 11, pointerType: 'touch', clientX: cx, clientY: cy, button: 0 });
+	await expect(pip).not.toHaveClass(/controls-open/);
+
+	// Two-finger pinch in shrinks the PiP, then pinch out enlarges it
+	const beforePinch = await pip.boundingBox();
+	await pip.dispatchEvent('pointerdown', { pointerId: 20, pointerType: 'touch', clientX: cx - 50, clientY: cy, button: 0 });
+	await pip.dispatchEvent('pointerdown', { pointerId: 21, pointerType: 'touch', clientX: cx + 50, clientY: cy, button: 0 });
+	await pip.dispatchEvent('pointermove', { pointerId: 20, pointerType: 'touch', clientX: cx - 30, clientY: cy });
+	await pip.dispatchEvent('pointermove', { pointerId: 21, pointerType: 'touch', clientX: cx + 30, clientY: cy });
+	await pip.dispatchEvent('pointerup', { pointerId: 21, pointerType: 'touch', clientX: cx + 30, clientY: cy });
+	await pip.dispatchEvent('pointerup', { pointerId: 20, pointerType: 'touch', clientX: cx - 30, clientY: cy });
+	const shrunk = await pip.boundingBox();
+	expect(shrunk.width).toBeLessThan(beforePinch.width - 60);
+
+	const sx = shrunk.x + shrunk.width / 2;
+	const sy = shrunk.y + shrunk.height / 2;
+	await pip.dispatchEvent('pointerdown', { pointerId: 30, pointerType: 'touch', clientX: sx - 25, clientY: sy, button: 0 });
+	await pip.dispatchEvent('pointerdown', { pointerId: 31, pointerType: 'touch', clientX: sx + 25, clientY: sy, button: 0 });
+	await pip.dispatchEvent('pointermove', { pointerId: 30, pointerType: 'touch', clientX: sx - 45, clientY: sy });
+	await pip.dispatchEvent('pointermove', { pointerId: 31, pointerType: 'touch', clientX: sx + 45, clientY: sy });
+	await pip.dispatchEvent('pointerup', { pointerId: 31, pointerType: 'touch', clientX: sx + 45, clientY: sy });
+	await pip.dispatchEvent('pointerup', { pointerId: 30, pointerType: 'touch', clientX: sx - 45, clientY: sy });
+	const enlarged = await pip.boundingBox();
+	expect(enlarged.width).toBeGreaterThan(shrunk.width + 80);
+});

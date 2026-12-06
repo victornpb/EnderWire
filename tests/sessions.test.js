@@ -24,14 +24,14 @@ test('remembered sessions survive gateway restarts, logout persists, and passwor
 	const response = await fetch(url, { method: 'POST', headers: { 'X-Password': 'first-password' } });
 	const headers = { Cookie: response.headers.get('set-cookie').split(';')[0] };
 	url = await start('first-password');
-	assert.deepEqual(await (await fetch(url, { headers })).json(), { authenticated: true });
+	assert.deepEqual(await (await fetch(url, { headers })).json(), { authenticated: true, guestEnabled: false, guestPasswordRequired: false });
 	await fetch(url, { method: 'DELETE', headers });
 	url = await start('first-password');
-	assert.deepEqual(await (await fetch(url, { headers })).json(), { authenticated: false });
+	assert.deepEqual(await (await fetch(url, { headers })).json(), { authenticated: false, guestEnabled: false, guestPasswordRequired: false });
 	const login = await fetch(url, { method: 'POST', headers: { 'X-Password': 'first-password' } });
 	headers.Cookie = login.headers.get('set-cookie').split(';')[0];
 	url = await start('second-password');
-	assert.deepEqual(await (await fetch(url, { headers })).json(), { authenticated: false });
+	assert.deepEqual(await (await fetch(url, { headers })).json(), { authenticated: false, guestEnabled: false, guestPasswordRequired: false });
 	url = await start('first-password');
-	assert.deepEqual(await (await fetch(url, { headers })).json(), { authenticated: false });
+	assert.deepEqual(await (await fetch(url, { headers })).json(), { authenticated: false, guestEnabled: false, guestPasswordRequired: false });
 });

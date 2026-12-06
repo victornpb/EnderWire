@@ -1,13 +1,9 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { normalizeIp } from './client-ip.js';
 
 const CHUNK_SIZE = 65536;
 const LIVE_LIMIT = 100;
-
-export function normalizeIp(address) {
-	if (typeof address !== 'string' || !address) return 'unknown';
-	return address.startsWith('::ffff:') ? address.slice(7) : address;
-}
 
 function readTail(file, limit = LIVE_LIMIT) {
 	if (!existsSync(file)) return { items: [], maxId: 0, hasMore: false };

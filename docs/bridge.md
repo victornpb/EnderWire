@@ -20,7 +20,7 @@ The authenticated bridge `GET /password` returns the current owner password to t
 
 The authenticated bridge `POST /connect` accepts `{ "address": "host:port" }` and invokes Minecraft's native server connection screen on the client thread. It is asynchronous: the response confirms that the request was accepted, while state updates report whether the client is connecting or connected.
 
-The client commands `/enderwire version`, `/enderwire connections`, `/enderwire reload`, and `/enderwire disconnect` provide version information, active gateway counts, configuration reload with restart, and bridge-listener shutdown respectively. Guest settings can be changed with `/enderwire guest enable`, `/enderwire guest disable`, `/enderwire guest password <password>`, and `/enderwire guest clear`.
+The client commands `/enderwire version`, `/enderwire connections`, `/enderwire reload`, and `/enderwire disconnect` provide version information, active gateway counts, configuration reload with restart, and bridge-listener shutdown respectively. `/enderwire start [both|bridge|gateway]` and `/enderwire stop [both|bridge|gateway]` control the bridge and gateway separately; omitting the target means both. Stopping the gateway or both disables gateway autostart until a start command is used. Guest settings can be changed with `/enderwire guest enable`, `/enderwire guest disable`, `/enderwire guest password <password>`, and `/enderwire guest clear`.
 
 Capabilities contain:
 

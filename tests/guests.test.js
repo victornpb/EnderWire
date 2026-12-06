@@ -23,6 +23,8 @@ test('guests cannot write, obtain coordinates, or survive owner disconnection', 
 	assert.deepEqual(view.target, {});
 	const before = calls;
 	assert.equal((await fetch(base + '/api/stop', { method: 'POST', headers })).status, 403);
+	assert.equal((await fetch(base + '/api/disconnect', { method: 'POST', headers })).status, 403);
+	assert.equal((await fetch(base + '/api/sell/configure', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ timing: {} }) })).status, 403);
 	assert.equal((await fetch(base + '/api/session', { method: 'POST', headers })).status, 403);
 	assert.equal(calls, before);
 	const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/control', { headers });

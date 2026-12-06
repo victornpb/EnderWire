@@ -22,10 +22,11 @@
 					</button>
 				</div>
 				<p v-if="ui.guest" class="login-role-note">Read-only view of inventory, chat, and market. Controls are disabled.</p>
-				<div class="login-field">
+				<p v-if="ui.guest && !ui.guestAccess.passwordRequired" class="login-role-note">Guest access does not require a password.</p>
+				<div v-if="!ui.guest || ui.guestAccess.passwordRequired" class="login-field">
 					<div class="login-label-row">
 						<label for="password">Password</label>
-						<span v-if="ui.guest" class="login-optional">Optional if blank</span>
+						<span v-if="ui.guest" class="login-optional">Required</span>
 					</div>
 					<div class="login-input-wrap">
 						<UiIcon name="lock" class="login-input-icon" />
@@ -163,7 +164,7 @@
 			</div>
 			<div v-show="compactControl" id="mobile-game-settings"></div>
 		</header>
-		<div class="toolbar" :class="{ 'with-subnav': ui.tab === 'donutsmp' && onDonutSmp }">
+		<div v-if="!serverDisconnected" class="toolbar" :class="{ 'with-subnav': ui.tab === 'donutsmp' && onDonutSmp }">
 			<nav aria-label="Remote views">
 				<button v-for="tab in remoteTabs" :key="tab.id" class="nav-tab" :class="{ active: ui.tab === tab.id }" type="button" :aria-current="ui.tab === tab.id" @click="changeTab(tab.id)">
 					<UiIcon :name="tab.icon || tab.id" />
@@ -182,7 +183,8 @@
 		<div v-if="ui.state.protocolVersion < 7" class="message-bar">Update the mod to show the full player HUD and crafting slots.</div>
 		<div v-if="ui.notice" class="message-bar" role="status"><span>{{ ui.notice }}</span><button class="text-button" @click="ui.notice = ''">Dismiss</button></div>
 		<div class="workspace" :class="{ 'with-sidebar': hasSidebar, 'board-workspace': boardView }">
-			<section class="main-view" :class="{ 'interaction-blocked': boardView && ui.mode !== 'inspect' && interactionBlock }" :data-tap-mode="boardView ? ui.mode : null">
+			<ServerConnectView v-if="serverDisconnected" :state="ui.state" :guest="ui.guest" :busy="ui.busy" @join="joinServer" />
+			<section v-else class="main-view" :class="{ 'interaction-blocked': boardView && ui.mode !== 'inspect' && interactionBlock }" :data-tap-mode="boardView ? ui.mode : null">
 				<ControlView v-if="canWatchStream && (ui.tab === 'control' || pipActive)" ref="world-controls" :active="ui.tab === 'control'" :compact="compactControl" :orientation="ui.viewport.width > ui.viewport.height ? 'landscape' : 'portrait'" :pip="pipActive" :pip-docked="pipDocked" :can-dock-pip="dockExpanded" @toggle-pip-dock="setPipFloating(!ui.pipFloating)" @open-streaming="openControlFromPip" @close-pip="setPip(false)" :remote="ui.remote" :state="ui.state" :guest="ui.guest" :offline="ui.offline" :busy="ui.busy" :active-task="activeTask" :enabled="canHoldInput" @stop="stop" @enable="enable" @resume-game="act('resume-game')" @error="ui.error = $event" @hotbar="selectHotbar" />
 				<template v-if="ui.tab === 'donutsmp' && onDonutSmp">
 					<div class="subnav-bar">
@@ -290,6 +292,7 @@
 											<button v-else-if="ui.state.screen?.gameplay === true" class="game-button" type="button" aria-label="Pause game" title="Pause game" :disabled="!canAct || !updated" @click="act('pause-game')"><UiIcon name="pause" /><span>Pause game</span></button>
 											<button v-else class="game-button" type="button" aria-label="Close screen" title="Close screen" :disabled="!canHoldInput" @click="sendEscape"><UiIcon name="close" /><span>Close screen</span></button>
 											<button class="game-button stop-button" type="button" aria-label="Stop" title="Stop" @click="requestStop"><UiIcon name="stop" /><span>Stop</span></button>
+											<button v-if="ui.state.connected" class="game-button disconnect-button" type="button" aria-label="Disconnect from server" title="Disconnect from server" :disabled="ui.offline || ui.busy" @click="disconnectGame"><UiIcon name="close" /><span>Disconnect</span></button>
 										</template>
 									</div>
 								</div>
@@ -353,7 +356,7 @@
 						</div>
 					</div>
 					<GuestAccessPanel v-if="!ui.guest" :settings="ui.globalSettings" :access="ui.access" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @load-more="loadOlderAccess" />
-					<SellTimingSettings :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
+					<SellTimingSettings v-if="!ui.guest" :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
 					<div class="cp-card">
 						<div class="cp-card-header">
 							<h2>Preferences</h2>
@@ -459,6 +462,7 @@ import ChatDock from './components/ChatDock.vue';
 import InventoryTop from './components/InventoryTop.vue';
 import PlayerHud from './components/PlayerHud.vue';
 import ControlView from './components/ControlView.vue';
+import ServerConnectView from './components/ServerConnectView.vue';
 import TooltipLines from './components/TooltipLines.vue';
 import { isDonutSmp } from '../../shared/donutsmp.js';
 import BuyView from './components/BuyView.vue';
@@ -509,7 +513,7 @@ try { savedPipFloating = localStorage.getItem(pipDockKey) === 'true'; } catch { 
 try { if (localStorage.getItem(autoSwitchContainerKey) === 'false') savedAutoSwitchContainer = false; } catch { }
 try { savedAutoSwitchAuctionBuy = localStorage.getItem(autoSwitchAuctionBuyKey) === 'true'; } catch { }
 try { if (localStorage.getItem(buyConfirmModeKey) === 'dialog') savedBuyConfirmMode = 'dialog'; } catch { }
-const ui = reactive({ password: '', showPassword: false, guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true }, settingsSaving: false, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+const ui = reactive({ password: '', showPassword: false, guest: false, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true }, settingsSaving: false, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -569,6 +573,7 @@ function toggleLandscapeFullscreen() {
 	}
 }
 const onDonutSmp = computed(() => !ui.offline && isDonutSmp(ui.state));
+const serverDisconnected = computed(() => Boolean(ui.remote && !ui.offline && ui.state.connected === false));
 const canWatchStream = computed(() => !ui.guest || ui.globalSettings.guestStreamEnabled);
 const activeGuestCount = computed(() => (ui.access.active || []).filter(item => item.role === 'guest').length);
 const remoteTabs = computed(() => tabs.filter(tab => (tab.id !== 'donutsmp' || onDonutSmp.value) && (tab.id !== 'control' || canWatchStream.value)));
@@ -1083,6 +1088,7 @@ try {
 	}
 } catch { }
 function editSell(field, value) {
+	if (ui.guest) return;
 	if ((ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction) && field !== 'settingsOpen') return;
 	if (field === 'settingsOpen') { ui.sellConfig.settingsOpen = value; return; }
 	const target = field === 'timing' ? ui.sell : ui.sellConfig;
@@ -1090,6 +1096,7 @@ function editSell(field, value) {
 	if (ui.remote) void ui.remote.configureSell({ directives: ui.sellConfig.directives.map(({ icon, ...item }) => item), settings: ui.sellConfig.settings, timing: ui.sell.timing }).then(applySell).catch(error => { ui.error = error.message; });
 }
 async function updateDisabledDirective({ id, replacement }) {
+	if (ui.guest || !ui.remote) return;
 	try {
 		const directive = replacement ? { ...replacement, icon: undefined } : null;
 		applySell(await ui.remote.configureSell({ disabledDirective: { jobId: ui.sell.id, id, replacement: directive } }));
@@ -1101,7 +1108,7 @@ let containerReturnTab;
 let containerReturnDonutTab;
 let pendingAuctionBuy = null;
 let lastPress = { slot: -1, button: -1, time: 0 };
-const boardView = computed(() => ui.tab === 'inventory');
+const boardView = computed(() => ui.tab === 'inventory' && !serverDisconnected.value);
 const inventoryOpen = computed(() => Boolean(ui.state.screen?.interactive && ui.state.screen.inventory));
 const containerOpen = computed(() => Boolean(ui.state.screen?.interactive && !ui.state.screen.inventory));
 const containerTitle = computed(() => String(ui.state.screen?.title || '').replace(/\u00a7[0-9a-fk-or]/gi, '').trim() || 'Container');
@@ -1485,9 +1492,42 @@ function leaveDonutSmp() {
 	watchlistGeneration++;
 	if (marketJobWaiter) { marketJobWaiter.resolve({ ...ui.market.run, running: false, phase: 'error' }); marketJobWaiter = undefined; }
 }
-function setLoginRole(guest) {
-	ui.guest = Boolean(guest);
+function applyGuestAccess(value) {
+	if (!value || typeof value !== 'object' || typeof value.guestEnabled !== 'boolean' || typeof value.guestPasswordRequired !== 'boolean') return false;
+	ui.guestAccess.loaded = true;
+	ui.guestAccess.enabled = value.guestEnabled;
+	ui.guestAccess.passwordRequired = value.guestPasswordRequired;
+	return true;
+}
+async function loadGuestAccess() {
+	try {
+		const response = await fetch('/api/session');
+		const session = await response.json();
+		if (!response.ok || !applyGuestAccess(session)) throw new Error(session.error || 'Could not check guest access');
+		return session;
+	} catch (error) {
+		ui.loginError = error.message;
+		return null;
+	}
+}
+async function setLoginRole(guest) {
 	ui.loginError = '';
+	if (!guest) {
+		ui.guest = false;
+		return;
+	}
+	const access = ui.guestAccess.loaded ? ui.guestAccess : await loadGuestAccess();
+	if (!access) return;
+	if (!access.enabled && access.guestEnabled !== true) {
+		ui.guest = false;
+		ui.loginError = 'Guest access is disabled.';
+		return;
+	}
+	ui.guest = true;
+	if (!access.passwordRequired && access.guestPasswordRequired !== true) {
+		ui.password = '';
+		ui.showPassword = false;
+	}
 }
 async function connect(restore = false) {
 	ui.connecting = true;
@@ -1497,7 +1537,11 @@ async function connect(restore = false) {
 			const response = await fetch('/api/session', { method: 'POST', headers: { 'X-Password': ui.password, 'X-Role': ui.guest ? 'guest' : 'owner' } });
 			if (!response.ok) throw new Error((await response.json()).error);
 		}
-		if (restore) { const session = await (await fetch('/api/session')).json(); ui.guest = session.role === 'guest'; }
+		if (restore) {
+			const session = await (await fetch('/api/session')).json();
+			applyGuestAccess(session);
+			ui.guest = session.role === 'guest';
+		}
 		if (ui.guest) { ui.tab = 'inventory'; ui.mode = 'inspect'; }
 		const remote = createRemote({});
 		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onAccess: applyAccess, onSettings: applySettings, onJournal: applyJournal, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
@@ -1540,6 +1584,19 @@ async function enable() {
 	catch (error) { ui.error = error.message; }
 	finally { ui.busy = false; }
 }
+async function joinServer(address) {
+	if (ui.guest || ui.busy || !ui.remote) return;
+	ui.busy = true;
+	ui.error = '';
+	try {
+		await ui.remote.connectServer(address);
+		ui.notice = 'Connection request sent.';
+	} catch (error) {
+		ui.error = `Could not join server: ${error.message}`;
+	} finally {
+		ui.busy = false;
+	}
+}
 function cancelStopConfirm() {
 	ui.confirmStop = false;
 	clearTimeout(stopConfirmTimer);
@@ -1576,6 +1633,19 @@ async function stop() {
 			await delay(50);
 		}
 	}
+}
+async function disconnectGame() {
+	if (ui.guest || !ui.remote || ui.offline || !ui.state.connected || ui.busy) return;
+	ui.busy = true;
+	ui.error = '';
+	ui.notice = '';
+	try {
+		await stop();
+		await ui.remote.disconnect();
+		ui.state = { ...ui.state, connected: false, enabled: false };
+		ui.notice = 'Disconnected from the game server.';
+	} catch (error) { ui.error = `Disconnect could not reach the client: ${error.message}`; }
+	finally { ui.busy = false; }
 }
 async function startSelling() {
 	const restartJobId = !ui.state.enabled && ui.state.session === ui.sell.session && ['stopped', 'error'].includes(ui.sell.phase) ? ui.sell.id : undefined;
@@ -1801,7 +1871,11 @@ onMounted(async () => {
 	ui.connecting = true;
 	try {
 		const response = await fetch('/api/session');
-		if (response.ok && (await response.json()).authenticated) await connect(true);
+		if (response.ok) {
+			const session = await response.json();
+			applyGuestAccess(session);
+			if (session.authenticated) await connect(true);
+		}
 	} catch { }
 	finally { ui.connecting = false; }
 });

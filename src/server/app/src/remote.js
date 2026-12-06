@@ -44,6 +44,7 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		enable: (state, signal) => request('enable', guard(state), signal),
 		stop: () => request('stop', {}),
 		connectServer: (address, signal) => request('connect', { address }, signal),
+		disconnect: () => request('disconnect', {}),
 		startSell: (config, signal) => request('sell-start', { ...config, id: createRequestId() }, signal),
 		configureSell: config => request('sell-configure', config),
 		refreshSellAuction: config => request('sell-refresh', config),

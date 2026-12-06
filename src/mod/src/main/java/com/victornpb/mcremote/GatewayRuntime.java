@@ -84,7 +84,11 @@ public final class GatewayRuntime implements AutoCloseable {
 				prepare(false);
 				prepared = true;
 				notice("Gateway files are ready in " + modsDirectory.getFileName() + "/enderwire/.");
-				startInternal(true);
+				if (shouldAutoStart("gatewayAutoStart")) startInternal(true);
+				else if (!shouldAutoStart("bridgeAutoStart")) {
+					disconnectBridge.run();
+					notice("Gateway and bridge are stopped. Run /enderwire start both to start them.");
+				} else notice("Gateway is stopped. The bridge is running. Run /enderwire start gateway to start the gateway.");
 			} catch (Exception error) {
 				logger.error("Could not prepare the EnderWire gateway", error);
 				notice("Gateway setup failed: " + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage()));
@@ -161,6 +165,8 @@ public final class GatewayRuntime implements AutoCloseable {
 		if (!config.has("password")) config.addProperty("password", "");
 		if (!config.has("guestEnabled")) config.addProperty("guestEnabled", false);
 		if (!config.has("guestPassword")) config.addProperty("guestPassword", "");
+		if (!config.has("gatewayAutoStart")) config.addProperty("gatewayAutoStart", true);
+		if (!config.has("bridgeAutoStart")) config.addProperty("bridgeAutoStart", true);
 		writeConfig();
 		Files.createDirectories(userDataDirectory);
 	}
@@ -237,6 +243,8 @@ public final class GatewayRuntime implements AutoCloseable {
 		next.addProperty("password", "");
 		if (!next.has("guestEnabled")) next.addProperty("guestEnabled", false);
 		if (!next.has("guestPassword")) next.addProperty("guestPassword", "");
+		if (!next.has("gatewayAutoStart")) next.addProperty("gatewayAutoStart", true);
+		if (!next.has("bridgeAutoStart")) next.addProperty("bridgeAutoStart", true);
 		return next;
 	}
 
@@ -286,14 +294,18 @@ public final class GatewayRuntime implements AutoCloseable {
 		return Files.exists(Path.of("/etc/alpine-release")) || Files.exists(Path.of("/lib/ld-musl-x86_64.so.1"));
 	}
 
-	private void startInternal(boolean showSetup) throws IOException {
+	private boolean shouldAutoStart(String component) {
+		return !config.has(component) || config.get(component).getAsBoolean();
+	}
+
+	private boolean startInternal(boolean showSetup) throws IOException {
 		if (!prepared) throw new IOException("Gateway bundle is not ready. Check that the EnderWire JAR is in mods/.");
 		if (config.get("password").getAsString().isBlank()) {
 			notice("Set a browser password with /enderwire password <new-password> to start the gateway.");
-			return;
+			return false;
 		}
 		ensureBridge.run();
-		if (process != null && process.isAlive()) { if (showSetup) printSetup(); return; }
+		if (process != null && process.isAlive()) { if (showSetup) printSetup(); return true; }
 		String platform = runtimePlatform();
 		Path node = runtimeDirectory.resolve("runtime").resolve(platform).resolve(platform.startsWith("win-") ? "node.exe" : "node");
 		if (!Files.isRegularFile(node)) throw new IOException("Bundled Node runtime is missing for " + platform + ". Rebuild both EnderWire files.");
@@ -320,6 +332,7 @@ public final class GatewayRuntime implements AutoCloseable {
 		if (!closing && finished.exitValue() != 0) notice("Gateway stopped with exit code " + finished.exitValue() + ". Check " + modsDirectory.getFileName() + "/enderwire/userdata/logs/ for server logs.");
 		});
 		logger.info("Started EnderWire gateway process for {}", version);
+		return true;
 	}
 
 	private void pumpOutput(Process started) {
@@ -391,6 +404,56 @@ public final class GatewayRuntime implements AutoCloseable {
 		catch (InterruptedException error) { Thread.currentThread().interrupt(); current.destroyForcibly(); }
 	}
 
+	private void setAutoStart(String component, boolean enabled) throws IOException {
+		synchronized (this) {
+			config.addProperty(component, enabled);
+			writeConfig();
+		}
+	}
+
+	private int startCommand(FabricClientCommandSource source, String target) {
+		worker.execute(() -> {
+			try {
+				if (target.equals("bridge")) {
+					ensureBridge.run();
+					if (prepared) setAutoStart("bridgeAutoStart", true);
+					notice("Bridge started.");
+					return;
+				}
+				if (startInternal(true)) {
+					if (prepared) {
+						setAutoStart("gatewayAutoStart", true);
+						setAutoStart("bridgeAutoStart", true);
+					}
+					notice(target.equals("both") ? "Gateway and bridge started." : "Gateway started.");
+				}
+			} catch (Exception error) { notice("Could not start " + target + ": " + error.getMessage()); }
+		});
+		source.sendFeedback(Component.literal(PREFIX + "Starting " + target + "."));
+		return 1;
+	}
+
+	private int stopCommand(FabricClientCommandSource source, String target) {
+		worker.execute(() -> {
+			try {
+				if (target.equals("both")) {
+					stopInternal();
+					if (prepared) {
+						setAutoStart("gatewayAutoStart", false);
+						setAutoStart("bridgeAutoStart", false);
+					}
+				} else if (target.equals("gateway")) {
+					stopInternal();
+					if (prepared) setAutoStart("gatewayAutoStart", false);
+				} else if (prepared) setAutoStart("bridgeAutoStart", false);
+				if (!target.equals("gateway")) disconnectBridge.run();
+				notice(target.equals("both") ? "Gateway and bridge stopped." : target.equals("bridge") ? "Bridge stopped." : "Gateway stopped.");
+			} catch (Exception error) { notice("Could not stop " + target + ": " + error.getMessage()); }
+		});
+		source.sendFeedback(Component.literal(PREFIX + "Stopping " + target + "."));
+		return 1;
+	}
+
 	private void setConfig(String field, String value, boolean restart) throws IOException {
 		if (!prepared) throw new IOException("Gateway bundle is not installed yet.");
 		synchronized (this) {
@@ -401,7 +464,7 @@ public final class GatewayRuntime implements AutoCloseable {
 			writeConfig();
 		}
 		if (restart) worker.execute(() -> {
-			try { stopInternal(); startInternal(false); notice("Gateway restarted with the updated " + field + "."); }
+			try { stopInternal(); if (startInternal(false)) { setAutoStart("gatewayAutoStart", true); setAutoStart("bridgeAutoStart", true); } notice("Gateway restarted with the updated " + field + "."); }
 			catch (Exception error) { notice("Configuration saved, but the gateway could not restart: " + error.getMessage()); }
 		});
 	}
@@ -441,7 +504,10 @@ public final class GatewayRuntime implements AutoCloseable {
 				writeConfig();
 			}
 			stopInternal();
-			startInternal(false);
+			if (startInternal(false)) {
+				setAutoStart("gatewayAutoStart", true);
+				setAutoStart("bridgeAutoStart", true);
+			}
 			notice("Configuration reloaded; gateway restarted.");
 		} catch (Exception error) { notice("Could not reload configuration: " + error.getMessage()); }
 	}
@@ -464,7 +530,7 @@ public final class GatewayRuntime implements AutoCloseable {
 	private void registerCommands() {
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(ClientCommands.literal("enderwire")
 			.executes(context -> { context.getSource().sendFeedback(Component.literal(PREFIX + statusText())); return 1; })
-			.then(ClientCommands.literal("help").executes(context -> { context.getSource().sendFeedback(Component.literal(PREFIX + "Commands: /enderwire start|stop|status|setup|version|connections|reload|disconnect|update|clear-cache|clear-logs|reset-userdata; /enderwire port <1024-65535>; /enderwire host local|lan; /enderwire password <new-password>; /enderwire guest enable|disable|password|clear.")); return 1; }))
+			.then(ClientCommands.literal("help").executes(context -> { context.getSource().sendFeedback(Component.literal(PREFIX + "Commands: /enderwire start|stop [both|bridge|gateway]|status|setup|version|connections|reload|disconnect|update|clear-cache|clear-logs|reset-userdata; /enderwire port <1024-65535>; /enderwire host local|lan; /enderwire password <new-password>; /enderwire guest enable|disable|password|clear.")); return 1; }))
 			.then(ClientCommands.literal("version").executes(context -> { context.getSource().sendFeedback(Component.literal(PREFIX + "Mod " + version + ", bridge API v1.")); return 1; }))
 			.then(ClientCommands.literal("connections").executes(context -> { worker.execute(this::showConnections); return 1; }))
 			.then(ClientCommands.literal("reload").executes(context -> { worker.execute(this::reloadConfig); context.getSource().sendFeedback(Component.literal(PREFIX + "Reloading configuration and restarting gateway.")); return 1; }))
@@ -485,8 +551,16 @@ public final class GatewayRuntime implements AutoCloseable {
 				.then(ClientCommands.literal("confirm").executes(context -> maintenance("userdata"))))
 			.then(ClientCommands.literal("status").executes(context -> { context.getSource().sendFeedback(Component.literal(PREFIX + statusText())); return 1; }))
 			.then(ClientCommands.literal("setup").executes(context -> { if (!prepared) notice(statusText()); else if (config.get("password").getAsString().isBlank()) notice("Set a browser password with /enderwire password <new-password>."); else if (gatewayResponds()) printSetup(); else notice(statusText()); return 1; }))
-			.then(ClientCommands.literal("start").executes(context -> { worker.execute(() -> { try { startInternal(true); } catch (Exception error) { notice("Could not start gateway: " + error.getMessage()); } }); context.getSource().sendFeedback(Component.literal(PREFIX + "Starting gateway.")); return 1; }))
-			.then(ClientCommands.literal("stop").executes(context -> { worker.execute(() -> { stopInternal(); disconnectBridge.run(); notice("Gateway and bridge stopped."); }); context.getSource().sendFeedback(Component.literal(PREFIX + "Stopping gateway and bridge.")); return 1; }))
+			.then(ClientCommands.literal("start")
+				.executes(context -> startCommand(context.getSource(), "both"))
+				.then(ClientCommands.literal("both").executes(context -> startCommand(context.getSource(), "both")))
+				.then(ClientCommands.literal("bridge").executes(context -> startCommand(context.getSource(), "bridge")))
+				.then(ClientCommands.literal("gateway").executes(context -> startCommand(context.getSource(), "gateway"))))
+			.then(ClientCommands.literal("stop")
+				.executes(context -> stopCommand(context.getSource(), "both"))
+				.then(ClientCommands.literal("both").executes(context -> stopCommand(context.getSource(), "both")))
+				.then(ClientCommands.literal("bridge").executes(context -> stopCommand(context.getSource(), "bridge")))
+				.then(ClientCommands.literal("gateway").executes(context -> stopCommand(context.getSource(), "gateway"))))
 			.then(ClientCommands.literal("port").then(ClientCommands.argument("port", IntegerArgumentType.integer(1024, 65535)).executes(context -> { int port = IntegerArgumentType.getInteger(context, "port"); try { setConfig("port", Integer.toString(port), true); context.getSource().sendFeedback(Component.literal(PREFIX + "Saved gateway port " + port + "; restarting.")); } catch (Exception error) { context.getSource().sendFeedback(Component.literal(PREFIX + error.getMessage())); } return 1; })))
 			.then(ClientCommands.literal("host").then(ClientCommands.literal("local").executes(context -> changeHost(context.getSource(), "127.0.0.1"))).then(ClientCommands.literal("lan").executes(context -> changeHost(context.getSource(), "0.0.0.0"))))
 			.then(ClientCommands.literal("password").then(ClientCommands.argument("new-password", StringArgumentType.greedyString()).executes(context -> {
@@ -518,7 +592,12 @@ public final class GatewayRuntime implements AutoCloseable {
 				notice("Gateway " + operation + " failed: " + error.getMessage());
 			} finally {
 				if (running) {
-					try { startInternal(false); }
+					try {
+						if (startInternal(false)) {
+							setAutoStart("gatewayAutoStart", true);
+							setAutoStart("bridgeAutoStart", true);
+						}
+					}
 					catch (Exception error) { notice("Could not restart gateway: " + error.getMessage()); }
 				}
 			}

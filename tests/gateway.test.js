@@ -35,14 +35,14 @@ test('fresh password authentication follows the bridge password', async t => {
 
 test('session cookie authenticates requests and logout revokes it', async t => {
 	const base = await setup(t, async () => ({ status: 200, body: { connected: true } }));
-	assert.deepEqual(await (await fetch(`${base}/api/session`)).json(), { authenticated: false });
+	assert.deepEqual(await (await fetch(`${base}/api/session`)).json(), { authenticated: false, guestEnabled: false, guestPasswordRequired: false });
 	assert.equal((await fetch(`${base}/api/session`, { method: 'POST', headers: { 'X-Password': 'wrong' } })).status, 401);
 	const login = await fetch(`${base}/api/session`, { method: 'POST', headers: { 'X-Password': password } });
 	assert.equal(login.status, 200);
 	const cookie = login.headers.get('set-cookie').split(';')[0];
 	assert.match(login.headers.get('set-cookie'), /HttpOnly; SameSite=Strict; Max-Age=2592000/);
 	assert.equal((await fetch(`${base}/api/state`, { headers: { Cookie: cookie } })).status, 200);
-	assert.deepEqual(await (await fetch(`${base}/api/session`, { headers: { Cookie: cookie } })).json(), { authenticated: true });
+	assert.deepEqual(await (await fetch(`${base}/api/session`, { headers: { Cookie: cookie } })).json(), { authenticated: true, guestEnabled: false, guestPasswordRequired: false });
 	assert.equal((await fetch(`${base}/api/session`, { method: 'DELETE', headers: { Cookie: cookie } })).status, 200);
 	assert.equal((await fetch(`${base}/api/state`, { headers: { Cookie: cookie } })).status, 401);
 });
@@ -111,4 +111,12 @@ test('connect validates and forwards a server address to the bridge', async t =>
 	assert.equal(response.status, 202);
 	assert.deepEqual(calls[0], { path: '/connect', method: 'POST', body: { address: 'play.example.net:25565' } });
 	assert.equal((await fetch(`${base}/api/connect`, { method: 'POST', headers, body: JSON.stringify({ address: 'play example.net' }) })).status, 400);
+});
+
+test('disconnect forwards to the bridge', async t => {
+	const calls = [];
+	const base = await setup(t, async (path, method, body) => { calls.push({ path, method, body }); return { status: 202, body: { ok: true } }; });
+	const response = await fetch(`${base}/api/disconnect`, { method: 'POST', headers: { 'X-Password': password, 'Content-Type': 'application/json' }, body: '{}' });
+	assert.equal(response.status, 202);
+	assert.deepEqual(calls, [{ path: '/disconnect', method: 'POST', body: {} }]);
 });

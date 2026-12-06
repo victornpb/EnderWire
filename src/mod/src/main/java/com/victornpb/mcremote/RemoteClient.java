@@ -608,6 +608,17 @@ public final class RemoteClient implements ClientModInitializer {
 				connectingAddress = address;
 				reply(exchange, 202, success()); return;
 			}
+			if (path.equals("/disconnect") && method.equals("POST")) {
+				enabled.set(false);
+				controlEpoch.incrementAndGet();
+				Minecraft.getInstance().execute(() -> {
+					var client = Minecraft.getInstance();
+					remoteInput.release(client);
+					menuPointer.release(client.gui.screen());
+					client.disconnect(null, false);
+				});
+				reply(exchange, 202, success()); return;
+			}
 			if (path.equals("/state") && method.equals("GET")) {
 				var data = JsonParser.parseString(snapshot).getAsJsonObject();
 				data.addProperty("enabled", enabled.get());

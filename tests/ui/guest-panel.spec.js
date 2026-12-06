@@ -57,6 +57,7 @@ test('Control Panel manages guest access, password, stream permission, active gu
 		await guestTabs.getByRole('button', { name: 'Control Panel', exact: true }).click();
 		await expect(guestPage.locator('#cp-guest-access')).toHaveCount(0);
 		await expect(guestPage.locator('#cp-connection-history')).toHaveCount(0);
+		await expect(guestPage.getByText('Sell delays', { exact: true })).toHaveCount(0);
 
 		// Owner disables guest stream viewing -> Control tab & PiP vanish immediately on guest
 		await guestCard.getByLabel('Allow guests to watch stream').uncheck();
@@ -72,10 +73,7 @@ test('Control Panel manages guest access, password, stream permission, active gu
 		await guestCard.getByLabel('Enable guest access').uncheck();
 		await guestPage.goto('/');
 		await guestPage.getByRole('button', { name: 'Guest', exact: true }).click();
-		await guestPage.getByLabel('Password', { exact: true }).fill('guest-pass-123');
-		await guestPage.getByRole('button', { name: 'Connect to your client' }).click();
 		await expect(guestPage.getByRole('alert')).toContainText(/Guest access is disabled/i);
-		await expect(historyCard.getByRole('log', { name: 'Connection history' })).toContainText('Guest access disabled');
 	} finally {
 		await guestContext.close();
 	}

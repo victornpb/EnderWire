@@ -10,7 +10,7 @@ function sessionTag(id) {
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
 }
 
-export function attachSockets(server, { authenticate, hasSession, guestSession, redactState, redactSettings, sessionId, request: dispatch, channel, sell, orders, market, journal, settings, accessLog, onConnection = () => {} }) {
+export function attachSockets(server, { authenticate, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp = request => request.socket.remoteAddress || '', request: dispatch, channel, sell, orders, market, journal, settings, accessLog, onConnection = () => {} }) {
 	const sockets = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
 	function syncStreamStatus() {
 		if (!accessLog) return;
@@ -44,7 +44,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 			let guest = false;
 			ws.sessionId = sessionId(request);
 			ws.path = path;
-			ws.ip = request.socket.remoteAddress || '';
+			ws.ip = resolveClientIp(request);
 			ws.userAgent = request.headers['user-agent'] || '';
 			ws.connId = path === '/api/control' ? randomBytes(6).toString('hex') : '';
 			ws.authenticated = false;
@@ -118,7 +118,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 					cookieAuthenticated = guest || hasSession(request);
 					let status = cookieAuthenticated ? 200 : 503;
 					if (!cookieAuthenticated) {
-						try { status = await authenticate(request.socket.remoteAddress, message.password); }
+						try { status = await authenticate(ws.ip, message.password); }
 						catch { status = 503; }
 					}
 					if (message.type !== 'auth' || status !== 200) {
@@ -167,7 +167,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 					catch { send({ type: 'error', error: 'Could not configure preview settings' }); }
 					return;
 				}
-				if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'connect', 'enable', 'stop', 'sell-start', 'sell-configure', 'sell-resume', 'sell-toggle', 'sell-refresh', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings', 'save-settings', 'access', 'access-history'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'settings', 'access'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
+				if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'connect', 'disconnect', 'enable', 'stop', 'sell-start', 'sell-configure', 'sell-resume', 'sell-toggle', 'sell-refresh', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings', 'save-settings', 'access', 'access-history'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'settings', 'access'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
 				if (guest && !['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings'].includes(message.method)) { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
 				if (guest && message.method === 'auction-history' && message.body.operation !== 'list') { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
 				if (pending >= 32) { send({ type: 'response', id: message.id, status: 429, body: { error: 'Too many pending requests' } }); return; }

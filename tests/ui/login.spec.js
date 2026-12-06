@@ -25,11 +25,19 @@ test('login page supports owner/guest roles, password reveal, error feedback, an
 	await page.screenshot({ path: '.local/login-desktop-error.png' });
 
 	await guest.click();
+	await expect(page.getByRole('alert')).toContainText(/Guest access is disabled/i);
+	await expect(owner).toHaveAttribute('aria-pressed', 'true');
+
+	await request.post('/__fixture', { data: { settings: { guestEnabled: true, guestPassword: '' } } });
+	await page.reload();
+	await guest.click();
 	await expect(guest).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByText('Guest access does not require a password.')).toBeVisible();
+	await expect(password).toHaveCount(0);
 	await expect(page.getByRole('alert')).toHaveCount(0);
-	await expect(page.getByText('Optional if blank')).toBeVisible();
 	await page.screenshot({ path: '.local/login-desktop-guest.png' });
 
+	await guest.click();
 	await owner.click();
 	await page.setViewportSize({ width: 390, height: 844 });
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight)).toBe(true);

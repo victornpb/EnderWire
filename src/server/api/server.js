@@ -17,6 +17,7 @@ import { createMarketStore } from './market-store.js';
 import { createJournal, recordJournal } from './journal.js';
 import { createAccessLog } from './access-log.js';
 import { createSessions } from './sessions.js';
+import { resolveClientIp } from './client-ip.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const packagePath = existsSync(resolve(root, 'package.json')) ? resolve(root, 'package.json') : resolve(root, '../../package.json');
@@ -267,6 +268,10 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 			sell.cancel(); orders.cancel(); market.cancel();
 			return bridge('/connect', 'POST', { address: body.address });
 		}
+		if (method === 'disconnect') {
+			sell.cancel(); orders.cancel(); market.cancel();
+			return bridge('/disconnect', 'POST', {});
+		}
 		if (method === 'stop') { sell.cancel(); orders.cancel(); market.cancel(); }
 		const releasingInput = body?.action === 'input' && Array.isArray(body.controls) && body.controls.length === 0
 			&& (body.keyboard === undefined || Array.isArray(body.keyboard) && body.keyboard.every(event => event?.action === 0));
@@ -340,9 +345,19 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 					json(403, { error: 'Cross-origin requests are not allowed' });
 					return;
 				}
-				const clientIp = request.socket.remoteAddress || '';
+				const clientIp = resolveClientIp(request);
 				const clientUa = request.headers['user-agent'] || '';
-				if (url.pathname === '/api/session' && request.method === 'GET') { const guest = guestSession(request); json(200, guest ? { authenticated: true, role: 'guest' } : { authenticated: hasSession(request) }); return; }
+				if (url.pathname === '/api/session' && request.method === 'GET') {
+					const guest = guestSession(request);
+					const session = {
+						authenticated: Boolean(guest || hasSession(request)),
+						guestEnabled: globalSettings.guestEnabled === true,
+						guestPasswordRequired: globalSettings.guestPassword.length > 0
+					};
+					if (guest) session.role = 'guest';
+					json(200, session);
+					return;
+				}
 				if (url.pathname === '/api/session' && request.method === 'POST' && request.headers['x-role'] === 'guest') {
 					if (!globalSettings.guestEnabled) {
 						accessLog.record({ role: 'guest', event: 'login-blocked', ip: clientIp, userAgent: clientUa, channel: 'session', detail: 'Guest access disabled' });
@@ -414,7 +429,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 					if (!bytes) { json(404, { error: 'Market icon not found' }); return; }
 					response.writeHead(200, { 'Content-Type': 'image/png' }); response.end(bytes); return;
 				}
-				const endpoints = { '/api/access': ['GET', 'access'], '/api/access/history': ['POST', 'access-history'], '/api/journal': ['GET', 'journal'], '/api/journal/history': ['POST', 'journal-history'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/connect': ['POST', 'connect'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/configure': ['POST', 'sell-configure'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
+				const endpoints = { '/api/access': ['GET', 'access'], '/api/access/history': ['POST', 'access-history'], '/api/journal': ['GET', 'journal'], '/api/journal/history': ['POST', 'journal-history'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/connect': ['POST', 'connect'], '/api/disconnect': ['POST', 'disconnect'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/configure': ['POST', 'sell-configure'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
 				if (url.pathname === '/api/settings') endpoints['/api/settings'] = request.method === 'POST' ? ['POST', 'save-settings'] : ['GET', 'settings'];
 				if (url.pathname === '/api/touch-layouts') endpoints['/api/touch-layouts'] = request.method === 'POST' ? ['POST', 'save-touch-layout'] : ['GET', 'touch-layouts'];
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
@@ -471,7 +486,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 	server.settings = settings;
 	server.accessLog = accessLog;
 	server.dispatch = dispatch;
-	server.closeSockets = attachSockets(server, { authenticate, hasSession, guestSession, redactState, redactSettings, sessionId, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, accessLog, onConnection: postBridgeMessage });
+	server.closeSockets = attachSockets(server, { authenticate, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, accessLog, onConnection: postBridgeMessage });
 	server.on('listening', () => { if (getPassword) void watchPassword(); journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
 	server.on('close', () => { clearTimeout(passwordWatch); recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
 	return server;

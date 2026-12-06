@@ -4,6 +4,8 @@
 	"password": "",
 	"guestEnabled": false,
 	"guestPassword": "",
+	"gatewayAutoStart": true,
+	"bridgeAutoStart": true,
 	"minecraftDir": "",
 	"bridgePort": 25576,
 	"bridgeToken": ""

@@ -80,7 +80,11 @@ server.on('request', async (request, response) => {
 		if (body.state) {
 			const resetSettings = body.state.session !== state.session;
 			await server.dispatch('stop', {}); await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]); ordersGame = null; marketGame = null; state = body.state; auction.calls.length = 0; auction.playerSlots = null;
-			if (resetSettings) server.settings.update({ autoSellEnabled: false, guestEnabled: false, guestPassword: '', guestStreamEnabled: true });
+			if (resetSettings) {
+				server.settings.update({ autoSellEnabled: false, guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 5, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 15, autoBlockMinutes: 60 } });
+				for (const item of server.ipGuard.snapshot().blocked) server.ipGuard.unblock(item.ip);
+				for (const item of server.ipGuard.snapshot().cooldowns) server.ipGuard.unblock(item.ip);
+			}
 		}
 		if (body.settings) server.settings.update(body.settings);
 		if (body.marketRows) marketStore.add(body.marketRows);

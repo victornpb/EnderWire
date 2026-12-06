@@ -8,7 +8,7 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 	const subscribers = new Set();
 	async function request(path, body, signal) {
 		if (live) return live.request(path, body, signal);
-		const endpoint = path === 'access-history' ? 'access/history' : path === 'save-settings' ? 'settings' : path === 'journal-history' ? 'journal/history' : path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-configure' ? 'sell/configure' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : path === 'sell-refresh' ? 'sell/refresh' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
+		const endpoint = path === 'block-ip' || path === 'blocked-ips' ? 'blocked-ips' : path === 'access-history' ? 'access/history' : path === 'save-settings' ? 'settings' : path === 'journal-history' ? 'journal/history' : path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-configure' ? 'sell/configure' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : path === 'sell-refresh' ? 'sell/refresh' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
 		return requestHttp(endpoint, body, signal);
 	}
 	async function requestHttp(endpoint, body, signal) {
@@ -29,9 +29,9 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		return { id: createRequestId(), session: state.session, controlEpoch: state.controlEpoch, revision: state.revision };
 	}
 	const remote = {
-		async connect({ onState = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onStatus = () => {} } = {}) {
+		async connect({ onState = () => {}, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onStatus = () => {} } = {}) {
 			live?.close();
-			live = createLiveTransport({ baseUrl, password, onAccess, onSettings, onJournal, onSell, onOrders, onMarket, onState(state) { onState(state); for (const listener of subscribers) listener(state); }, onStatus(online, error) { onStatus(online, error); if (!online) for (const listener of subscribers) listener(null); } });
+			live = createLiveTransport({ baseUrl, password, onIpGuard, onAccess, onSettings, onJournal, onSell, onOrders, onMarket, onState(state) { onState(state); for (const listener of subscribers) listener(state); }, onStatus(online, error) { onStatus(online, error); if (!online) for (const listener of subscribers) listener(null); } });
 			try { return await live.ready; }
 			catch (error) { live.close(); live = undefined; throw error; }
 		},
@@ -58,6 +58,9 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		auctionHistory: (operation, signal) => request('auction-history', operation, signal),
 		journalHistory: (params, signal) => request('journal-history', params, signal),
 		accessHistory: (params, signal) => request('access-history', params, signal),
+		blockedIps: signal => request('blocked-ips', undefined, signal),
+		blockIp: (ip, options = {}, signal) => request('block-ip', { ip, ...options }, signal),
+		unblockIp: (ip, signal) => request('unblock-ip', { ip }, signal),
 		settings: signal => request('settings', undefined, signal),
 		saveSettings: (patch, signal) => request('save-settings', patch, signal),
 		marketHistory: (filters, signal) => request('market-history', filters, signal),

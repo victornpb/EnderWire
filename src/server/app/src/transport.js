@@ -2,7 +2,7 @@ import { defaultPreviewSettings, validatePreviewSettings } from '../../shared/pr
 import { createRequestId } from './request-id.js';
 import { decodeFrame } from './frame.js';
 
-export function createLiveTransport({ baseUrl, password, onState, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onStatus = () => {}, WebSocketImpl = globalThis.WebSocket }) {
+export function createLiveTransport({ baseUrl, password, onState, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onStatus = () => {}, WebSocketImpl = globalThis.WebSocket }) {
 	const endpoint = new URL(baseUrl || globalThis.location.origin);
 	endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
 	endpoint.pathname = '/api/control'; endpoint.search = ''; endpoint.hash = '';
@@ -44,6 +44,7 @@ export function createLiveTransport({ baseUrl, password, onState, onAccess = () 
 			try { message = JSON.parse(event.data); }
 			catch { socket.close(4400, 'Invalid response'); return; }
 			if (message.type === 'ready') { authenticated = true; return; }
+			if (message.type === 'ip-guard') { onIpGuard(apply('ip-guard', message)); return; }
 			if (message.type === 'access') { onAccess(apply('access', message)); return; }
 			if (message.type === 'settings') { onSettings(apply('settings', message)); return; }
 			if (message.type === 'journal') { onJournal(apply('journal', message)); return; }
@@ -82,7 +83,7 @@ export function createLiveTransport({ baseUrl, password, onState, onAccess = () 
 			pending.clear();
 			if (closed) return;
 			onStatus(false, 'Connection lost. Reconnecting...');
-			if (event.code === 4401) { closed = true; clearTimeout(deadline); rejectReady(new Error('Password is invalid')); return; }
+			if (event.code === 4401 || event.code === 4403) { closed = true; clearTimeout(deadline); rejectReady(new Error(event.code === 4403 ? 'Access from this IP address is blocked.' : 'Password is invalid')); return; }
 			retry = setTimeout(connect, 1000);
 		});
 	}

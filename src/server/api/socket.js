@@ -10,7 +10,7 @@ function sessionTag(id) {
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
 }
 
-export function attachSockets(server, { authenticate, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp = request => request.socket.remoteAddress || '', request: dispatch, channel, sell, orders, market, journal, settings, accessLog, onConnection = () => {} }) {
+export function attachSockets(server, { authenticate, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp = request => request.socket.remoteAddress || '', request: dispatch, channel, sell, orders, market, journal, settings, ipGuard, accessLog, onConnection = () => {} }) {
 	const sockets = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
 	function syncStreamStatus() {
 		if (!accessLog) return;
@@ -37,6 +37,14 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 			try { const url = new URL(origin); if (!['http:', 'https:'].includes(url.protocol) || url.host !== request.headers.host) throw new Error(); }
 			catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return; }
 		}
+		const upgradeIp = resolveClientIp(request);
+		if (ipGuard?.isBlocked(upgradeIp)) {
+			if (ipGuard.shouldLogBlocked(upgradeIp)) {
+				accessLog?.record({ role: guestSession(request) ? 'guest' : 'owner', event: 'ws-failed', ip: upgradeIp, userAgent: request.headers['user-agent'] || '', channel: path === '/api/screenshots' ? 'stream' : 'control', detail: 'Blocked IP' });
+			}
+			socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+			return;
+		}
 		sockets.handleUpgrade(request, socket, head, ws => {
 			ws.on('error', () => {});
 			let authenticated = false;
@@ -50,7 +58,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 			ws.authenticated = false;
 			ws.closeDetail = '';
 			let subscription;
-			let unsubscribeAccess; let unsubscribeSettings; let unsubscribeJournal; let unsubscribeSell; let unsubscribeOrders; let unsubscribeMarket;
+			let unsubscribeIpGuard; let unsubscribeAccess; let unsubscribeSettings; let unsubscribeJournal; let unsubscribeSell; let unsubscribeOrders; let unsubscribeMarket;
 			let preview;
 			let nextFrame = 0;
 			let pending = 0;
@@ -116,14 +124,21 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 					guest = Boolean(guestSession(request));
 					ws.guest = guest;
 					cookieAuthenticated = guest || hasSession(request);
-					let status = cookieAuthenticated ? 200 : 503;
+					let authResult = cookieAuthenticated ? { status: 200 } : { status: 503 };
 					if (!cookieAuthenticated) {
-						try { status = await authenticate(ws.ip, message.password); }
-						catch { status = 503; }
+						try {
+							const raw = await authenticate(ws.ip, message.password);
+							authResult = typeof raw === 'number' ? { status: raw } : (raw || { status: 503 });
+						} catch { authResult = { status: 503 }; }
 					}
-					if (message.type !== 'auth' || status !== 200) {
-						accessLog?.record({ role: guest ? 'guest' : 'owner', event: status === 429 ? 'login-blocked' : 'ws-failed', ip: ws.ip, userAgent: ws.userAgent, channel: path === '/api/screenshots' ? 'stream' : 'control', detail: status === 429 ? 'Rate limited' : 'Invalid password' });
-						send({ type: 'error', error: status === 429 ? 'Too many authentication attempts' : status === 503 ? 'Bridge unavailable' : 'Password is invalid' }); ws.close(4401, 'Authentication failed'); return;
+					if (message.type !== 'auth' || authResult.status !== 200) {
+						const st = message.type !== 'auth' ? 401 : authResult.status;
+						const eventName = authResult.code === 'auto-blocked' ? 'ip-blocked' : st === 429 || st === 403 ? 'login-blocked' : 'ws-failed';
+						const detail = authResult.code === 'auto-blocked' ? authResult.blockedEntry?.reason : st === 429 ? 'Login cooldown' : st === 403 ? 'Blocked IP' : 'Invalid password';
+						accessLog?.record({ role: guest ? 'guest' : 'owner', event: eventName, ip: ws.ip, userAgent: ws.userAgent, channel: path === '/api/screenshots' ? 'stream' : 'control', detail });
+						send({ type: 'error', error: authResult.error || (st === 429 ? 'Too many authentication attempts' : st === 503 ? 'Bridge unavailable' : 'Password is invalid') });
+						ws.close(st === 403 ? 4403 : 4401, 'Authentication failed');
+						return;
 					}
 					if (path === '/api/screenshots') {
 						if (guest && settings && settings.snapshot().guestStreamEnabled === false) {
@@ -143,7 +158,10 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 						accessLog?.setActive(ws.connId, { role: guest ? 'guest' : 'owner', ip: ws.ip, userAgent: ws.userAgent, connectedAt: Date.now(), watchingStream: false, sessionId: guest ? ws.sessionId : '' });
 						accessLog?.record({ role: guest ? 'guest' : 'owner', event: 'connected', ip: ws.ip, userAgent: ws.userAgent, channel: 'control', sessionTag: sessionTag(ws.sessionId) });
 						syncStreamStatus();
-						if (!guest) unsubscribeAccess = accessLog?.subscribe(value => publish('access', value));
+						if (!guest) {
+							unsubscribeAccess = accessLog?.subscribe(value => publish('access', value));
+							unsubscribeIpGuard = ipGuard?.subscribe(value => publish('ip-guard', { ...value, yourIp: ws.ip }));
+						}
 						unsubscribeSettings = settings?.subscribe(value => publish('settings', value)); unsubscribeJournal = journal.subscribe(value => publish('journal', value)); unsubscribeSell = sell.subscribe(value => publish('sell', value)); unsubscribeOrders = orders.subscribe(value => publish('orders', value)); unsubscribeMarket = market.subscribe(value => publish('market', value));
 					} else {
 						syncStreamStatus();
@@ -167,7 +185,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 					catch { send({ type: 'error', error: 'Could not configure preview settings' }); }
 					return;
 				}
-				if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'connect', 'disconnect', 'enable', 'stop', 'sell-start', 'sell-configure', 'sell-resume', 'sell-toggle', 'sell-refresh', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings', 'save-settings', 'access', 'access-history'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'settings', 'access'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
+				if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'connect', 'disconnect', 'enable', 'stop', 'sell-start', 'sell-configure', 'sell-resume', 'sell-toggle', 'sell-refresh', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings', 'save-settings', 'access', 'access-history', 'blocked-ips', 'block-ip', 'unblock-ip'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'settings', 'access', 'blocked-ips'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
 				if (guest && !['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings'].includes(message.method)) { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
 				if (guest && message.method === 'auction-history' && message.body.operation !== 'list') { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
 				if (pending >= 32) { send({ type: 'response', id: message.id, status: 429, body: { error: 'Too many pending requests' } }); return; }
@@ -179,11 +197,11 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 						// The mod applies relative deltas and held-key changes in arrival order.
 						const input = inputTail.then(() => {
 							if (ws.readyState !== WebSocket.OPEN || (cookieAuthenticated && !hasSession(request) && !guestSession(request))) throw new Error('Input connection closed');
-							return dispatch(message.method, message.body);
+							return dispatch(message.method, message.body, { clientIp: ws.ip });
 						});
 						inputTail = input.catch(() => {});
 						result = await input;
-					} else result = await dispatch(message.method, message.body);
+					} else result = await dispatch(message.method, message.body, { clientIp: ws.ip });
 					const stateBody = message.method === 'state' && result.status < 400;
 					const data = stateBody ? result.body : result.body.state;
 					let body = result.body;
@@ -207,7 +225,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 			ws.on('close', () => {
 				if (authenticated && path === '/api/control' && process.env.ENDERWIRE_MINECRAFT_NOTICES === '1') console.log('ENDERWIRE_BROWSER_DISCONNECTED');
 				clearTimeout(timeout); clearInterval(heartbeat);
-				subscription?.close(); unsubscribeAccess?.(); unsubscribeSettings?.(); unsubscribeJournal?.(); unsubscribeSell?.(); unsubscribeOrders?.(); unsubscribeMarket?.();
+				subscription?.close(); unsubscribeIpGuard?.(); unsubscribeAccess?.(); unsubscribeSettings?.(); unsubscribeJournal?.(); unsubscribeSell?.(); unsubscribeOrders?.(); unsubscribeMarket?.();
 				if (authenticated && path === '/api/control') {
 					onConnection(`${guest ? 'EnderWire: guest' : 'EnderWire: owner'} disconnected.`);
 					accessLog?.setActive(ws.connId, null);
@@ -237,6 +255,15 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 	};
 	close.revokeAllGuests = (detail = 'Guest session ended') => {
 		for (const ws of sockets.clients) if (ws.guest) { ws.closeDetail = detail; ws.close(4401, detail); }
+	};
+	close.revokeIp = (targetIp, detail = 'IP blocked') => {
+		if (!targetIp) return;
+		for (const ws of sockets.clients) {
+			if (ws.ip === targetIp) {
+				ws.closeDetail = detail;
+				ws.close(4403, detail);
+			}
+		}
 	};
 	close.revokeGuestStreams = () => {
 		for (const ws of sockets.clients) {

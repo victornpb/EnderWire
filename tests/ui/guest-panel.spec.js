@@ -78,3 +78,70 @@ test('Control Panel manages guest access, password, stream permission, active gu
 		await guestContext.close();
 	}
 });
+
+test('Control Panel IP Protection configures cooldown/auto-block and blocks/unblocks IPs from connections and history', async ({ page, browser, request }) => {
+	const state = fixture();
+	state.session = 'ip-protection-session';
+	state.enabled = true;
+	await request.post('/__fixture', {
+		data: {
+			state,
+			settings: { autoSellEnabled: false, guestEnabled: true, guestPassword: 'guest-ip-pw', guestStreamEnabled: true }
+		}
+	});
+
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await page.goto('/control-panel');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+
+	const guestCard = page.locator('#cp-guest-access');
+	const ipCard = page.locator('#cp-ip-protection');
+	const historyCard = page.locator('#cp-connection-history');
+	await expect(ipCard).toBeVisible();
+	await expect(ipCard.getByLabel('Enable login cooldown')).toBeChecked();
+	await expect(ipCard.getByLabel('Auto-block IPs on repeated failures')).toBeChecked();
+
+	// Configure cooldown threshold and save
+	await ipCard.getByLabel('Max failed attempts').fill('3');
+	await ipCard.getByRole('button', { name: 'Save protection', exact: true }).click();
+	await expect(page.getByText('IP protection settings saved.')).toBeVisible();
+
+	// Manual IP block & remove
+	await ipCard.getByLabel('IP address to block', { exact: true }).fill('203.0.113.88');
+	await ipCard.getByLabel('Block reason', { exact: true }).fill('Spam bot');
+	await ipCard.getByRole('button', { name: 'Block IP', exact: true }).click();
+	const blockedList = ipCard.getByRole('list', { name: 'Blocked IPs' });
+	await expect(blockedList).toContainText('203.0.113.88');
+	await expect(blockedList).toContainText('Spam bot');
+	await blockedList.getByRole('button', { name: 'Unblock IP 203.0.113.88', exact: true }).click();
+	await expect(ipCard).toContainText('No IP addresses are currently blocked.');
+
+	// Guest connects from a distinct forwarded IP -> owner blocks them right from Connected guests
+	const remoteGuestContext = await browser.newContext({
+		viewport: { width: 1280, height: 800 },
+		extraHTTPHeaders: { 'X-Forwarded-For': '198.51.100.42' }
+	});
+	const remoteGuestPage = await remoteGuestContext.newPage();
+	try {
+		await remoteGuestPage.goto('/');
+		await remoteGuestPage.getByRole('button', { name: 'Guest', exact: true }).click();
+		await remoteGuestPage.getByLabel('Password', { exact: true }).fill('guest-ip-pw');
+		await remoteGuestPage.getByRole('button', { name: 'Connect to your client' }).click();
+		await expect(guestCard.getByRole('list', { name: 'Connected guests' })).toContainText('198.51.100.42');
+
+		// Block from connected guests list
+		await guestCard.getByRole('button', { name: 'Block IP 198.51.100.42', exact: true }).click();
+		await expect(guestCard).toContainText('No guests currently connected.');
+		await expect(blockedList).toContainText('198.51.100.42');
+
+		// Unblock from Connection History row, then re-block from Connection History row
+		const historyLog = historyCard.getByRole('log', { name: 'Connection history' });
+		await historyLog.getByRole('button', { name: 'Unblock IP 198.51.100.42', exact: true }).first().click();
+		await expect(ipCard).toContainText('No IP addresses are currently blocked.');
+		await historyLog.getByRole('button', { name: 'Block IP 198.51.100.42', exact: true }).first().click();
+		await expect(blockedList).toContainText('198.51.100.42');
+	} finally {
+		await remoteGuestContext.close();
+	}
+});

@@ -355,7 +355,7 @@
 							<p class="cp-warning" role="note"><strong>Use at your own risk:</strong> Auto Sell is technically against DonutSMP rules and can get your account banned. Although it only automates routine actions you can do manually in-game as a minor convenience and quality-of-life feature rather than providing a significant advantage, enabling it is entirely at your own risk.</p>
 						</div>
 					</div>
-					<GuestAccessPanel v-if="!ui.guest" :settings="ui.globalSettings" :access="ui.access" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @load-more="loadOlderAccess" />
+					<GuestAccessPanel v-if="!ui.guest" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" />
 					<SellTimingSettings v-if="!ui.guest" :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
 					<div class="cp-card">
 						<div class="cp-card-header">
@@ -513,7 +513,7 @@ try { savedPipFloating = localStorage.getItem(pipDockKey) === 'true'; } catch { 
 try { if (localStorage.getItem(autoSwitchContainerKey) === 'false') savedAutoSwitchContainer = false; } catch { }
 try { savedAutoSwitchAuctionBuy = localStorage.getItem(autoSwitchAuctionBuyKey) === 'true'; } catch { }
 try { if (localStorage.getItem(buyConfirmModeKey) === 'dialog') savedBuyConfirmMode = 'dialog'; } catch { }
-const ui = reactive({ password: '', showPassword: false, guest: false, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true }, settingsSaving: false, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+const ui = reactive({ password: '', showPassword: false, guest: false, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 5, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 15, autoBlockMinutes: 60 } }, settingsSaving: false, yourIp: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -622,6 +622,7 @@ function applySettings(value) {
 	if (Object.hasOwn(value, 'guestEnabled')) ui.globalSettings.guestEnabled = value.guestEnabled === true;
 	if (Object.hasOwn(value, 'guestStreamEnabled')) ui.globalSettings.guestStreamEnabled = value.guestStreamEnabled !== false;
 	if (Object.hasOwn(value, 'guestPassword')) ui.globalSettings.guestPassword = typeof value.guestPassword === 'string' ? value.guestPassword : '';
+	if (value.ipProtection && typeof value.ipProtection === 'object') Object.assign(ui.globalSettings.ipProtection, value.ipProtection);
 	if (!autoSellAvailable.value && ui.donutTab === 'sell') {
 		if (ui.tab === 'donutsmp') openDonutTab('buy', true);
 		else ui.donutTab = 'buy';
@@ -629,6 +630,12 @@ function applySettings(value) {
 	if (!canWatchStream.value && ui.tab === 'control') {
 		changeTab('inventory', { automatic: true });
 	}
+}
+function applyIpGuard(value) {
+	if (!value || typeof value !== 'object') return;
+	ui.ipGuard.blocked = Array.isArray(value.blocked) ? value.blocked : [];
+	ui.ipGuard.cooldowns = Array.isArray(value.cooldowns) ? value.cooldowns : [];
+	if (typeof value.yourIp === 'string') ui.yourIp = value.yourIp;
 }
 function applyAccess(value) {
 	if (!value || typeof value !== 'object') return;
@@ -668,17 +675,40 @@ async function loadOlderAccess() {
 }
 async function saveGlobalSettings(patch) {
 	if (ui.guest || !ui.remote || !patch || typeof patch !== 'object') return;
-	const previous = { autoSellEnabled: ui.autoSellEnabled, ...ui.globalSettings };
+	const previous = { autoSellEnabled: ui.autoSellEnabled, ...ui.globalSettings, ipProtection: { ...ui.globalSettings.ipProtection } };
 	ui.settingsSaving = true;
 	applySettings(patch);
 	try {
 		applySettings(await ui.remote.saveSettings(patch));
 		if (Object.hasOwn(patch, 'guestPassword')) ui.notice = patch.guestPassword ? 'Guest password updated.' : 'Guest password cleared.';
+		else if (Object.hasOwn(patch, 'ipProtection')) ui.notice = 'IP protection settings saved.';
 	} catch (error) {
 		applySettings(previous);
 		ui.error = `Could not save global setting: ${error.message}`;
 	} finally {
 		ui.settingsSaving = false;
+	}
+}
+async function blockIp(ip, options = {}) {
+	if (ui.guest || !ui.remote || !ip) return;
+	ui.error = '';
+	try {
+		const result = await ui.remote.blockIp(ip, options);
+		applyIpGuard(result);
+		ui.notice = `Blocked IP ${result.entry?.ip || ip}.`;
+	} catch (error) {
+		ui.error = error.message;
+	}
+}
+async function unblockIp(ip) {
+	if (ui.guest || !ui.remote || !ip) return;
+	ui.error = '';
+	try {
+		const result = await ui.remote.unblockIp(ip);
+		applyIpGuard(result);
+		ui.notice = `Unblocked IP ${ip}.`;
+	} catch (error) {
+		ui.error = error.message;
 	}
 }
 async function setAutoSellEnabled(enabled) {
@@ -1544,7 +1574,7 @@ async function connect(restore = false) {
 		}
 		if (ui.guest) { ui.tab = 'inventory'; ui.mode = 'inspect'; }
 		const remote = createRemote({});
-		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onAccess: applyAccess, onSettings: applySettings, onJournal: applyJournal, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
+		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onIpGuard: applyIpGuard, onAccess: applyAccess, onSettings: applySettings, onJournal: applyJournal, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
 		ui.remote = markRaw(remote);
 		if (legacySellDraft && !ui.sell.directives?.length && ui.sell.version === 0) {
 			try {
@@ -1688,7 +1718,7 @@ async function disconnect() {
 	try {
 		const response = await fetch('/api/session', { method: 'DELETE' });
 		if (!response.ok) throw new Error('Could not clear the saved session');
-		ui.remote.close(); ui.chatOverlay = []; ui.autoSellEnabled = false; ui.globalSettings = { guestEnabled: false, guestPassword: '', guestStreamEnabled: true }; ui.access = { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false }; ui.journal = { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }; chatSession = undefined; ui.remote = null; ui.state = {}; ui.selected = null; ui.notice = ''; ui.error = ''; ui.loginError = '';
+		ui.remote.close(); ui.chatOverlay = []; ui.autoSellEnabled = false; ui.yourIp = ''; ui.ipGuard = { blocked: [], cooldowns: [] }; ui.globalSettings = { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 5, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 15, autoBlockMinutes: 60 } }; ui.access = { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false }; ui.journal = { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }; chatSession = undefined; ui.remote = null; ui.state = {}; ui.selected = null; ui.notice = ''; ui.error = ''; ui.loginError = '';
 	} catch (error) { ui.error = error.message; }
 }
 async function act(action, fields = {}) {

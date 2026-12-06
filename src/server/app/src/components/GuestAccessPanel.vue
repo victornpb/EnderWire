@@ -58,7 +58,109 @@
 							<span v-if="guest.watchingStream" class="guest-stream-badge">Watching stream</span>
 							<span class="guest-since">since {{ formatTime(guest.connectedAt) }}</span>
 						</div>
-						<button type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-guest', guest.sessionId)">Disconnect</button>
+						<div class="guest-row-actions">
+							<button v-if="canBlockIp(guest.ip) && !isBlocked(guest.ip)" type="button" class="inv-btn inv-btn-sm" :aria-label="'Block IP ' + guest.ip" @click="$emit('block-ip', guest.ip, { reason: 'Blocked from connected guests' })">Block IP</button>
+							<button type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-guest', guest.sessionId)">Disconnect</button>
+						</div>
+					</li>
+				</ul>
+			</div>
+		</div>
+	</div>
+
+	<div id="cp-ip-protection" class="cp-card">
+		<div class="cp-card-header">
+			<h2>IP Protection</h2>
+			<span v-if="blockedIps.length" class="ip-blocked-pill">{{ blockedIps.length }} blocked</span>
+			<span v-else-if="ipPolicy.cooldownEnabled || ipPolicy.autoBlockEnabled" class="cp-card-meta">Active</span>
+			<span v-else class="cp-card-meta">Disabled</span>
+		</div>
+		<div class="cp-card-body cp-settings-list">
+			<label class="cp-setting-row cp-toggle-row" for="cp-ip-cooldown-enabled">
+				<span class="cp-setting-info">
+					<span class="cp-setting-title">Enable login cooldown</span>
+					<span class="cp-setting-desc">Temporarily throttle an IP after repeated failed login attempts.</span>
+				</span>
+				<span class="cp-switch-wrap">
+					<input id="cp-ip-cooldown-enabled" class="cp-toggle-input" type="checkbox" :checked="ipPolicy.cooldownEnabled" :disabled="saving" @change="toggleIpSetting('cooldownEnabled', $event.target.checked)">
+					<span class="cp-switch" aria-hidden="true"></span>
+				</span>
+			</label>
+			<div v-if="ipPolicy.cooldownEnabled" class="ip-config-grid">
+				<label class="ip-field">
+					<span>Max failed attempts</span>
+					<input v-model.number="ipDraft.cooldownMaxAttempts" type="number" min="1" max="100" step="1" class="ip-number-input" :disabled="saving">
+				</label>
+				<label class="ip-field">
+					<span>Cooldown (seconds)</span>
+					<input v-model.number="ipDraft.cooldownSeconds" type="number" min="5" max="86400" step="1" class="ip-number-input" :disabled="saving">
+				</label>
+			</div>
+			<label class="cp-setting-row cp-toggle-row" for="cp-ip-autoblock-enabled">
+				<span class="cp-setting-info">
+					<span class="cp-setting-title">Auto-block IPs on repeated failures</span>
+					<span class="cp-setting-desc">Automatically block an IP after too many failed login attempts.</span>
+				</span>
+				<span class="cp-switch-wrap">
+					<input id="cp-ip-autoblock-enabled" class="cp-toggle-input" type="checkbox" :checked="ipPolicy.autoBlockEnabled" :disabled="saving" @change="toggleIpSetting('autoBlockEnabled', $event.target.checked)">
+					<span class="cp-switch" aria-hidden="true"></span>
+				</span>
+			</label>
+			<div v-if="ipPolicy.autoBlockEnabled" class="ip-config-grid">
+				<label class="ip-field">
+					<span>Block after attempts</span>
+					<input v-model.number="ipDraft.autoBlockAttempts" type="number" min="2" max="500" step="1" class="ip-number-input" :disabled="saving">
+				</label>
+				<label class="ip-field">
+					<span>Duration (min, 0 = permanent)</span>
+					<input v-model.number="ipDraft.autoBlockMinutes" type="number" min="0" max="43200" step="1" class="ip-number-input" :disabled="saving">
+				</label>
+			</div>
+			<div v-if="ipDraftDirty" class="ip-save-bar">
+				<span v-if="!ipDraftValid" class="ip-validation-error" role="alert">Enter valid numbers within allowed limits.</span>
+				<div class="ip-save-actions">
+					<button type="button" class="inv-btn inv-btn-sm" :disabled="saving" @click="resetIpDraft">Cancel</button>
+					<button type="button" class="inv-btn inv-btn-sm inv-btn-accent" :disabled="!ipDraftValid || saving" @click="saveIpPolicy">Save protection</button>
+				</div>
+			</div>
+			<div v-if="activeCooldowns.length" class="guest-active-section">
+				<div class="guest-section-head">
+					<span class="guest-section-title">Active cooldowns</span>
+				</div>
+				<ul class="guest-active-list" aria-label="Active cooldowns">
+					<li v-for="item in activeCooldowns" :key="item.ip" class="guest-active-row">
+						<div class="guest-active-info">
+							<strong class="guest-ip">{{ item.ip }}</strong>
+							<span class="history-badge is-warn">{{ item.failures }} failed</span>
+							<span class="guest-since">until {{ formatTime(item.cooldownUntil) }}</span>
+						</div>
+						<div class="guest-row-actions">
+							<button v-if="canBlockIp(item.ip)" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('block-ip', item.ip, { reason: 'Blocked during cooldown' })">Block IP</button>
+							<button type="button" class="inv-btn inv-btn-sm" @click="$emit('unblock-ip', item.ip)">Clear</button>
+						</div>
+					</li>
+				</ul>
+			</div>
+			<div class="guest-active-section">
+				<div class="guest-section-head">
+					<span class="guest-section-title">Blocked IPs</span>
+					<span v-if="yourIp" class="cp-card-meta">Your IP: {{ yourIp }}</span>
+				</div>
+				<form class="ip-manual-form" @submit.prevent="submitManualBlock">
+					<input v-model="manualIp" type="text" class="guest-password-input ip-manual-input" placeholder="IP address (e.g. 203.0.113.42)" aria-label="IP address to block" autocomplete="off" spellcheck="false">
+					<input v-model="manualReason" type="text" class="guest-password-input ip-reason-input" placeholder="Reason (optional)" aria-label="Block reason" maxlength="200" autocomplete="off">
+					<button type="submit" class="inv-btn inv-btn-danger" :disabled="!manualIp.trim()">Block IP</button>
+				</form>
+				<p v-if="!blockedIps.length" class="guest-empty">No IP addresses are currently blocked.</p>
+				<ul v-else class="guest-active-list" aria-label="Blocked IPs">
+					<li v-for="item in blockedIps" :key="item.ip" class="guest-active-row">
+						<div class="guest-active-info">
+							<strong class="guest-ip">{{ item.ip }}</strong>
+							<span class="history-badge" :class="item.source === 'auto' ? 'is-warn' : 'is-error'">{{ item.source === 'auto' ? 'Auto' : 'Manual' }}</span>
+							<span v-if="item.reason" class="guest-agent">{{ item.reason }}</span>
+							<span class="guest-since">{{ item.expiresAt ? 'until ' + formatTime(item.expiresAt) : 'Permanent' }}</span>
+						</div>
+						<button type="button" class="inv-btn inv-btn-sm" :aria-label="'Unblock IP ' + item.ip" @click="$emit('unblock-ip', item.ip)">Remove</button>
 					</li>
 				</ul>
 			</div>
@@ -87,6 +189,9 @@
 					<span class="history-ip">{{ entry.ip }}</span>
 					<span v-if="formatAgent(entry.userAgent)" class="history-agent" :title="entry.userAgent">{{ formatAgent(entry.userAgent) }}</span>
 					<span v-if="entry.detail" class="history-detail">{{ entry.detail }}</span>
+					<span v-if="yourIp && entry.ip === yourIp" class="history-self-tag">You</span>
+					<button v-else-if="canBlockIp(entry.ip) && isBlocked(entry.ip)" type="button" class="history-action-btn is-unblock" :aria-label="'Unblock IP ' + entry.ip" @click="$emit('unblock-ip', entry.ip)">Unblock</button>
+					<button v-else-if="canBlockIp(entry.ip)" type="button" class="history-action-btn is-block" :aria-label="'Block IP ' + entry.ip" @click="$emit('block-ip', entry.ip, { reason: 'Blocked from connection history' })">Block</button>
 				</div>
 			</div>
 			<div v-if="access.hasMore" class="history-footer">
@@ -96,36 +201,106 @@
 	</div>
 </template>
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import UiIcon from './UiIcon.vue';
 
 const props = defineProps({
 	settings: { type: Object, required: true },
 	access: { type: Object, required: true },
+	ipGuard: { type: Object, default: () => ({ blocked: [], cooldowns: [] }) },
+	yourIp: { type: String, default: '' },
 	saving: Boolean
 });
-const emit = defineEmits(['update', 'disconnect-guest', 'disconnect-all-guests', 'load-more']);
+const emit = defineEmits(['update', 'disconnect-guest', 'disconnect-all-guests', 'block-ip', 'unblock-ip', 'load-more']);
 
 const passwordDraft = ref(props.settings.guestPassword ?? '');
 const showPassword = ref(false);
 const historyFilter = ref('all');
+const manualIp = ref('');
+const manualReason = ref('');
+
+const defaultIpPolicy = { cooldownEnabled: true, cooldownMaxAttempts: 5, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 15, autoBlockMinutes: 60 };
+const ipPolicy = computed(() => ({ ...defaultIpPolicy, ...(props.settings.ipProtection || {}) }));
+const ipDraft = reactive({
+	cooldownMaxAttempts: ipPolicy.value.cooldownMaxAttempts,
+	cooldownSeconds: ipPolicy.value.cooldownSeconds,
+	autoBlockAttempts: ipPolicy.value.autoBlockAttempts,
+	autoBlockMinutes: ipPolicy.value.autoBlockMinutes
+});
 
 watch(() => props.settings.guestPassword, value => {
 	passwordDraft.value = value ?? '';
 });
+watch(ipPolicy, value => {
+	ipDraft.cooldownMaxAttempts = value.cooldownMaxAttempts;
+	ipDraft.cooldownSeconds = value.cooldownSeconds;
+	ipDraft.autoBlockAttempts = value.autoBlockAttempts;
+	ipDraft.autoBlockMinutes = value.autoBlockMinutes;
+}, { deep: true });
 
 const passwordDirty = computed(() => passwordDraft.value !== (props.settings.guestPassword ?? ''));
+const ipDraftDirty = computed(() =>
+	ipDraft.cooldownMaxAttempts !== ipPolicy.value.cooldownMaxAttempts
+	|| ipDraft.cooldownSeconds !== ipPolicy.value.cooldownSeconds
+	|| ipDraft.autoBlockAttempts !== ipPolicy.value.autoBlockAttempts
+	|| ipDraft.autoBlockMinutes !== ipPolicy.value.autoBlockMinutes
+);
+const ipDraftValid = computed(() =>
+	Number.isInteger(ipDraft.cooldownMaxAttempts) && ipDraft.cooldownMaxAttempts >= 1 && ipDraft.cooldownMaxAttempts <= 100
+	&& Number.isInteger(ipDraft.cooldownSeconds) && ipDraft.cooldownSeconds >= 5 && ipDraft.cooldownSeconds <= 86400
+	&& Number.isInteger(ipDraft.autoBlockAttempts) && ipDraft.autoBlockAttempts >= 2 && ipDraft.autoBlockAttempts <= 500
+	&& Number.isInteger(ipDraft.autoBlockMinutes) && ipDraft.autoBlockMinutes >= 0 && ipDraft.autoBlockMinutes <= 43200
+);
+
+const blockedIps = computed(() => props.ipGuard?.blocked || []);
+const activeCooldowns = computed(() => props.ipGuard?.cooldowns || []);
+const blockedSet = computed(() => new Set(blockedIps.value.map(item => item.ip)));
 const activeGuests = computed(() => (props.access.active || []).filter(item => item.role === 'guest'));
 const filteredEntries = computed(() => {
 	const items = [...(props.access.entries || [])].reverse();
 	if (historyFilter.value === 'guest') return items.filter(item => item.role === 'guest');
-	if (historyFilter.value === 'failed') return items.filter(item => ['login-failed', 'login-blocked', 'ws-failed', 'revoked'].includes(item.event));
+	if (historyFilter.value === 'failed') return items.filter(item => ['login-failed', 'login-blocked', 'ws-failed', 'revoked', 'ip-blocked'].includes(item.event));
 	return items;
 });
+
+function isBlocked(ip) {
+	return Boolean(ip && blockedSet.value.has(ip));
+}
+function canBlockIp(ip) {
+	return Boolean(ip && ip !== 'unknown' && ip !== props.yourIp);
+}
 
 function savePassword() {
 	if (!passwordDirty.value || props.saving) return;
 	emit('update', { guestPassword: passwordDraft.value });
+}
+
+function toggleIpSetting(key, value) {
+	emit('update', { ipProtection: { [key]: Boolean(value) } });
+}
+function resetIpDraft() {
+	ipDraft.cooldownMaxAttempts = ipPolicy.value.cooldownMaxAttempts;
+	ipDraft.cooldownSeconds = ipPolicy.value.cooldownSeconds;
+	ipDraft.autoBlockAttempts = ipPolicy.value.autoBlockAttempts;
+	ipDraft.autoBlockMinutes = ipPolicy.value.autoBlockMinutes;
+}
+function saveIpPolicy() {
+	if (!ipDraftValid.value || !ipDraftDirty.value || props.saving) return;
+	emit('update', {
+		ipProtection: {
+			cooldownMaxAttempts: ipDraft.cooldownMaxAttempts,
+			cooldownSeconds: ipDraft.cooldownSeconds,
+			autoBlockAttempts: ipDraft.autoBlockAttempts,
+			autoBlockMinutes: ipDraft.autoBlockMinutes
+		}
+	});
+}
+function submitManualBlock() {
+	const ip = manualIp.value.trim();
+	if (!ip) return;
+	emit('block-ip', ip, { reason: manualReason.value.trim() || 'Blocked manually' });
+	manualIp.value = '';
+	manualReason.value = '';
 }
 
 function eventLabel(event) {
@@ -137,13 +312,15 @@ function eventLabel(event) {
 		case 'connected': return 'Connected';
 		case 'disconnected': return 'Disconnected';
 		case 'revoked': return 'Revoked';
+		case 'ip-blocked': return 'IP Blocked';
+		case 'ip-unblocked': return 'Unblocked';
 		default: return event;
 	}
 }
 
 function badgeClass(event) {
 	if (event === 'login-ok' || event === 'connected') return 'is-ok';
-	if (event === 'login-failed' || event === 'login-blocked' || event === 'ws-failed') return 'is-error';
+	if (event === 'login-failed' || event === 'login-blocked' || event === 'ws-failed' || event === 'ip-blocked') return 'is-error';
 	if (event === 'revoked') return 'is-warn';
 	return 'is-muted';
 }
@@ -573,5 +750,114 @@ function formatTime(value) {
 	display: flex;
 	justify-content: center;
 	margin-top: 8px;
+}
+.guest-row-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+}
+.ip-blocked-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border: 1px solid color-mix(in srgb, var(--error) 45%, var(--line));
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--error) 12%, #181010);
+	color: var(--error);
+	font-size: 11px;
+}
+.ip-config-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+	gap: 8px 12px;
+	padding: 0 12px 10px;
+}
+.ip-field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-size: 11px;
+	color: var(--muted);
+}
+.ip-number-input {
+	width: 100%;
+	min-height: 28px;
+	padding: 4px 8px;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 3px;
+	background: #101010;
+	color: var(--text);
+	font-size: 12px;
+}
+.ip-number-input:focus {
+	outline: none;
+	border-color: var(--accent-dim);
+}
+.ip-save-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
+	padding: 8px 12px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+	background: #121212;
+}
+.ip-validation-error {
+	font-size: 11px;
+	color: var(--error);
+}
+.ip-save-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin-left: auto;
+}
+.ip-manual-form {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.ip-manual-input {
+	flex: 1.2 1 160px;
+	padding-right: 9px;
+}
+.ip-reason-input {
+	flex: 1 1 140px;
+	padding-right: 9px;
+}
+.history-self-tag {
+	margin-left: auto;
+	padding: 0 6px;
+	border-radius: 999px;
+	font-size: 10px;
+	color: var(--muted);
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+.history-action-btn {
+	margin-left: auto;
+	min-height: 20px;
+	padding: 1px 7px;
+	border-radius: 3px;
+	font-size: 10.5px;
+	cursor: pointer;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	background: #1d1d1d;
+	color: var(--muted);
+}
+.history-action-btn.is-block:hover {
+	background: #3a1a1a;
+	border-color: #7c3535;
+	color: #ffc8c8;
+}
+.history-action-btn.is-unblock {
+	background: #222222;
+	color: var(--text);
+}
+.history-action-btn.is-unblock:hover {
+	border-color: var(--accent-dim);
+	color: var(--accent);
 }
 </style>

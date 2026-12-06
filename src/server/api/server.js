@@ -16,6 +16,7 @@ import { createMarketService } from './market-service.js';
 import { createMarketStore } from './market-store.js';
 import { createJournal, recordJournal } from './journal.js';
 import { createAccessLog } from './access-log.js';
+import { createIpGuard, normalizeIpProtection, parseValidIp, validateIpProtectionPatch } from './ip-guard.js';
 import { createSessions } from './sessions.js';
 import { resolveClientIp } from './client-ip.js';
 
@@ -50,9 +51,8 @@ function sessionTag(id) {
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
 }
 
-export function createGateway({ password, getPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog() }) {
+export function createGateway({ password, getPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, blockedIpsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog() }) {
 	if (typeof password !== 'string' || password.length === 0) throw new Error('The gateway password must be a nonempty string. Set it in config.json.');
-	const attempts = new Map();
 	const guests = new Map();
 	const sessions = createSessions(sessionPath, password);
 	const cookieName = `${__APP_SLUG_NAME__}_session`;
@@ -80,17 +80,19 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 			autoSellEnabled: raw?.autoSellEnabled === true,
 			guestEnabled: typeof raw?.guestEnabled === 'boolean' ? raw.guestEnabled : Boolean(guestEnabled),
 			guestPassword: typeof raw?.guestPassword === 'string' ? raw.guestPassword : String(guestPassword || ''),
-			guestStreamEnabled: typeof raw?.guestStreamEnabled === 'boolean' ? raw.guestStreamEnabled : true
+			guestStreamEnabled: typeof raw?.guestStreamEnabled === 'boolean' ? raw.guestStreamEnabled : true,
+			ipProtection: normalizeIpProtection(raw?.ipProtection)
 		};
 	}
 	let globalSettings = normalizeSettings(settingsPreferences?.read());
+	const ipGuard = createIpGuard({ preferences: blockedIpsPreferences, getPolicy: () => globalSettings.ipProtection });
 	const settings = {
-		snapshot(isGuest = false) { return isGuest ? redactSettings(globalSettings) : { ...globalSettings }; },
-		subscribe(listener) { settingsListeners.add(listener); listener({ ...globalSettings }); return () => settingsListeners.delete(listener); },
+		snapshot(isGuest = false) { return isGuest ? redactSettings(globalSettings) : structuredClone(globalSettings); },
+		subscribe(listener) { settingsListeners.add(listener); listener(structuredClone(globalSettings)); return () => settingsListeners.delete(listener); },
 		update(patch) {
 			if (!patch || Array.isArray(patch) || typeof patch !== 'object') { const error = new Error('Invalid settings payload.'); error.status = 400; error.publicMessage = error.message; throw error; }
 			const previous = globalSettings;
-			const next = { ...globalSettings };
+			const next = structuredClone(globalSettings);
 			if (Object.hasOwn(patch, 'autoSellEnabled')) {
 				if (typeof patch.autoSellEnabled !== 'boolean') { const error = new Error('autoSellEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.autoSellEnabled = patch.autoSellEnabled;
@@ -107,9 +109,12 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 				if (typeof patch.guestPassword !== 'string' || patch.guestPassword.length > 200) { const error = new Error('guestPassword must be a string up to 200 characters.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.guestPassword = patch.guestPassword;
 			}
+			if (Object.hasOwn(patch, 'ipProtection')) {
+				next.ipProtection = validateIpProtectionPatch(patch.ipProtection, next.ipProtection);
+			}
 			settingsPreferences?.save(next);
 			globalSettings = next;
-			const value = { ...globalSettings };
+			const value = structuredClone(globalSettings);
 			for (const listener of [...settingsListeners]) listener(value);
 			if (previous.guestEnabled && !next.guestEnabled) {
 				if (guests.size) {
@@ -151,7 +156,40 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 		}
 		passwordWatch = setTimeout(() => { void watchPassword(); }, 5000);
 	}
-	async function dispatch(method, body) {
+	function revokeIpConnections(targetIp, reason = 'IP blocked') {
+		const ip = parseValidIp(targetIp);
+		if (!ip) return;
+		for (const [id, info] of guests) {
+			if (parseValidIp(info.ip) === ip) guests.delete(id);
+		}
+		server?.closeSockets?.revokeIp(ip, reason);
+	}
+	async function dispatch(method, body, context = {}) {
+		if (method === 'blocked-ips') return { status: 200, body: ipGuard.snapshot() };
+		if (method === 'block-ip') {
+			const targetIp = parseValidIp(body?.ip);
+			if (!targetIp) return { status: 400, body: { error: 'Enter a valid IPv4 or IPv6 address.' } };
+			if (context.clientIp && targetIp === parseValidIp(context.clientIp)) return { status: 400, body: { error: 'Cannot block your own current IP address.' } };
+			try {
+				const entry = ipGuard.block(targetIp, { reason: body?.reason, source: 'manual', minutes: body?.minutes });
+				revokeIpConnections(entry.ip, entry.reason);
+				accessLog.record({ role: 'owner', event: 'ip-blocked', ip: entry.ip, channel: 'session', detail: entry.reason });
+				return { status: 200, body: { ok: true, entry, ...ipGuard.snapshot() } };
+			} catch (error) {
+				return { status: error.status || 400, body: { error: error.publicMessage || error.message } };
+			}
+		}
+		if (method === 'unblock-ip') {
+			try {
+				const result = ipGuard.unblock(body?.ip);
+				if (result.removedBlock || result.removedAttempt) {
+					accessLog.record({ role: 'owner', event: 'ip-unblocked', ip: result.ip, channel: 'session', detail: result.removedBlock ? 'Unblocked by owner' : 'Cooldown cleared by owner' });
+				}
+				return { status: 200, body: { ok: true, ...ipGuard.snapshot() } };
+			} catch (error) {
+				return { status: error.status || 400, body: { error: error.publicMessage || error.message } };
+			}
+		}
 		if (method === 'journal') return { status: 200, body: journal.snapshot() };
 		if (method === 'journal-history') {
 			const beforeId = body?.beforeId === undefined || body?.beforeId === null ? null : Number(body.beforeId);
@@ -228,7 +266,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 		}
 		try {
 			const result = await execute(method, body);
-			if (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-catalog', 'market-history', 'auction-history', 'journal-history', 'settings', 'access', 'access-history'].includes(method) && !(method === 'action' && ['input', 'menu-pointer'].includes(body?.action))) {
+			if (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-catalog', 'market-history', 'auction-history', 'journal-history', 'settings', 'access', 'access-history', 'blocked-ips'].includes(method) && !(method === 'action' && ['input', 'menu-pointer'].includes(body?.action))) {
 				try { journal.event((method === 'action' && typeof body?.action === 'string' ? body.action : method) + (result.status >= 400 ? ' failed: ' + result.body.error : ' requested.'), { kind: result.status >= 400 ? 'error' : 'info' }); } catch (error) { journal.failure('Log recording failed: ' + error.message); }
 			}
 			return result;
@@ -314,15 +352,17 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 		catch { }
 	}
 	function checkPassword(address, value, expectedPassword) {
-		const now = Date.now();
-		const entry = attempts.get(address);
+		const guard = ipGuard.check(address);
+		if (!guard.allowed) return guard;
 		const actual = Buffer.from(typeof value === 'string' ? value : '');
 		const expected = Buffer.from(expectedPassword);
-		if (actual.length === expected.length && timingSafeEqual(actual, expected)) { attempts.delete(address); return 200; }
-		if (entry?.until > now && entry.failures >= 10) return 429;
-		attempts.set(address, { failures: entry?.until > now ? entry.failures + 1 : 1, until: now + 60_000 });
-		if (attempts.size > 1000) attempts.delete(attempts.keys().next().value);
-		return 401;
+		if (actual.length === expected.length && timingSafeEqual(actual, expected)) {
+			ipGuard.recordSuccess(address);
+			return { status: 200 };
+		}
+		const failure = ipGuard.recordFailure(address);
+		if (failure.code === 'auto-blocked') revokeIpConnections(address, failure.blockedEntry.reason);
+		return failure;
 	}
 	const server = createServer(async (request, response) => {
 		response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -347,6 +387,15 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 				}
 				const clientIp = resolveClientIp(request);
 				const clientUa = request.headers['user-agent'] || '';
+				if (ipGuard.isBlocked(clientIp)) {
+					const blockCheck = ipGuard.check(clientIp);
+					if (ipGuard.shouldLogBlocked(clientIp)) {
+						accessLog.record({ role: guestSession(request) ? 'guest' : 'owner', event: 'login-blocked', ip: clientIp, userAgent: clientUa, channel: 'session', detail: 'Blocked IP' });
+					}
+					if (blockCheck.retryAfterSec) response.setHeader('Retry-After', String(blockCheck.retryAfterSec));
+					json(403, { error: blockCheck.error });
+					return;
+				}
 				if (url.pathname === '/api/session' && request.method === 'GET') {
 					const guest = guestSession(request);
 					const session = {
@@ -364,9 +413,12 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 						json(403, { error: 'Guest access is disabled' }); return;
 					}
 					const auth = authenticateGuest(clientIp, request.headers['x-password']);
-					if (auth !== 200) {
-						accessLog.record({ role: 'guest', event: auth === 429 ? 'login-blocked' : 'login-failed', ip: clientIp, userAgent: clientUa, channel: 'session', detail: auth === 429 ? 'Rate limited' : 'Invalid password' });
-						json(auth, { error: auth === 429 ? 'Too many authentication attempts. Wait one minute.' : 'Guest authentication failed' }); return;
+					if (auth.status !== 200) {
+						const eventName = auth.code === 'auto-blocked' ? 'ip-blocked' : auth.status === 429 || auth.status === 403 ? 'login-blocked' : 'login-failed';
+						const detail = auth.code === 'auto-blocked' ? auth.blockedEntry.reason : auth.status === 429 ? 'Login cooldown' : auth.status === 403 ? 'Blocked IP' : 'Invalid password';
+						accessLog.record({ role: 'guest', event: eventName, ip: clientIp, userAgent: clientUa, channel: 'session', detail });
+						if (auth.retryAfterSec) response.setHeader('Retry-After', String(auth.retryAfterSec));
+						json(auth.status, { error: auth.error || 'Guest authentication failed' }); return;
 					}
 					const id = randomBytes(32).toString('hex');
 					guests.set(id, { expires: Date.now() + sessionSeconds * 1000, connectedAt: Date.now(), ip: clientIp, userAgent: clientUa });
@@ -385,10 +437,13 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 					json(200, { ok: true }); return;
 				}
 				const guest = guestSession(request);
-				const auth = guest || hasSession(request) ? 200 : await authenticate(clientIp, request.headers['x-password']);
-				if (auth !== 200) {
-					accessLog.record({ role: 'owner', event: auth === 429 ? 'login-blocked' : 'login-failed', ip: clientIp, userAgent: clientUa, channel: 'session', detail: auth === 429 ? 'Rate limited' : 'Invalid password' });
-					json(auth, { error: auth === 429 ? 'Too many authentication attempts. Wait one minute.' : 'Password is invalid' }); return;
+				const auth = guest || hasSession(request) ? { status: 200 } : await authenticate(clientIp, request.headers['x-password']);
+				if (auth.status !== 200) {
+					const eventName = auth.code === 'auto-blocked' ? 'ip-blocked' : auth.status === 429 || auth.status === 403 ? 'login-blocked' : 'login-failed';
+					const detail = auth.code === 'auto-blocked' ? auth.blockedEntry.reason : auth.status === 429 ? 'Login cooldown' : auth.status === 403 ? 'Blocked IP' : 'Invalid password';
+					accessLog.record({ role: 'owner', event: eventName, ip: clientIp, userAgent: clientUa, channel: 'session', detail });
+					if (auth.retryAfterSec) response.setHeader('Retry-After', String(auth.retryAfterSec));
+					json(auth.status, { error: auth.error || 'Password is invalid' }); return;
 				}
 				if (url.pathname === '/api/session' && request.method === 'POST') {
 					if (guest) { json(403, { error: 'Sign out before switching accounts' }); return; }
@@ -399,6 +454,14 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 					accessLog.record({ role: 'owner', event: 'login-ok', ip: clientIp, userAgent: clientUa, channel: 'session', sessionTag: sessionTag(id) });
 					response.setHeader('Set-Cookie', sessionCookie(request, id, sessionSeconds));
 					json(200, { ok: true }); return;
+				}
+				if (url.pathname === '/api/blocked-ips') {
+					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
+					if (request.method === 'GET') { json(200, { ...ipGuard.snapshot(), yourIp: clientIp }); return; }
+					if (request.method === 'DELETE') {
+						const result = await dispatch('unblock-ip', { ip: url.searchParams.get('ip') || '' }, { clientIp });
+						json(result.status, result.body); return;
+					}
 				}
 				if (url.pathname === '/api/guests') {
 					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
@@ -429,7 +492,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 					if (!bytes) { json(404, { error: 'Market icon not found' }); return; }
 					response.writeHead(200, { 'Content-Type': 'image/png' }); response.end(bytes); return;
 				}
-				const endpoints = { '/api/access': ['GET', 'access'], '/api/access/history': ['POST', 'access-history'], '/api/journal': ['GET', 'journal'], '/api/journal/history': ['POST', 'journal-history'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/connect': ['POST', 'connect'], '/api/disconnect': ['POST', 'disconnect'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/configure': ['POST', 'sell-configure'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
+				const endpoints = { '/api/blocked-ips': ['POST', 'block-ip'], '/api/access': ['GET', 'access'], '/api/access/history': ['POST', 'access-history'], '/api/journal': ['GET', 'journal'], '/api/journal/history': ['POST', 'journal-history'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/connect': ['POST', 'connect'], '/api/disconnect': ['POST', 'disconnect'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/configure': ['POST', 'sell-configure'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
 				if (url.pathname === '/api/settings') endpoints['/api/settings'] = request.method === 'POST' ? ['POST', 'save-settings'] : ['GET', 'settings'];
 				if (url.pathname === '/api/touch-layouts') endpoints['/api/touch-layouts'] = request.method === 'POST' ? ['POST', 'save-touch-layout'] : ['GET', 'touch-layouts'];
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
@@ -457,7 +520,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 					} catch { json(400, { error: 'Expected a JSON object' }); return; }
 				}
 				if (guest && endpoint[1] === 'auction-history' && body.operation !== 'list') { json(403, { error: 'Guest access is read-only' }); return; }
-				const result = await dispatch(endpoint[1], body);
+				const result = await dispatch(endpoint[1], body, { clientIp });
 				const responseBody = guest && endpoint[1] === 'state' ? redactState(result.body) : guest && endpoint[1] === 'settings' ? redactSettings(result.body) : result.body;
 				json(result.status, responseBody);
 				return;
@@ -484,9 +547,10 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 	server.orders = orders;
 	server.market = market;
 	server.settings = settings;
+	server.ipGuard = ipGuard;
 	server.accessLog = accessLog;
 	server.dispatch = dispatch;
-	server.closeSockets = attachSockets(server, { authenticate, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, accessLog, onConnection: postBridgeMessage });
+	server.closeSockets = attachSockets(server, { authenticate, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, ipGuard, accessLog, onConnection: postBridgeMessage });
 	server.on('listening', () => { if (getPassword) void watchPassword(); journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
 	server.on('close', () => { clearTimeout(passwordWatch); recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
 	return server;
@@ -535,6 +599,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		orderPreferences: createSellPreferences(resolve(userDataDir, 'order-preferences.json')),
 		touchLayoutPreferences: createSellPreferences(resolve(userDataDir, 'touch-layouts.json')),
 		settingsPreferences: createSellPreferences(resolve(userDataDir, 'settings.json')),
+		blockedIpsPreferences: createSellPreferences(resolve(userDataDir, 'blocked-ips.json')),
 		auctionHistoryPreferences: createSellPreferences(resolve(userDataDir, 'auction-history.json')),
 		marketStore: createMarketStore(resolve(userDataDir, 'market'), resolve(cacheDir, 'market-icons')),
 		recordMarket: true,

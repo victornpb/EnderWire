@@ -37,9 +37,22 @@ test('global settings persist across restarts, redact guestPassword from guests,
 	const base = `http://127.0.0.1:${server.address().port}`;
 	const ownerHeaders = { 'X-Password': 'owner', 'Content-Type': 'application/json' };
 
-	// Owner sees full defaults including guest settings
+	// Owner sees full defaults including guest & IP protection settings
 	const initial = await (await fetch(base + '/api/settings', { headers: ownerHeaders })).json();
-	assert.deepEqual(initial, { autoSellEnabled: false, guestEnabled: true, guestPassword: 'guest', guestStreamEnabled: true });
+	assert.deepEqual(initial, {
+		autoSellEnabled: false,
+		guestEnabled: true,
+		guestPassword: 'guest',
+		guestStreamEnabled: true,
+		ipProtection: {
+			cooldownEnabled: true,
+			cooldownMaxAttempts: 5,
+			cooldownSeconds: 60,
+			autoBlockEnabled: true,
+			autoBlockAttempts: 15,
+			autoBlockMinutes: 60
+		}
+	});
 
 	// Rejects non-boolean
 	const bad = await fetch(base + '/api/settings', { method: 'POST', headers: ownerHeaders, body: JSON.stringify({ autoSellEnabled: 'yes' }) });
@@ -132,7 +145,20 @@ test('global settings persist across restarts, redact guestPassword from guests,
 	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 	const restartedBase = `http://127.0.0.1:${server.address().port}`;
 	const afterRestart = await (await fetch(restartedBase + '/api/settings', { headers: ownerHeaders })).json();
-	assert.deepEqual(afterRestart, { autoSellEnabled: true, guestEnabled: false, guestPassword: 'new-guest-pw', guestStreamEnabled: false });
+	assert.deepEqual(afterRestart, {
+		autoSellEnabled: true,
+		guestEnabled: false,
+		guestPassword: 'new-guest-pw',
+		guestStreamEnabled: false,
+		ipProtection: {
+			cooldownEnabled: true,
+			cooldownMaxAttempts: 5,
+			cooldownSeconds: 60,
+			autoBlockEnabled: true,
+			autoBlockAttempts: 15,
+			autoBlockMinutes: 60
+		}
+	});
 
 	const history = await (await fetch(restartedBase + '/api/access', { headers: ownerHeaders })).json();
 	const events = history.entries.map(e => `${e.role}:${e.event}`);

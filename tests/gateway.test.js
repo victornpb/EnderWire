@@ -85,9 +85,12 @@ test('missing mod returns a useful offline response without exposing local error
 
 test('repeated bad passwords are throttled', async t => {
 	const base = await setup(t, async () => ({ status: 200, body: {} }));
-	for (let attempt = 0; attempt < 10; attempt++) assert.equal((await fetch(`${base}/api/state`)).status, 401);
-	assert.equal((await fetch(`${base}/api/state`)).status, 429);
-	assert.equal((await fetch(`${base}/api/state`, { headers: { 'X-Password': password } })).status, 200);
+	for (let attempt = 0; attempt < 5; attempt++) assert.equal((await fetch(`${base}/api/state`)).status, 401);
+	const throttled = await fetch(`${base}/api/state`);
+	assert.equal(throttled.status, 429);
+	assert.ok(Number(throttled.headers.get('retry-after')) > 0);
+	// Different IP can still authenticate normally
+	assert.equal((await fetch(`${base}/api/state`, { headers: { 'X-Forwarded-For': '203.0.113.5', 'X-Password': password } })).status, 200);
 });
 
 test('capabilities are discoverable and gateway helpers reach the bridge as generic inputs', async t => {

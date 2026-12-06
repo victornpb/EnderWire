@@ -3,10 +3,56 @@ import { join } from 'node:path';
 
 export function createJournal(directory) {
 	const entries = [];
+	const archive = [];
 	const seen = new Set();
 	const listeners = new Set();
 	let sequence = 0;
+	let hasMoreOnDisk = false;
 	const errors = new Map();
+	function readFileBefore(file, beforeId, limit) {
+		if (!existsSync(file)) return { items: [], hasMore: false };
+		const fd = openSync(file, 'r');
+		try {
+			const size = fstatSync(fd).size;
+			const chunkSize = 65_536;
+			let pos = size;
+			let carry = Buffer.alloc(0);
+			const found = [];
+			let hasMore = false;
+			while (pos > 0 && !hasMore) {
+				const readStart = Math.max(0, pos - chunkSize);
+				const length = pos - readStart;
+				const chunk = Buffer.alloc(length);
+				readSync(fd, chunk, 0, length, readStart);
+				pos = readStart;
+				const combined = carry.length ? Buffer.concat([chunk, carry]) : chunk;
+				let end = combined.length;
+				const firstNewline = pos > 0 ? combined.indexOf(10) : -1;
+				const floor = pos > 0 ? (firstNewline >= 0 ? firstNewline + 1 : combined.length) : 0;
+				for (let idx = combined.lastIndexOf(10, end - 1); ; ) {
+					const lineStart = idx >= floor ? idx + 1 : floor;
+					if (end > lineStart) {
+						const text = combined.subarray(lineStart, end).toString('utf8').trim();
+						if (text) {
+							try {
+								const entry = JSON.parse(text);
+								if (beforeId == null || entry.id < beforeId) {
+									if (found.length < limit) found.push(entry);
+									else { hasMore = true; break; }
+								}
+							} catch { }
+						}
+					}
+					if (idx < floor) break;
+					end = idx;
+					idx = end > 0 ? combined.lastIndexOf(10, end - 1) : -1;
+				}
+				carry = pos > 0 ? combined.subarray(0, floor) : Buffer.alloc(0);
+			}
+			found.reverse();
+			return { items: found, hasMore };
+		} finally { closeSync(fd); }
+	}
 	if (directory) {
 		mkdirSync(directory, { recursive: true });
 		for (const stream of ['chat', 'event']) {
@@ -16,6 +62,7 @@ export function createJournal(directory) {
 			try {
 				const size = fstatSync(fd).size;
 				const offset = Math.max(0, size - 1_048_576);
+				if (offset > 0) hasMoreOnDisk = true;
 				const bytes = Buffer.alloc(size - offset);
 				readSync(fd, bytes, 0, bytes.length, offset);
 				const end = bytes.lastIndexOf(10);
@@ -33,20 +80,53 @@ export function createJournal(directory) {
 		}
 	}
 	entries.sort((a, b) => a.id - b.id);
-	if (entries.length > 200) entries.splice(0, entries.length - 200);
-	function snapshot() { return { entries: structuredClone(entries), error: [...errors.values()].join(' ') }; }
+	if (entries.length > 200) {
+		hasMoreOnDisk = true;
+		entries.splice(0, entries.length - 200);
+	}
+	function snapshot() { return { entries: structuredClone(entries), hasMore: hasMoreOnDisk || archive.length > 0, error: [...errors.values()].join(' ') }; }
 	function publish() { for (const listener of listeners) listener(snapshot()); }
+	function history({ beforeId = null, limit = 100, streams = ['chat', 'event'] } = {}) {
+		const cappedLimit = Math.max(1, Math.min(200, Number.isInteger(limit) ? limit : 100));
+		const activeStreams = (Array.isArray(streams) ? streams : ['chat', 'event']).filter(s => s === 'chat' || s === 'event');
+		if (!activeStreams.length) return { entries: [], hasMore: false };
+		const cursor = Number.isInteger(beforeId) && beforeId > 0 ? beforeId : null;
+		if (directory) {
+			const merged = [];
+			let anyMore = false;
+			for (const stream of activeStreams) {
+				const result = readFileBefore(join(directory, stream + '.jsonl'), cursor, cappedLimit);
+				merged.push(...result.items);
+				if (result.hasMore) anyMore = true;
+			}
+			merged.sort((a, b) => a.id - b.id);
+			const hasMore = anyMore || merged.length > cappedLimit;
+			const page = merged.length > cappedLimit ? merged.slice(merged.length - cappedLimit) : merged;
+			return { entries: page, hasMore };
+		}
+		const all = [...archive, ...entries].filter(entry => activeStreams.includes(entry.stream) && (cursor === null || entry.id < cursor));
+		all.sort((a, b) => a.id - b.id);
+		const hasMore = all.length > cappedLimit;
+		const page = hasMore ? all.slice(all.length - cappedLimit) : all;
+		return { entries: structuredClone(page), hasMore };
+	}
 	function append(stream, kind, text, session, time, sourceId, textRich) {
 		const entry = { id: sequence + 1, time, recordedAt: Date.now(), stream, kind, text, session, sourceId };
 		if (textRich) entry.textRich = structuredClone(textRich);
 		try { if (directory) appendFileSync(join(directory, stream + '.jsonl'), JSON.stringify(entry) + '\n'); }
 		catch (error) { errors.set(stream, 'Could not save ' + stream + ' log: ' + error.message); publish(); throw error; }
 		errors.delete(stream); errors.delete('recorder');
-		sequence++; entries.push(entry); if (entries.length > 200) entries.shift();
+		sequence++; entries.push(entry);
+		if (entries.length > 200) {
+			const shifted = entries.shift();
+			if (directory) hasMoreOnDisk = true;
+			else archive.push(shifted);
+		}
 		publish(); return entry;
 	}
 	return {
 		snapshot,
+		history,
 		subscribe(listener) { listeners.add(listener); listener(snapshot()); return () => listeners.delete(listener); },
 		failure(message) { if (!errors.size) { errors.set('recorder', message); publish(); } },
 		chat(state) {

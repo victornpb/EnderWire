@@ -1,6 +1,6 @@
 import { isDonutSmp } from '../shared/donutsmp.js';
 import { createServer } from 'node:http';
-import { timingSafeEqual, randomBytes } from 'node:crypto';
+import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, extname, sep, dirname } from 'node:path';
@@ -15,6 +15,7 @@ import { createMarketRecorder } from './market-recorder.js';
 import { createMarketService } from './market-service.js';
 import { createMarketStore } from './market-store.js';
 import { createJournal, recordJournal } from './journal.js';
+import { createAccessLog } from './access-log.js';
 import { createSessions } from './sessions.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -34,7 +35,21 @@ function redactState(state) {
 	return { ...state, player, target };
 }
 
-export function createGateway({ password, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal() }) {
+function redactSettings(value) {
+	if (!value || typeof value !== 'object') return value;
+	return {
+		autoSellEnabled: value.autoSellEnabled === true,
+		guestEnabled: value.guestEnabled === true,
+		guestStreamEnabled: value.guestStreamEnabled !== false
+	};
+}
+
+function sessionTag(id) {
+	if (!id) return '';
+	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
+}
+
+export function createGateway({ password, getPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog() }) {
 	if (typeof password !== 'string' || password.length === 0) throw new Error('The gateway password must be a nonempty string. Set it in config.json.');
 	const attempts = new Map();
 	const guests = new Map();
@@ -58,11 +73,107 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 		};
 	}
 	let touchLayouts = normalizeTouchLayouts(touchLayoutPreferences?.read());
+	const settingsListeners = new Set();
+	function normalizeSettings(raw) {
+		return {
+			autoSellEnabled: raw?.autoSellEnabled === true,
+			guestEnabled: typeof raw?.guestEnabled === 'boolean' ? raw.guestEnabled : Boolean(guestEnabled),
+			guestPassword: typeof raw?.guestPassword === 'string' ? raw.guestPassword : String(guestPassword || ''),
+			guestStreamEnabled: typeof raw?.guestStreamEnabled === 'boolean' ? raw.guestStreamEnabled : true
+		};
+	}
+	let globalSettings = normalizeSettings(settingsPreferences?.read());
+	const settings = {
+		snapshot(isGuest = false) { return isGuest ? redactSettings(globalSettings) : { ...globalSettings }; },
+		subscribe(listener) { settingsListeners.add(listener); listener({ ...globalSettings }); return () => settingsListeners.delete(listener); },
+		update(patch) {
+			if (!patch || Array.isArray(patch) || typeof patch !== 'object') { const error = new Error('Invalid settings payload.'); error.status = 400; error.publicMessage = error.message; throw error; }
+			const previous = globalSettings;
+			const next = { ...globalSettings };
+			if (Object.hasOwn(patch, 'autoSellEnabled')) {
+				if (typeof patch.autoSellEnabled !== 'boolean') { const error = new Error('autoSellEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.autoSellEnabled = patch.autoSellEnabled;
+			}
+			if (Object.hasOwn(patch, 'guestEnabled')) {
+				if (typeof patch.guestEnabled !== 'boolean') { const error = new Error('guestEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.guestEnabled = patch.guestEnabled;
+			}
+			if (Object.hasOwn(patch, 'guestStreamEnabled')) {
+				if (typeof patch.guestStreamEnabled !== 'boolean') { const error = new Error('guestStreamEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.guestStreamEnabled = patch.guestStreamEnabled;
+			}
+			if (Object.hasOwn(patch, 'guestPassword')) {
+				if (typeof patch.guestPassword !== 'string' || patch.guestPassword.length > 200) { const error = new Error('guestPassword must be a string up to 200 characters.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.guestPassword = patch.guestPassword;
+			}
+			settingsPreferences?.save(next);
+			globalSettings = next;
+			const value = { ...globalSettings };
+			for (const listener of [...settingsListeners]) listener(value);
+			if (previous.guestEnabled && !next.guestEnabled) {
+				if (guests.size) {
+					guests.clear();
+					accessLog.record({ role: 'guest', event: 'revoked', channel: 'session', detail: 'Guest access disabled' });
+				}
+				server?.closeSockets?.revokeAllGuests('Guest access disabled');
+			} else if (previous.guestPassword !== next.guestPassword) {
+				if (guests.size) {
+					guests.clear();
+					accessLog.record({ role: 'guest', event: 'revoked', channel: 'session', detail: 'Guest password changed' });
+				}
+				server?.closeSockets?.revokeAllGuests('Guest password changed');
+			} else if (previous.guestStreamEnabled && !next.guestStreamEnabled) {
+				server?.closeSockets?.revokeGuestStreams();
+			}
+			return value;
+		}
+	};
 	const marketDatabase = marketStore || createMarketStore();
 	const market = createMarketService({ bridge, channel: streams.channel, store: marketDatabase });
 	let recorder; let journalRecorder;
+	let passwordWatch;
+	let livePassword = password;
+	async function watchPassword() {
+		if (!getPassword) return;
+		try {
+			const next = await getPassword();
+			if (next !== livePassword) {
+				livePassword = next;
+				for (const id of sessions.keys()) sessions.delete(id);
+				guests.clear();
+				server.closeSockets();
+			}
+		} catch {
+			for (const id of sessions.keys()) sessions.delete(id);
+			guests.clear();
+			server.closeSockets();
+		}
+		passwordWatch = setTimeout(() => { void watchPassword(); }, 5000);
+	}
 	async function dispatch(method, body) {
 		if (method === 'journal') return { status: 200, body: journal.snapshot() };
+		if (method === 'journal-history') {
+			const beforeId = body?.beforeId === undefined || body?.beforeId === null ? null : Number(body.beforeId);
+			if (beforeId !== null && (!Number.isInteger(beforeId) || beforeId < 1)) return { status: 400, body: { error: 'Invalid beforeId cursor.' } };
+			const limit = body?.limit === undefined ? 100 : Number(body.limit);
+			if (!Number.isInteger(limit) || limit < 1 || limit > 200) return { status: 400, body: { error: 'Invalid history limit.' } };
+			const streams = body?.streams === undefined ? ['chat', 'event'] : body.streams;
+			if (!Array.isArray(streams) || streams.some(s => s !== 'chat' && s !== 'event')) return { status: 400, body: { error: 'Invalid log streams.' } };
+			return { status: 200, body: journal.history({ beforeId, limit, streams }) };
+		}
+		if (method === 'access') return { status: 200, body: accessLog.snapshot() };
+		if (method === 'access-history') {
+			const beforeId = body?.beforeId === undefined || body?.beforeId === null ? null : Number(body.beforeId);
+			if (beforeId !== null && (!Number.isInteger(beforeId) || beforeId < 1)) return { status: 400, body: { error: 'Invalid beforeId cursor.' } };
+			const limit = body?.limit === undefined ? 100 : Number(body.limit);
+			if (!Number.isInteger(limit) || limit < 1 || limit > 200) return { status: 400, body: { error: 'Invalid history limit.' } };
+			return { status: 200, body: accessLog.history({ beforeId, limit }) };
+		}
+		if (method === 'settings') return { status: 200, body: settings.snapshot() };
+		if (method === 'save-settings') {
+			try { return { status: 200, body: settings.update(body) }; }
+			catch (error) { return { status: error.status || 500, body: { error: error.publicMessage || 'Could not save global settings on the server.' } }; }
+		}
 		if (method === 'touch-layouts') return { status: 200, body: touchLayouts };
 		if (method === 'save-touch-layout') {
 			const { device = 'mobile', orientation, layout } = body;
@@ -116,7 +227,7 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 		}
 		try {
 			const result = await execute(method, body);
-			if (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-catalog', 'market-history', 'auction-history'].includes(method) && !(method === 'action' && ['input', 'menu-pointer'].includes(body?.action))) {
+			if (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-catalog', 'market-history', 'auction-history', 'journal-history', 'settings', 'access', 'access-history'].includes(method) && !(method === 'action' && ['input', 'menu-pointer'].includes(body?.action))) {
 				try { journal.event((method === 'action' && typeof body?.action === 'string' ? body.action : method) + (result.status >= 400 ? ' failed: ' + result.body.error : ' requested.'), { kind: result.status >= 400 ? 'error' : 'info' }); } catch (error) { journal.failure('Log recording failed: ' + error.message); }
 			}
 			return result;
@@ -151,6 +262,11 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 		if (method === 'sell-start') return { status: 200, body: await sell.start(body) };
 		if (method === 'sell-refresh') return { status: 200, body: sell.refreshAuction(body) };
 		if (method === 'sell-toggle') return { status: 200, body: sell.toggle(body) };
+		if (method === 'connect') {
+			if (!body || typeof body.address !== 'string' || body.address.length < 1 || body.address.length > 255 || /[\u0000-\u0020\u007f]/.test(body.address)) return { status: 400, body: { error: 'address must be a nonempty server address without whitespace or control characters.' } };
+			sell.cancel(); orders.cancel(); market.cancel();
+			return bridge('/connect', 'POST', { address: body.address });
+		}
 		if (method === 'stop') { sell.cancel(); orders.cancel(); market.cancel(); }
 		const releasingInput = body?.action === 'input' && Array.isArray(body.controls) && body.controls.length === 0
 			&& (body.keyboard === undefined || Array.isArray(body.keyboard) && body.keyboard.every(event => event?.action === 0));
@@ -185,9 +301,13 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 		return `${cookieName}=${id}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${seconds}${request.socket.encrypted ? '; Secure' : ''}`;
 	}
 	function authenticateGuest(address, value) {
-		return checkPassword(address, value, guestPassword);
+		return checkPassword(address, value, globalSettings.guestPassword);
 	}
-	function authenticate(address, value) { return checkPassword(address, value, password); }
+	async function authenticate(address, value) { return checkPassword(address, value, getPassword ? await getPassword() : password); }
+	function postBridgeMessage(text) {
+		try { Promise.resolve(bridge('/message', 'POST', { text })).catch(() => {}); }
+		catch { }
+	}
 	function checkPassword(address, value, expectedPassword) {
 		const now = Date.now();
 		const entry = attempts.get(address);
@@ -220,45 +340,82 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 					json(403, { error: 'Cross-origin requests are not allowed' });
 					return;
 				}
+				const clientIp = request.socket.remoteAddress || '';
+				const clientUa = request.headers['user-agent'] || '';
 				if (url.pathname === '/api/session' && request.method === 'GET') { const guest = guestSession(request); json(200, guest ? { authenticated: true, role: 'guest' } : { authenticated: hasSession(request) }); return; }
 				if (url.pathname === '/api/session' && request.method === 'POST' && request.headers['x-role'] === 'guest') {
-					if (!guestEnabled) { json(403, { error: 'Guest access is disabled' }); return; }
-					const auth = authenticateGuest(request.socket.remoteAddress, request.headers['x-password']);
-					if (auth !== 200) { json(auth, { error: 'Guest authentication failed' }); return; }
+					if (!globalSettings.guestEnabled) {
+						accessLog.record({ role: 'guest', event: 'login-blocked', ip: clientIp, userAgent: clientUa, channel: 'session', detail: 'Guest access disabled' });
+						json(403, { error: 'Guest access is disabled' }); return;
+					}
+					const auth = authenticateGuest(clientIp, request.headers['x-password']);
+					if (auth !== 200) {
+						accessLog.record({ role: 'guest', event: auth === 429 ? 'login-blocked' : 'login-failed', ip: clientIp, userAgent: clientUa, channel: 'session', detail: auth === 429 ? 'Rate limited' : 'Invalid password' });
+						json(auth, { error: auth === 429 ? 'Too many authentication attempts. Wait one minute.' : 'Guest authentication failed' }); return;
+					}
 					const id = randomBytes(32).toString('hex');
-					guests.set(id, { expires: Date.now() + sessionSeconds * 1000, connectedAt: Date.now() });
+					guests.set(id, { expires: Date.now() + sessionSeconds * 1000, connectedAt: Date.now(), ip: clientIp, userAgent: clientUa });
+					accessLog.record({ role: 'guest', event: 'login-ok', ip: clientIp, userAgent: clientUa, channel: 'session', sessionTag: sessionTag(id) });
 					response.setHeader('Set-Cookie', sessionCookie(request, id, sessionSeconds));
 					json(200, { ok: true, role: 'guest' }); return;
 				}
 				if (url.pathname === '/api/session' && request.method === 'DELETE') {
-					if (!guestSession(request) && (sell.active() || orders.active() || market.active())) { sell.cancel(); orders.cancel(); market.cancel(); try { await bridge('/stop', 'POST', {}); } catch { } }
+					const wasGuest = Boolean(guestSession(request));
+					if (!wasGuest && (sell.active() || orders.active() || market.active())) { sell.cancel(); orders.cancel(); market.cancel(); try { await bridge('/stop', 'POST', {}); } catch { } }
 					const id = sessionId(request);
-					sessions.delete(id);
-					server.closeSockets.revokeSession(id);
+					if (wasGuest) guests.delete(id);
+					else sessions.delete(id);
+					server.closeSockets.revokeSession(id, 'Signed out');
 					response.setHeader('Set-Cookie', sessionCookie(request, '', 0));
 					json(200, { ok: true }); return;
 				}
 				const guest = guestSession(request);
-				const auth = guest || hasSession(request) ? 200 : authenticate(request.socket.remoteAddress, request.headers['x-password']);
-				if (auth !== 200) { json(auth, { error: auth === 429 ? 'Too many authentication attempts. Wait one minute.' : 'Password is invalid' }); return; }
+				const auth = guest || hasSession(request) ? 200 : await authenticate(clientIp, request.headers['x-password']);
+				if (auth !== 200) {
+					accessLog.record({ role: 'owner', event: auth === 429 ? 'login-blocked' : 'login-failed', ip: clientIp, userAgent: clientUa, channel: 'session', detail: auth === 429 ? 'Rate limited' : 'Invalid password' });
+					json(auth, { error: auth === 429 ? 'Too many authentication attempts. Wait one minute.' : 'Password is invalid' }); return;
+				}
 				if (url.pathname === '/api/session' && request.method === 'POST') {
 					if (guest) { json(403, { error: 'Sign out before switching accounts' }); return; }
 					for (const [id, expires] of sessions) if (expires <= Date.now()) sessions.delete(id);
 					if (sessions.size >= 1000) sessions.delete(sessions.keys().next().value);
 					const id = randomBytes(32).toString('hex');
 					sessions.set(id, Date.now() + sessionSeconds * 1000);
+					accessLog.record({ role: 'owner', event: 'login-ok', ip: clientIp, userAgent: clientUa, channel: 'session', sessionTag: sessionTag(id) });
 					response.setHeader('Set-Cookie', sessionCookie(request, id, sessionSeconds));
 					json(200, { ok: true }); return;
 				}
-				if (url.pathname === '/api/guests' && !guest && request.method === 'GET') { json(200, { guests: server.closeSockets.guests().map(id => ({ id, connectedAt: guests.get(id)?.connectedAt })) }); return; }
-				if (url.pathname === '/api/guests' && !guest && request.method === 'DELETE') { const id = url.searchParams.get('id'); guests.delete(id); server.closeSockets.revokeSession(id); json(200, { ok: true }); return; }
+				if (url.pathname === '/api/guests') {
+					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
+					if (request.method === 'GET') {
+						json(200, { guests: server.closeSockets.guests().map(item => ({ id: item.id, connectedAt: guests.get(item.id)?.connectedAt ?? item.connectedAt, ip: item.ip, userAgent: item.userAgent, watchingStream: item.watchingStream })) });
+						return;
+					}
+					if (request.method === 'DELETE') {
+						if (url.searchParams.get('all') === '1') {
+							if (guests.size) {
+								guests.clear();
+								accessLog.record({ role: 'guest', event: 'revoked', ip: clientIp, userAgent: clientUa, channel: 'session', detail: 'Disconnected all guests' });
+							}
+							server.closeSockets.revokeAllGuests('Disconnected by owner');
+							json(200, { ok: true }); return;
+						}
+						const id = url.searchParams.get('id');
+						const info = guests.get(id);
+						guests.delete(id);
+						server.closeSockets.revokeSession(id, 'Disconnected by owner');
+						accessLog.record({ role: 'guest', event: 'revoked', ip: info?.ip || '', userAgent: info?.userAgent || '', channel: 'session', detail: 'Disconnected by owner', sessionTag: sessionTag(id) });
+						json(200, { ok: true }); return;
+					}
+				}
 				if (url.pathname.startsWith('/api/market/icons/') && request.method === 'GET') {
 					const match = /^\/api\/market\/icons\/([a-f0-9]{64})\.png$/.exec(url.pathname);
 					const bytes = match && market.icon(match[1]);
 					if (!bytes) { json(404, { error: 'Market icon not found' }); return; }
 					response.writeHead(200, { 'Content-Type': 'image/png' }); response.end(bytes); return;
 				}
-				const endpoints = { '/api/journal': ['GET', 'journal'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/configure': ['POST', 'sell-configure'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
+				const endpoints = { '/api/access': ['GET', 'access'], '/api/access/history': ['POST', 'access-history'], '/api/journal': ['GET', 'journal'], '/api/journal/history': ['POST', 'journal-history'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/connect': ['POST', 'connect'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/configure': ['POST', 'sell-configure'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
+				if (url.pathname === '/api/settings') endpoints['/api/settings'] = request.method === 'POST' ? ['POST', 'save-settings'] : ['GET', 'settings'];
 				if (url.pathname === '/api/touch-layouts') endpoints['/api/touch-layouts'] = request.method === 'POST' ? ['POST', 'save-touch-layout'] : ['GET', 'touch-layouts'];
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
 				if (url.pathname === '/api/sell/refresh') endpoints['/api/sell/refresh'] = ['POST', 'sell-refresh'];
@@ -267,7 +424,7 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 				if (url.pathname === '/api/market' && request.method === 'POST') endpoints['/api/market'] = ['POST', 'market-start'];
 				const endpoint = endpoints[url.pathname];
 				if (!endpoint) { json(404, { error: 'Unknown endpoint' }); return; }
-				if (guest && !['journal', 'state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'touch-layouts'].includes(endpoint[1])) { json(403, { error: 'Guest access is read-only' }); return; }
+				if (guest && !['journal', 'journal-history', 'state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'touch-layouts', 'settings'].includes(endpoint[1])) { json(403, { error: 'Guest access is read-only' }); return; }
 				if (request.method !== endpoint[0]) { json(405, { error: 'Method not allowed' }); return; }
 				let body;
 				if (request.method === 'POST') {
@@ -286,7 +443,8 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 				}
 				if (guest && endpoint[1] === 'auction-history' && body.operation !== 'list') { json(403, { error: 'Guest access is read-only' }); return; }
 				const result = await dispatch(endpoint[1], body);
-				json(result.status, guest && endpoint[1] === 'state' ? redactState(result.body) : result.body);
+				const responseBody = guest && endpoint[1] === 'state' ? redactState(result.body) : guest && endpoint[1] === 'settings' ? redactSettings(result.body) : result.body;
+				json(result.status, responseBody);
 				return;
 			}
 			if (dev && serverVite) { serverVite.middlewares(request, response); return; }
@@ -310,10 +468,12 @@ export function createGateway({ password, guestEnabled = false, guestPassword = 
 	server.sell = sell;
 	server.orders = orders;
 	server.market = market;
+	server.settings = settings;
+	server.accessLog = accessLog;
 	server.dispatch = dispatch;
-	server.closeSockets = attachSockets(server, { authenticate, hasSession, guestSession, redactState, sessionId, request: dispatch, channel: streams.channel, sell, orders, market, journal });
-	server.on('listening', () => { journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
-	server.on('close', () => { recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
+	server.closeSockets = attachSockets(server, { authenticate, hasSession, guestSession, redactState, redactSettings, sessionId, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, accessLog, onConnection: postBridgeMessage });
+	server.on('listening', () => { if (getPassword) void watchPassword(); journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
+	server.on('close', () => { clearTimeout(passwordWatch); recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
 	return server;
 }
 
@@ -325,7 +485,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 	const userDataDir = resolve(process.env.ENDERWIRE_USERDATA_DIR || config.userDataDir || (dev ? resolve(process.cwd(), '.temp/userdata') : resolve(dirname(configPath), 'userdata')));
 	const cacheDir = resolve(userDataDir, 'cache');
 	if (typeof config.host !== 'string' || config.host.length === 0 || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535
-		|| typeof config.password !== 'string' || config.password.length === 0 || typeof config.guestEnabled !== 'boolean'
+		|| typeof config.guestEnabled !== 'boolean'
 		|| typeof config.guestPassword !== 'string') throw new Error('Invalid config.json. Check host, port, password, and guest settings.');
 	async function configuration() {
 		if (Number.isInteger(config.bridgePort) && config.bridgePort >= 1024 && config.bridgePort <= 65535 && typeof config.bridgeToken === 'string' && config.bridgeToken.length >= 32) return { port: config.bridgePort, token: config.bridgeToken };
@@ -335,18 +495,36 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		}
 		throw new Error('Bridge config is missing. Load the EnderWire Fabric mod first.');
 	}
+	const bridgeConfig = await configuration();
+	async function bridgePassword() {
+		let lastError;
+		for (let attempt = 0; attempt < 40; attempt++) {
+			try {
+				const response = await fetch(`http://127.0.0.1:${bridgeConfig.port}/password`, { headers: { Authorization: `Bearer ${bridgeConfig.token}` }, signal: AbortSignal.timeout(4000) });
+				const body = await response.json();
+				if (response.ok && typeof body.password === 'string' && body.password.length > 0) return body.password;
+				lastError = new Error(body.error || 'Bridge password is unavailable.');
+			} catch (error) { lastError = error; }
+			await new Promise(resolve => setTimeout(resolve, 100));
+		}
+		throw lastError || new Error('Bridge password is unavailable.');
+	}
+	const password = await bridgePassword();
 	const server = createGateway({
-		password: config.password,
+		password,
+		getPassword: bridgePassword,
 		guestEnabled: config.guestEnabled,
 		guestPassword: config.guestPassword,
 		sessionPath: resolve(userDataDir, 'sessions.json'),
 		sellPreferences: createSellPreferences(resolve(userDataDir, 'sell-preferences.json')),
 		orderPreferences: createSellPreferences(resolve(userDataDir, 'order-preferences.json')),
 		touchLayoutPreferences: createSellPreferences(resolve(userDataDir, 'touch-layouts.json')),
+		settingsPreferences: createSellPreferences(resolve(userDataDir, 'settings.json')),
 		auctionHistoryPreferences: createSellPreferences(resolve(userDataDir, 'auction-history.json')),
 		marketStore: createMarketStore(resolve(userDataDir, 'market'), resolve(cacheDir, 'market-icons')),
 		recordMarket: true,
 		journal: createJournal(resolve(userDataDir, 'logs')),
+		accessLog: createAccessLog(resolve(userDataDir, 'logs', 'connections.jsonl')),
 		dev,
 		async bridge(path, method, body) {
 			const config = await configuration();

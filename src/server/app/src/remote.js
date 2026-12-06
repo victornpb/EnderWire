@@ -8,7 +8,7 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 	const subscribers = new Set();
 	async function request(path, body, signal) {
 		if (live) return live.request(path, body, signal);
-		const endpoint = path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-configure' ? 'sell/configure' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : path === 'sell-refresh' ? 'sell/refresh' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
+		const endpoint = path === 'access-history' ? 'access/history' : path === 'save-settings' ? 'settings' : path === 'journal-history' ? 'journal/history' : path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-configure' ? 'sell/configure' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : path === 'sell-refresh' ? 'sell/refresh' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
 		return requestHttp(endpoint, body, signal);
 	}
 	async function requestHttp(endpoint, body, signal) {
@@ -29,9 +29,9 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		return { id: createRequestId(), session: state.session, controlEpoch: state.controlEpoch, revision: state.revision };
 	}
 	const remote = {
-		async connect({ onState = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onStatus = () => {} } = {}) {
+		async connect({ onState = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onStatus = () => {} } = {}) {
 			live?.close();
-			live = createLiveTransport({ baseUrl, password, onJournal, onSell, onOrders, onMarket, onState(state) { onState(state); for (const listener of subscribers) listener(state); }, onStatus(online, error) { onStatus(online, error); if (!online) for (const listener of subscribers) listener(null); } });
+			live = createLiveTransport({ baseUrl, password, onAccess, onSettings, onJournal, onSell, onOrders, onMarket, onState(state) { onState(state); for (const listener of subscribers) listener(state); }, onStatus(online, error) { onStatus(online, error); if (!online) for (const listener of subscribers) listener(null); } });
 			try { return await live.ready; }
 			catch (error) { live.close(); live = undefined; throw error; }
 		},
@@ -43,6 +43,7 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		saveTouchLayout: (device, orientation, layout) => requestHttp('touch-layouts', { device, orientation, layout }),
 		enable: (state, signal) => request('enable', guard(state), signal),
 		stop: () => request('stop', {}),
+		connectServer: (address, signal) => request('connect', { address }, signal),
 		startSell: (config, signal) => request('sell-start', { ...config, id: createRequestId() }, signal),
 		configureSell: config => request('sell-configure', config),
 		refreshSellAuction: config => request('sell-refresh', config),
@@ -54,6 +55,10 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		marketStatus: signal => request('market-status', undefined, signal),
 		marketCatalog: (filters, signal) => request('market-catalog', filters, signal),
 		auctionHistory: (operation, signal) => request('auction-history', operation, signal),
+		journalHistory: (params, signal) => request('journal-history', params, signal),
+		accessHistory: (params, signal) => request('access-history', params, signal),
+		settings: signal => request('settings', undefined, signal),
+		saveSettings: (patch, signal) => request('save-settings', patch, signal),
 		marketHistory: (filters, signal) => request('market-history', filters, signal),
 		orderStatus: signal => request('orders-status', undefined, signal),
 		sellStatus: signal => request('sell-status', undefined, signal),

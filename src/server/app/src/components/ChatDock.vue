@@ -3,7 +3,7 @@
 		<div class="dock-resize" role="separator" tabindex="0" aria-label="Resize chat" :aria-orientation="orientation" :aria-valuenow="size" aria-valuemin="10" aria-valuemax="60" @pointerdown="beginResize" @pointermove="resize" @pointerup="endResize" @pointercancel="endResize" @lostpointercapture="endResize" @keydown.stop="resizeKey"></div>
 		<header class="dock-heading"><strong>Chat</strong><button v-if="canPip" class="dock-pip-btn" :class="{ active: pip }" type="button" aria-label="Toggle picture-in-picture" :aria-pressed="pip" :title="pip ? 'Hide picture-in-picture' : 'Show picture-in-picture'" @click="$emit('toggle-pip')"><UiIcon name="pip" /><span>PiP</span></button><label class="sr-only" for="chat-position">Chat position</label><select id="chat-position" class="dock-select" :value="dock.position" title="Portrait windows always dock chat at the bottom." @change="$emit('change', 'position', $event.target.value)"><option value="auto">Auto</option><option value="bottom">Bottom</option><option value="right">Right</option></select><ChatFilters :filters="filters" :prefer-top="position === 'bottom'" @filter="(...args) => $emit('filter', ...args)" /><button class="dock-icon-btn" type="button" aria-label="Open full chat" title="Open full chat" @click="$emit('full')"><UiIcon name="expand-screen" /></button><button class="dock-icon-btn dock-collapse-btn" type="button" aria-label="Collapse chat" title="Collapse chat" @click="$emit('change', 'collapsed', true)"><UiIcon name="collapse" /></button></header>
 		<div class="dock-content">
-			<ChatLog :messages="messages" :filters="filters" compact />
+			<ChatLog :messages="messages" :filters="filters" :has-more="hasMore" :loading-more="loadingMore" compact @load-more="$emit('load-more')" />
 			<form class="composer dock-composer" @submit.prevent="$emit('send')">
 				<div v-if="mobile && focused" class="chat-history-bar" role="group" aria-label="Command history">
 					<button type="button" class="history-btn" aria-label="Previous command" title="Previous command" :disabled="!canHistoryUp" @pointerdown.prevent @mousedown.prevent @click="stepHistory(-1)"><UiIcon name="collapse" /></button>
@@ -23,8 +23,8 @@ import { computed, reactive, ref, useTemplateRef } from 'vue';
 import ChatLog from './ChatLog.vue';
 import ChatFilters from './ChatFilters.vue';
 import UiIcon from './UiIcon.vue';
-const props = defineProps({ position: { type: String, required: true }, dock: { type: Object, required: true }, messages: { type: Array, required: true }, filters: { type: Object, required: true }, message: { type: String, required: true }, enabled: Boolean, canSend: Boolean, canPip: Boolean, pip: Boolean, mobile: Boolean, canHistoryUp: Boolean, canHistoryDown: Boolean });
-const emit = defineEmits(['change', 'resize', 'save', 'full', 'filter', 'message', 'send', 'toggle-pip', 'history']);
+const props = defineProps({ position: { type: String, required: true }, dock: { type: Object, required: true }, messages: { type: Array, required: true }, filters: { type: Object, required: true }, message: { type: String, required: true }, enabled: Boolean, canSend: Boolean, canPip: Boolean, pip: Boolean, mobile: Boolean, canHistoryUp: Boolean, canHistoryDown: Boolean, hasMore: Boolean, loadingMore: Boolean });
+const emit = defineEmits(['change', 'resize', 'save', 'full', 'filter', 'message', 'send', 'toggle-pip', 'history', 'load-more']);
 const messageInput = useTemplateRef('message-input');
 const focused = ref(false);
 const drag = reactive({ pointer: null });

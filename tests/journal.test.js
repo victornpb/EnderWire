@@ -117,3 +117,58 @@ test('chat colour runs survive file logging and restart without changing plain t
 	restored.chat(state);
 	assert.equal(restored.snapshot().entries.length, 1);
 });
+
+test('journal history paginates backward across large chunked files and through the gateway RPC', async t => {
+	const directory = temporary(t);
+	const journal = createJournal(directory);
+	const state = fixture(); state.chat = [];
+	const pad = 'x'.repeat(240);
+	for (let id = 1; id <= 520; id++) {
+		state.chat = [{ id, time: 1700000000000 + id * 1000, kind: 'chat', text: `History #${id} ${pad}` }];
+		journal.chat(state);
+		if (id % 50 === 0) journal.event(`Checkpoint ${id}`);
+	}
+
+	const snap = journal.snapshot();
+	assert.equal(snap.entries.length, 200);
+	assert.equal(snap.hasMore, true);
+
+	// Walk backward page by page all the way to id 1.
+	let cursor = snap.entries[0].id;
+	const collected = [...snap.entries];
+	let pages = 0;
+	while (true) {
+		const page = journal.history({ beforeId: cursor, limit: 100, streams: ['chat', 'event'] });
+		pages++;
+		assert.ok(page.entries.length > 0);
+		assert.ok(page.entries.every(entry => entry.id < cursor));
+		for (let i = 1; i < page.entries.length; i++) assert.ok(page.entries[i].id > page.entries[i - 1].id);
+		collected.unshift(...page.entries);
+		cursor = page.entries[0].id;
+		if (!page.hasMore) break;
+	}
+	assert.ok(pages >= 3);
+	assert.equal(collected[0].id, 1);
+	assert.equal(collected.length, 520 + 10);
+
+	// Stream filtering returns only requested stream.
+	const onlyEvents = journal.history({ beforeId: snap.entries[0].id, limit: 50, streams: ['event'] });
+	assert.ok(onlyEvents.entries.length > 0);
+	assert.ok(onlyEvents.entries.every(entry => entry.stream === 'event'));
+
+	// End-to-end WebSocket RPC via createRemote.journalHistory.
+	const server = createGateway({ password: 'foobar', journal,
+		async bridge() { return { status: 200, body: { ok: true } }; },
+		async stream(path, onData, signal) { onData(state); await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true })); }
+	});
+	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+	t.after(() => new Promise(resolve => { server.closeSockets(); server.closeAllConnections(); server.close(resolve); }));
+	const baseUrl = `http://127.0.0.1:${server.address().port}`;
+	const remote = createRemote({ baseUrl, password: 'foobar' });
+	t.after(() => remote.close());
+	await remote.connect({});
+	const rpcPage = await remote.journalHistory({ beforeId: snap.entries[0].id, limit: 50, streams: ['chat'] });
+	assert.equal(rpcPage.entries.length, 50);
+	assert.equal(rpcPage.hasMore, true);
+	assert.ok(rpcPage.entries.every(entry => entry.stream === 'chat' && entry.id < snap.entries[0].id));
+});

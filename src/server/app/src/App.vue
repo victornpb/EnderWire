@@ -143,7 +143,7 @@
 						<span class="menu-item-label">Chat panel</span>
 						<span class="menu-item-state">{{ dockExpanded || ui.tab === 'chat' ? 'On' : 'Off' }}</span>
 					</button>
-					<button v-if="ui.state.protocolVersion >= 6" class="menu-item pip-trigger" type="button" aria-label="Picture-in-picture" :aria-pressed="ui.pip" @click="togglePip" data-local-keys>
+					<button v-if="ui.state.protocolVersion >= 6 && canWatchStream" class="menu-item pip-trigger" type="button" aria-label="Picture-in-picture" :aria-pressed="ui.pip" @click="togglePip" data-local-keys>
 						<UiIcon name="pip" />
 						<span class="menu-item-label">Picture-in-picture</span>
 						<span class="menu-item-state">{{ ui.pip ? 'On' : 'Off' }}</span>
@@ -153,6 +153,7 @@
 					<button v-if="!ui.guest" class="menu-item" type="button" @click="openGuests">
 						<UiIcon name="users" />
 						<span class="menu-item-label">Guests</span>
+						<span v-if="activeGuestCount" class="menu-item-state">{{ activeGuestCount }} online</span>
 					</button>
 					<button class="menu-item danger-item" type="button" @click="disconnect">
 						<UiIcon name="lock" />
@@ -182,7 +183,7 @@
 		<div v-if="ui.notice" class="message-bar" role="status"><span>{{ ui.notice }}</span><button class="text-button" @click="ui.notice = ''">Dismiss</button></div>
 		<div class="workspace" :class="{ 'with-sidebar': hasSidebar, 'board-workspace': boardView }">
 			<section class="main-view" :class="{ 'interaction-blocked': boardView && ui.mode !== 'inspect' && interactionBlock }" :data-tap-mode="boardView ? ui.mode : null">
-				<ControlView v-if="ui.tab === 'control' || pipActive" ref="world-controls" :active="ui.tab === 'control'" :compact="compactControl" :orientation="ui.viewport.width > ui.viewport.height ? 'landscape' : 'portrait'" :pip="pipActive" :pip-docked="pipDocked" :can-dock-pip="dockExpanded" @toggle-pip-dock="setPipFloating(!ui.pipFloating)" @open-streaming="openControlFromPip" @close-pip="setPip(false)" :remote="ui.remote" :state="ui.state" :guest="ui.guest" :offline="ui.offline" :busy="ui.busy" :active-task="activeTask" :enabled="canHoldInput" @stop="stop" @enable="enable" @resume-game="act('resume-game')" @error="ui.error = $event" @hotbar="selectHotbar" />
+				<ControlView v-if="canWatchStream && (ui.tab === 'control' || pipActive)" ref="world-controls" :active="ui.tab === 'control'" :compact="compactControl" :orientation="ui.viewport.width > ui.viewport.height ? 'landscape' : 'portrait'" :pip="pipActive" :pip-docked="pipDocked" :can-dock-pip="dockExpanded" @toggle-pip-dock="setPipFloating(!ui.pipFloating)" @open-streaming="openControlFromPip" @close-pip="setPip(false)" :remote="ui.remote" :state="ui.state" :guest="ui.guest" :offline="ui.offline" :busy="ui.busy" :active-task="activeTask" :enabled="canHoldInput" @stop="stop" @enable="enable" @resume-game="act('resume-game')" @error="ui.error = $event" @hotbar="selectHotbar" />
 				<template v-if="ui.tab === 'donutsmp' && onDonutSmp">
 					<div class="subnav-bar">
 						<nav aria-label="DonutSMP views">
@@ -234,11 +235,11 @@
 					<header class="chat-view-header">
 						<div class="chat-view-title">
 							<h1>Live chat</h1>
-							<span class="chat-view-meta">Latest 200 entries</span>
+							<span class="chat-view-meta">{{ ui.journal.entries.length }} entries</span>
 						</div>
 						<ChatFilters :filters="ui.chatFilters" @filter="setChatFilter" />
 					</header>
-					<ChatLog :messages="ui.journal.entries" :filters="ui.chatFilters" />
+					<ChatLog :messages="ui.journal.entries" :filters="ui.chatFilters" :has-more="ui.journal.hasMore" :loading-more="ui.journal.loadingOlder" @load-more="loadOlderJournal" />
 					<form class="composer chat-page-composer" @submit.prevent="sendMessage">
 						<div v-if="isMobileLayout && ui.chatInputFocused" class="chat-history-bar" role="group" aria-label="Command history">
 							<button type="button" class="history-btn" aria-label="Previous command" title="Previous command" :disabled="!canChatHistoryUp" @pointerdown.prevent @mousedown.prevent @click="stepChatHistory(-1, chatPageInput)"><UiIcon name="collapse" /></button>
@@ -335,21 +336,23 @@
 					<div class="cp-card">
 						<div class="cp-card-header">
 							<h2>Features</h2>
+							<span class="cp-card-meta">Global</span>
 						</div>
 						<div class="cp-card-body cp-settings-list">
 							<label class="cp-setting-row cp-toggle-row" for="cp-auto-sell-enabled">
 								<span class="cp-setting-info">
 									<span class="cp-setting-title">Enable Auto Sell tab</span>
-									<span class="cp-setting-desc">Show the DonutSMP Auto Sell tab for automated auction listing.</span>
+									<span class="cp-setting-desc">Show the DonutSMP Auto Sell tab for automated auction listing across all devices.</span>
 								</span>
 								<span class="cp-switch-wrap">
-									<input id="cp-auto-sell-enabled" class="cp-toggle-input" type="checkbox" :checked="ui.autoSellEnabled" @change="setAutoSellEnabled($event.target.checked)">
+									<input id="cp-auto-sell-enabled" class="cp-toggle-input" type="checkbox" :checked="ui.autoSellEnabled" :disabled="ui.guest" @change="setAutoSellEnabled($event.target.checked)">
 									<span class="cp-switch" aria-hidden="true"></span>
 								</span>
 							</label>
 							<p class="cp-warning" role="note"><strong>Use at your own risk:</strong> Auto Sell is technically against DonutSMP rules and can get your account banned. Although it only automates routine actions you can do manually in-game as a minor convenience and quality-of-life feature rather than providing a significant advantage, enabling it is entirely at your own risk.</p>
 						</div>
 					</div>
+					<GuestAccessPanel v-if="!ui.guest" :settings="ui.globalSettings" :access="ui.access" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @load-more="loadOlderAccess" />
 					<SellTimingSettings :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
 					<div class="cp-card">
 						<div class="cp-card-header">
@@ -408,10 +411,10 @@
 		</div>
 		</div>
 		<div class="chat-dock" :class="{ 'with-pip': pipDocked }">
-			<ChatDock v-if="dockExpanded" ref="chat-dock" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canTypeChat" :can-send="canAct" :can-pip="ui.state.protocolVersion >= 6 && ui.tab !== 'control'" :pip="ui.pip" :mobile="isMobileLayout" :can-history-up="canChatHistoryUp" :can-history-down="canChatHistoryDown" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="setChatMessage" @history="stepChatHistory" @send="sendMessage" @toggle-pip="togglePip" />
+			<ChatDock v-if="dockExpanded" ref="chat-dock" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canTypeChat" :can-send="canAct" :can-pip="ui.state.protocolVersion >= 6 && ui.tab !== 'control' && canWatchStream" :pip="ui.pip" :mobile="isMobileLayout" :can-history-up="canChatHistoryUp" :can-history-down="canChatHistoryDown" :has-more="ui.journal.hasMore" :loading-more="ui.journal.loadingOlder" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="setChatMessage" @history="stepChatHistory" @load-more="loadOlderJournal" @send="sendMessage" @toggle-pip="togglePip" />
 			<div v-show="pipDocked" id="pip-dock" class="pip-dock"></div>
 		</div>
-		<div v-if="ui.tab !== 'chat' && !compactControl && !dockExpanded && ui.chatFilters.chat" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in ui.chatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>
+		<div v-if="ui.tab !== 'chat' && !compactControl && !dockExpanded && ui.chatFilters.chat && visibleChatOverlay.length" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in visibleChatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>
 		<PlayerHud v-if="ui.state.player && ui.state.protocolVersion >= 7 && !ui.dock.hudCollapsed" :player="ui.state.player" :items="hotbar" :icons="icons" :offhand="offhand" :enabled="canHoldInput && ui.state.screen?.gameplay === true" :status-mode="hudStatusMode" @select="selectHotbar" @collapse="editDock('hudCollapsed', true)" />
 		<Teleport to="body"><div v-if="boardView && ui.mode === 'interact' && ui.state.screen?.carried.count" class="carried-cursor" :style="{ left: ui.pointerX + 'px', top: ui.pointerY + 'px' }"><img v-if="icons[ui.state.screen.carried.iconKey]" :src="icons[ui.state.screen.carried.iconKey]" alt=""><span>{{ ui.state.screen.carried.count }}</span></div></Teleport>
 		<dialog ref="buy-confirm-dialog" class="buy-confirm-dialog" aria-labelledby="buy-confirm-title" @cancel.prevent="cancelBuyConfirm">
@@ -465,6 +468,7 @@ import MarketView from './components/MarketView.vue';
 import OrdersView from './components/OrdersView.vue';
 import SellView from './components/SellView.vue';
 import SellTimingSettings from './components/SellTimingSettings.vue';
+import GuestAccessPanel from './components/GuestAccessPanel.vue';
 import { marketPeriods, marketPeriodBounds } from '../../shared/market-period.js';
 import { defaultSellTiming, restoreSellTiming } from '../../shared/sell-timing.js';
 import { defaultSellRunLimit } from '../../shared/sell-run-limit.js';
@@ -492,13 +496,11 @@ const pipDockKey = `${__APP_SLUG_NAME__}:pip-floating`;
 const autoSwitchContainerKey = `${__APP_SLUG_NAME__}:auto-switch-container`;
 const autoSwitchAuctionBuyKey = `${__APP_SLUG_NAME__}:auto-switch-auction-buy`;
 const buyConfirmModeKey = `${__APP_SLUG_NAME__}:buy-confirm-mode`;
-const autoSellEnabledKey = `${__APP_SLUG_NAME__}:auto-sell-enabled`;
 let savedPipState = !mobileLaunch;
 let savedPipFloating = false;
 let savedAutoSwitchContainer = true;
 let savedAutoSwitchAuctionBuy = false;
 let savedBuyConfirmMode = 'inventory';
-let savedAutoSellEnabled = false;
 try {
 	const saved = localStorage.getItem(pipStateKey);
 	if (saved === 'true' || saved === 'false') savedPipState = saved === 'true';
@@ -507,8 +509,7 @@ try { savedPipFloating = localStorage.getItem(pipDockKey) === 'true'; } catch { 
 try { if (localStorage.getItem(autoSwitchContainerKey) === 'false') savedAutoSwitchContainer = false; } catch { }
 try { savedAutoSwitchAuctionBuy = localStorage.getItem(autoSwitchAuctionBuyKey) === 'true'; } catch { }
 try { if (localStorage.getItem(buyConfirmModeKey) === 'dialog') savedBuyConfirmMode = 'dialog'; } catch { }
-try { savedAutoSellEnabled = localStorage.getItem(autoSellEnabledKey) === 'true'; } catch { }
-const ui = reactive({ password: '', showPassword: false, guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: savedAutoSellEnabled, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+const ui = reactive({ password: '', showPassword: false, guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true }, settingsSaving: false, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -568,7 +569,9 @@ function toggleLandscapeFullscreen() {
 	}
 }
 const onDonutSmp = computed(() => !ui.offline && isDonutSmp(ui.state));
-const remoteTabs = computed(() => tabs.filter(tab => tab.id !== 'donutsmp' || onDonutSmp.value));
+const canWatchStream = computed(() => !ui.guest || ui.globalSettings.guestStreamEnabled);
+const activeGuestCount = computed(() => (ui.access.active || []).filter(item => item.role === 'guest').length);
+const remoteTabs = computed(() => tabs.filter(tab => (tab.id !== 'donutsmp' || onDonutSmp.value) && (tab.id !== 'control' || canWatchStream.value)));
 const isMobileLayout = computed(() => touchDevice || ui.viewport.width <= 760);
 const autoSellAvailable = computed(() => ui.autoSellEnabled || Boolean(ui.sell?.running));
 const visibleDonutTabs = computed(() => donutTabs.filter(tab => tab.id !== 'sell' || autoSellAvailable.value));
@@ -583,7 +586,7 @@ watch(landscapeControl, active => {
 const compactControl = computed(() => ui.tab === 'control' && (ui.viewport.width <= 760 || touchDevice));
 const hudStatusMode = computed(() => landscapeControl.value && ui.dock.statusMode === 'normal' ? 'compact' : ui.dock.statusMode);
 const dockExpanded = computed(() => compactControl.value ? ui.controlChatOpen : !ui.dock.collapsed && ui.tab !== 'chat');
-const pipActive = computed(() => ui.pip && ui.state.protocolVersion >= 6 && ui.tab !== 'control');
+const pipActive = computed(() => ui.pip && canWatchStream.value && ui.state.protocolVersion >= 6 && ui.tab !== 'control');
 const pipDocked = computed(() => pipActive.value && dockExpanded.value && !ui.pipFloating);
 function togglePip() {
 	setPip(!ui.pip);
@@ -608,13 +611,73 @@ function setBuyConfirmMode(mode) {
 	ui.buyConfirmMode = mode === 'dialog' ? 'dialog' : 'inventory';
 	try { localStorage.setItem(buyConfirmModeKey, ui.buyConfirmMode); } catch { }
 }
-function setAutoSellEnabled(enabled) {
-	ui.autoSellEnabled = Boolean(enabled);
-	try { localStorage.setItem(autoSellEnabledKey, String(ui.autoSellEnabled)); } catch { }
+function applySettings(value) {
+	if (!value || typeof value !== 'object') return;
+	if (Object.hasOwn(value, 'autoSellEnabled')) ui.autoSellEnabled = value.autoSellEnabled === true;
+	if (Object.hasOwn(value, 'guestEnabled')) ui.globalSettings.guestEnabled = value.guestEnabled === true;
+	if (Object.hasOwn(value, 'guestStreamEnabled')) ui.globalSettings.guestStreamEnabled = value.guestStreamEnabled !== false;
+	if (Object.hasOwn(value, 'guestPassword')) ui.globalSettings.guestPassword = typeof value.guestPassword === 'string' ? value.guestPassword : '';
 	if (!autoSellAvailable.value && ui.donutTab === 'sell') {
 		if (ui.tab === 'donutsmp') openDonutTab('buy', true);
 		else ui.donutTab = 'buy';
 	}
+	if (!canWatchStream.value && ui.tab === 'control') {
+		changeTab('inventory', { automatic: true });
+	}
+}
+function applyAccess(value) {
+	if (!value || typeof value !== 'object') return;
+	ui.access.active = Array.isArray(value.active) ? value.active : [];
+	const incoming = Array.isArray(value.entries) ? value.entries : [];
+	if (!ui.access.olderLoaded || !ui.access.entries.length || !incoming.length) {
+		ui.access.entries = incoming;
+		ui.access.hasMore = Boolean(value.hasMore);
+		return;
+	}
+	const firstIncomingId = incoming[0].id;
+	const older = ui.access.entries.filter(entry => entry.id < firstIncomingId);
+	ui.access.entries = [...older, ...incoming];
+}
+async function loadOlderAccess() {
+	if (ui.access.loadingOlder || !ui.access.hasMore || !ui.remote || ui.guest) return;
+	const oldestId = ui.access.entries[0]?.id;
+	if (!oldestId) { ui.access.hasMore = false; return; }
+	ui.access.loadingOlder = true;
+	try {
+		const page = await ui.remote.accessHistory({ beforeId: oldestId, limit: 100 });
+		const incoming = Array.isArray(page?.entries) ? page.entries : [];
+		if (incoming.length) {
+			const seenIds = new Set(ui.access.entries.map(entry => entry.id));
+			const uniqueOlder = incoming.filter(entry => !seenIds.has(entry.id));
+			if (uniqueOlder.length) {
+				ui.access.entries = [...uniqueOlder, ...ui.access.entries].sort((a, b) => a.id - b.id);
+				ui.access.olderLoaded = true;
+			}
+		}
+		ui.access.hasMore = Boolean(page?.hasMore);
+	} catch (error) {
+		ui.error = 'Could not load older connection history: ' + error.message;
+	} finally {
+		ui.access.loadingOlder = false;
+	}
+}
+async function saveGlobalSettings(patch) {
+	if (ui.guest || !ui.remote || !patch || typeof patch !== 'object') return;
+	const previous = { autoSellEnabled: ui.autoSellEnabled, ...ui.globalSettings };
+	ui.settingsSaving = true;
+	applySettings(patch);
+	try {
+		applySettings(await ui.remote.saveSettings(patch));
+		if (Object.hasOwn(patch, 'guestPassword')) ui.notice = patch.guestPassword ? 'Guest password updated.' : 'Guest password cleared.';
+	} catch (error) {
+		applySettings(previous);
+		ui.error = `Could not save global setting: ${error.message}`;
+	} finally {
+		ui.settingsSaving = false;
+	}
+}
+async function setAutoSellEnabled(enabled) {
+	await saveGlobalSettings({ autoSellEnabled: Boolean(enabled) });
 }
 function viewAuctionAsTable(always = false) {
 	if (always) setAutoSwitchAuctionBuy(true);
@@ -633,15 +696,13 @@ function resetAllPreferences() {
 		}
 	} catch { }
 	const isMobile = touchDevice || innerWidth <= 760;
-	ui.pip = !isMobile && !ui.guest;
+	ui.pip = !isMobile && canWatchStream.value;
 	ui.pipFloating = false;
 	ui.autoSwitchContainer = true;
 	ui.autoSwitchAuctionBuy = false;
 	ui.buyConfirmMode = 'inventory';
-	ui.autoSellEnabled = false;
-	if (!autoSellAvailable.value && ui.donutTab === 'sell') ui.donutTab = 'buy';
 	Object.assign(ui.dock, { position: 'auto', bottom: 20, right: 25, collapsed: isMobile, hudCollapsed: false, statusMode: 'compact' });
-	Object.assign(ui.chatFilters, { chat: true, event: true });
+	Object.assign(ui.chatFilters, { chat: true, event: true, text: '', mode: 'contains' });
 	Object.assign(ui.market.view, defaultMarketView());
 	hasMarketDraft = false;
 	worldControls.value?.resetPreferences?.();
@@ -683,11 +744,63 @@ function cycleHud() {
 const chatFiltersKey = `${__APP_SLUG_NAME__}:chat-filters`;
 try {
 	const saved = JSON.parse(localStorage.getItem(chatFiltersKey));
-	if (saved && typeof saved.chat === 'boolean' && typeof saved.event === 'boolean') Object.assign(ui.chatFilters, saved);
+	if (saved && typeof saved.chat === 'boolean' && typeof saved.event === 'boolean') {
+		ui.chatFilters.chat = saved.chat;
+		ui.chatFilters.event = saved.event;
+		if (typeof saved.text === 'string') ui.chatFilters.text = saved.text;
+		if (saved.mode === 'contains' || saved.mode === 'not-contains') ui.chatFilters.mode = saved.mode;
+	}
 } catch { }
-function setChatFilter(stream, visible) {
-	ui.chatFilters[stream] = visible;
+const visibleChatOverlay = computed(() => {
+	const query = String(ui.chatFilters.text || '').trim().toLowerCase();
+	if (!query) return ui.chatOverlay;
+	const exclude = ui.chatFilters.mode === 'not-contains';
+	return ui.chatOverlay.filter(message => {
+		const matched = String(message.text || '').toLowerCase().includes(query);
+		return exclude ? !matched : matched;
+	});
+});
+function setChatFilter(key, value) {
+	ui.chatFilters[key] = value;
+	if ((key === 'chat' || key === 'event') && value && ui.journal.entries.length > 0 && ui.journal.entries[0].id > 1) ui.journal.hasMore = true;
 	try { localStorage.setItem(chatFiltersKey, JSON.stringify(ui.chatFilters)); } catch { ui.error = 'Chat display filters could not be saved in this browser.'; }
+}
+function applyJournal(value) {
+	const incoming = Array.isArray(value?.entries) ? value.entries : [];
+	ui.journal.error = value?.error || '';
+	if (!ui.journal.olderLoaded || !ui.journal.entries.length || !incoming.length) {
+		ui.journal.entries = incoming;
+		ui.journal.hasMore = Boolean(value?.hasMore);
+		return;
+	}
+	const firstIncomingId = incoming[0].id;
+	const older = ui.journal.entries.filter(entry => entry.id < firstIncomingId);
+	ui.journal.entries = [...older, ...incoming];
+}
+async function loadOlderJournal() {
+	if (ui.journal.loadingOlder || !ui.journal.hasMore || !ui.remote) return;
+	const oldestId = ui.journal.entries[0]?.id;
+	if (!oldestId) { ui.journal.hasMore = false; return; }
+	const streams = ['chat', 'event'].filter(stream => ui.chatFilters[stream]);
+	if (!streams.length) return;
+	ui.journal.loadingOlder = true;
+	try {
+		const page = await ui.remote.journalHistory({ beforeId: oldestId, limit: 100, streams });
+		const incoming = Array.isArray(page?.entries) ? page.entries : [];
+		if (incoming.length) {
+			const seenIds = new Set(ui.journal.entries.map(entry => entry.id));
+			const uniqueOlder = incoming.filter(entry => !seenIds.has(entry.id));
+			if (uniqueOlder.length) {
+				ui.journal.entries = [...uniqueOlder, ...ui.journal.entries].sort((a, b) => a.id - b.id);
+				ui.journal.olderLoaded = true;
+			}
+		}
+		ui.journal.hasMore = Boolean(page?.hasMore);
+	} catch (error) {
+		ui.journal.error = 'Could not load older messages: ' + error.message;
+	} finally {
+		ui.journal.loadingOlder = false;
+	}
 }
 
 const seenMessages = new Set();
@@ -1074,6 +1187,10 @@ function readTabRoute() {
 function restoreTab() {
 	if (!ui.remote) return;
 	const route = readTabRoute();
+	if (route?.tab === 'control' && !canWatchStream.value) {
+		changeTab('inventory', { automatic: true });
+		return;
+	}
 	if (route?.tab === 'donutsmp' && !onDonutSmp.value) {
 		changeTab('inventory', { automatic: true });
 		return;
@@ -1093,6 +1210,7 @@ function restoreTab() {
 function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory = false } = {}) {
 	// The first game snapshot and job updates must leave explicit URLs available for restoration after login.
 	if (automatic && !ui.remote && readTabRoute()) return;
+	if (tab === 'control' && !canWatchStream.value) tab = 'inventory';
 	if (tab === 'donutsmp' && !onDonutSmp.value) tab = 'inventory';
 	if (tab === 'donutsmp' && donutTab === 'sell' && !autoSellAvailable.value) donutTab = 'buy';
 	if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab;
@@ -1380,9 +1498,9 @@ async function connect(restore = false) {
 			if (!response.ok) throw new Error((await response.json()).error);
 		}
 		if (restore) { const session = await (await fetch('/api/session')).json(); ui.guest = session.role === 'guest'; }
-		if (ui.guest) { ui.tab = 'inventory'; ui.mode = 'inspect'; setPip(false); }
+		if (ui.guest) { ui.tab = 'inventory'; ui.mode = 'inspect'; }
 		const remote = createRemote({});
-		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onJournal(value) { ui.journal = value; }, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
+		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onAccess: applyAccess, onSettings: applySettings, onJournal: applyJournal, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
 		ui.remote = markRaw(remote);
 		if (legacySellDraft && !ui.sell.directives?.length && ui.sell.version === 0) {
 			try {
@@ -1403,14 +1521,16 @@ async function connect(restore = false) {
 }
 async function openGuests() {
 	document.getElementById('app-menu')?.hidePopover?.();
-	await loadGuests();
-}
-async function loadGuests() {
-	try { const response = await fetch('/api/guests'); if (!response.ok) throw new Error('Could not load guests'); ui.guests = (await response.json()).guests; ui.showGuests = true; }
-	catch (error) { ui.error = error.message; }
+	changeTab('control-panel');
+	await nextTick();
+	document.getElementById('cp-guest-access')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 async function disconnectGuest(id) {
-	try { const response = await fetch('/api/guests?id=' + encodeURIComponent(id), { method: 'DELETE' }); if (!response.ok) throw new Error('Could not disconnect guest'); await loadGuests(); }
+	try { const response = await fetch('/api/guests?id=' + encodeURIComponent(id), { method: 'DELETE' }); if (!response.ok) throw new Error('Could not disconnect guest'); }
+	catch (error) { ui.error = error.message; }
+}
+async function disconnectAllGuests() {
+	try { const response = await fetch('/api/guests?all=1', { method: 'DELETE' }); if (!response.ok) throw new Error('Could not disconnect guests'); }
 	catch (error) { ui.error = error.message; }
 }
 async function enable() {
@@ -1498,7 +1618,7 @@ async function disconnect() {
 	try {
 		const response = await fetch('/api/session', { method: 'DELETE' });
 		if (!response.ok) throw new Error('Could not clear the saved session');
-		ui.remote.close(); ui.chatOverlay = []; chatSession = undefined; ui.remote = null; ui.state = {}; ui.selected = null; ui.notice = ''; ui.error = ''; ui.loginError = '';
+		ui.remote.close(); ui.chatOverlay = []; ui.autoSellEnabled = false; ui.globalSettings = { guestEnabled: false, guestPassword: '', guestStreamEnabled: true }; ui.access = { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false }; ui.journal = { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }; chatSession = undefined; ui.remote = null; ui.state = {}; ui.selected = null; ui.notice = ''; ui.error = ''; ui.loginError = '';
 	} catch (error) { ui.error = error.message; }
 }
 async function act(action, fields = {}) {
@@ -2053,6 +2173,12 @@ img { image-rendering: pixelated; }
 .cp-toggle-input:checked + .cp-switch::after {
 	transform: translateX(16px);
 	background: var(--accent);
+}
+.cp-toggle-input:disabled {
+	cursor: not-allowed;
+}
+.cp-toggle-input:disabled + .cp-switch {
+	opacity: .45;
 }
 .cp-toggle-input:focus-visible + .cp-switch {
 	outline: 2px solid var(--accent);

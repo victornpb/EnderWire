@@ -104,6 +104,11 @@ Open the address shown in game chat, usually `http://localhost:3000`. From anoth
 Useful commands:
 
 - `/enderwire status` checks the gateway.
+- `/enderwire version` shows the mod and bridge version.
+- `/enderwire connections` shows active owner and guest connections.
+- `/enderwire reload` rereads configuration and restarts the gateway.
+- `/enderwire disconnect` stops the bridge listener and disconnects gateway instances.
+- `/enderwire guest enable|disable|password <password>|clear` manages guest access.
 - `/enderwire host local` restricts access to the computer.
 - `/enderwire host lan` allows LAN access.
 - `/enderwire port <port>` changes the gateway port.

@@ -296,3 +296,36 @@ test('chat command history supports ArrowUp/ArrowDown on desktop and focused Up/
 	await fullHistory.getByRole('button', { name: 'Previous command', exact: true }).click();
 	await expect(fullInput).toHaveValue('/ah diamond');
 });
+
+test('scrolling to the top of chat fetches older history pages and preserves scroll position', async ({ page, request }) => {
+	const state = fixture();
+	state.enabled = true;
+	state.screen.interactive = false;
+	state.screen.gameplay = true;
+	state.chat = [];
+	const baseTime = Date.now() - 86_400_000;
+	for (let i = 1; i <= 260; i++) {
+		state.chat.push({ id: i, time: baseTime + i * 1000, kind: 'chat', text: `Older message #${i}` });
+	}
+	await request.post('/__fixture', { data: { state, full: false } });
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/chat');
+
+	const log = page.getByRole('log', { name: 'Minecraft chat', exact: true });
+	const oldestMessage = log.getByText('Older message #1', { exact: true });
+	await expect(log).toContainText('Older message #260');
+	await expect(oldestMessage).toHaveCount(0);
+	await expect(log.getByRole('button', { name: 'Load older messages', exact: true })).toBeVisible();
+
+	// Scroll to top -> automatically fetches older messages back to #1 and preserves scroll anchor.
+	await log.evaluate(el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+	await expect(oldestMessage).toHaveCount(1);
+	const scrollTopAfter = await log.evaluate(el => el.scrollTop);
+	expect(scrollTopAfter).toBeGreaterThan(50);
+
+	// Sending a new live message preserves the already-loaded older history.
+	state.chat.push({ id: 261, time: Date.now(), kind: 'chat', text: 'Brand new live message' });
+	await request.post('/__fixture', { data: { state } });
+	await expect(log).toContainText('Brand new live message');
+	await expect(oldestMessage).toHaveCount(1);
+});

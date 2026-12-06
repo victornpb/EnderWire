@@ -1,8 +1,10 @@
 <template>
 	<div class="chat-log-shell" :class="{ compact }">
 		<div ref="chat-log" class="chat-log" :class="{ compact }" role="log" aria-label="Minecraft chat" aria-live="polite" tabindex="0" @scroll="trackScroll">
+			<div v-if="loadingMore" class="chat-history-status" role="status">Loading older messages...</div>
+			<button v-else-if="hasMore && (filters.chat || filters.event)" class="chat-load-older" type="button" @click="requestLoadMore">Load older messages</button>
 			<p v-if="!filters.chat && !filters.event" class="chat-empty muted">Select a stream to show history.</p>
-			<p v-else-if="!visibleMessages.length" class="chat-empty muted">No entries in the selected streams.</p>
+			<p v-else-if="!visibleMessages.length" class="chat-empty muted">{{ hasTextFilter ? 'No matching entries.' : 'No entries in the selected streams.' }}</p>
 			<div v-for="message in visibleMessages" :key="message.id" class="message" :class="[message.kind, message.stream]">
 				<time>{{ time(message.time) }}</time>
 				<span class="message-body"><span v-if="message.stream === 'event'" class="source">Log</span><ChatMessage :message="message" /></span>
@@ -18,21 +20,48 @@
 import { computed, onBeforeUpdate, onMounted, onUnmounted, onUpdated, ref, useTemplateRef } from 'vue';
 import ChatMessage from './ChatMessage.vue';
 import UiIcon from './UiIcon.vue';
-const props = defineProps({ filters: { type: Object, required: true }, messages: { type: Array, required: true }, compact: Boolean });
-const visibleMessages = computed(() => props.messages.filter(message => props.filters[message.stream]));
+const props = defineProps({ filters: { type: Object, required: true }, messages: { type: Array, required: true }, compact: Boolean, hasMore: Boolean, loadingMore: Boolean });
+const emit = defineEmits(['load-more']);
+const hasTextFilter = computed(() => Boolean(String(props.filters.text || '').trim()));
+const visibleMessages = computed(() => {
+	const query = String(props.filters.text || '').trim().toLowerCase();
+	const exclude = props.filters.mode === 'not-contains';
+	return props.messages.filter(message => {
+		if (!props.filters[message.stream]) return false;
+		if (!query) return true;
+		const matched = String(message.text || '').toLowerCase().includes(query);
+		return exclude ? !matched : matched;
+	});
+});
 const log = useTemplateRef('chat-log');
 const showJump = ref(false);
 let following = true;
 let observer;
 let lastWidth = 0;
 let lastHeight = 0;
+let prevScrollHeight = 0;
+let prevScrollTop = 0;
+let lastRenderedFirstId;
 function syncJump() {
 	const element = log.value;
 	if (!element) return;
 	const distance = element.scrollHeight - (element.scrollTop + element.clientHeight);
 	showJump.value = !following && distance > 80;
 }
-function trackScroll() {
+function requestLoadMore() {
+	if (!props.hasMore || props.loadingMore) return;
+	following = false;
+	emit('load-more');
+}
+function maybeLoadMore() {
+	const element = log.value;
+	if (!element || !props.hasMore || props.loadingMore) return;
+	if (!props.filters.chat && !props.filters.event) return;
+	if (element.scrollHeight > element.clientHeight + 20 && element.scrollTop <= 80) {
+		emit('load-more');
+	}
+}
+function trackScroll(checkLoad = true) {
 	const element = log.value;
 	if (!element) return;
 	if (element.clientWidth !== lastWidth || element.clientHeight !== lastHeight) {
@@ -46,6 +75,7 @@ function trackScroll() {
 	}
 	following = element.scrollTop + element.clientHeight >= element.scrollHeight - 40;
 	syncJump();
+	if (checkLoad && !following) maybeLoadMore();
 }
 function jumpToLatest() {
 	const element = log.value;
@@ -57,6 +87,7 @@ function jumpToLatest() {
 onMounted(() => {
 	lastWidth = log.value.clientWidth;
 	lastHeight = log.value.clientHeight;
+	lastRenderedFirstId = visibleMessages.value[0]?.id;
 	log.value.scrollTop = log.value.scrollHeight;
 	observer = new ResizeObserver(() => {
 		const element = log.value;
@@ -72,17 +103,38 @@ onMounted(() => {
 	});
 	observer.observe(log.value);
 });
-onBeforeUpdate(trackScroll);
+onBeforeUpdate(() => {
+	const element = log.value;
+	if (element) {
+		prevScrollHeight = element.scrollHeight;
+		prevScrollTop = element.scrollTop;
+	}
+	trackScroll(false);
+});
 onUpdated(() => {
+	const element = log.value;
+	if (!element) return;
+	const nextFirstId = visibleMessages.value[0]?.id;
 	if (following) {
-		log.value.scrollTop = log.value.scrollHeight;
+		element.scrollTop = element.scrollHeight;
 		showJump.value = false;
+	} else if (lastRenderedFirstId !== undefined && nextFirstId !== undefined && nextFirstId < lastRenderedFirstId) {
+		const delta = element.scrollHeight - prevScrollHeight;
+		if (delta > 0) element.scrollTop = prevScrollTop + delta;
+		syncJump();
 	} else {
 		syncJump();
 	}
+	lastRenderedFirstId = nextFirstId;
 });
 onUnmounted(() => observer?.disconnect());
-function time(value) { return new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+function time(value) {
+	const d = new Date(value);
+	const now = new Date();
+	const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+	const clock = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+	return sameDay ? clock : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${clock}`;
+}
 </script>
 <style scoped>
 .chat-log-shell {
@@ -99,6 +151,7 @@ function time(value) { return new Date(value).toLocaleTimeString([], { hour: '2-
 	min-height: 0;
 	height: var(--chat-height);
 	overflow-y: auto;
+	overflow-anchor: none;
 	overscroll-behavior: contain;
 	overflow-wrap: anywhere;
 	display: flex;
@@ -122,6 +175,24 @@ function time(value) { return new Date(value).toLocaleTimeString([], { hour: '2-
 	padding: 16px 12px;
 	text-align: center;
 	font-size: 12px;
+}
+.chat-load-older,
+.chat-history-status {
+	align-self: center;
+	margin: 2px 0 6px;
+	padding: 2px 10px;
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	border-radius: 999px;
+	background: #1a1a1a;
+	color: var(--muted);
+	font-size: 10.5px;
+	line-height: 1.4;
+	flex: none;
+}
+.chat-load-older:hover {
+	background: #242424;
+	border-color: var(--muted);
+	color: var(--white);
 }
 .message {
 	padding: 2px 6px;

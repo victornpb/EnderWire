@@ -11,6 +11,15 @@
 				<span>Event logs</span>
 				<input class="chat-toggle" type="checkbox" :checked="filters.event" @change="$emit('filter', 'event', $event.target.checked)">
 			</label>
+			<div class="chat-filter-heading chat-filter-heading-sub" aria-hidden="true">Message text</div>
+			<div class="chat-mode-group" role="group" aria-label="Text filter mode">
+				<button type="button" class="chat-mode-btn" :class="{ active: textMode === 'contains' }" :aria-pressed="textMode === 'contains'" @click="$emit('filter', 'mode', 'contains')">Contains</button>
+				<button type="button" class="chat-mode-btn" :class="{ active: textMode === 'not-contains' }" :aria-pressed="textMode === 'not-contains'" @click="$emit('filter', 'mode', 'not-contains')">Not containing</button>
+			</div>
+			<div class="chat-text-wrap">
+				<input class="chat-text-input" type="text" :value="filters.text || ''" aria-label="Filter messages by text" placeholder="Filter text..." autocomplete="off" spellcheck="false" @input="$emit('filter', 'text', $event.target.value)">
+				<button v-if="filters.text" type="button" class="chat-text-clear" aria-label="Clear text filter" title="Clear text filter" @click="$emit('filter', 'text', '')"><UiIcon name="close" /></button>
+			</div>
 		</div>
 	</div>
 </template>
@@ -21,7 +30,8 @@ const props = defineProps({ filters: { type: Object, required: true }, preferTop
 defineEmits(['filter']);
 const menuId = useId();
 const anchorName = `--chat-filter-${menuId}`;
-const hasActiveFilter = computed(() => !props.filters.chat || !props.filters.event);
+const textMode = computed(() => props.filters.mode === 'not-contains' ? 'not-contains' : 'contains');
+const hasActiveFilter = computed(() => !props.filters.chat || !props.filters.event || Boolean(String(props.filters.text || '').trim()));
 </script>
 <style scoped>
 .chat-filter-trigger {
@@ -65,7 +75,7 @@ const hasActiveFilter = computed(() => !props.filters.chat || !props.filters.eve
 	display: block;
 	padding: 0;
 	margin: 0;
-	width: min(216px, calc(100vw - 16px));
+	width: min(244px, calc(100vw - 16px));
 	height: auto;
 	border: 1px solid var(--line);
 	border-radius: 4px;
@@ -150,5 +160,79 @@ const hasActiveFilter = computed(() => !props.filters.chat || !props.filters.eve
 .chat-toggle:checked::after {
 	left: 15px;
 	background: var(--accent);
+}
+.chat-filter-heading-sub {
+	margin-top: 2px;
+}
+.chat-mode-group {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 4px;
+}
+.chat-mode-btn {
+	min-height: 24px;
+	padding: 2px 6px;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #1c1c1c;
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 1.2;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.chat-mode-btn:hover {
+	color: var(--white);
+	border-color: color-mix(in srgb, var(--muted) 45%, var(--line));
+}
+.chat-mode-btn.active {
+	background: color-mix(in srgb, var(--accent) 15%, #1d1d12);
+	border-color: color-mix(in srgb, var(--accent-dim) 70%, transparent);
+	color: var(--accent);
+}
+.chat-text-wrap {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+.chat-text-input {
+	width: 100%;
+	min-width: 0;
+	min-height: 28px;
+	padding: 4px 26px 4px 8px;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+	border-radius: 3px;
+	background: #101010;
+	color: var(--text);
+	font-size: 12px;
+	line-height: 1.3;
+}
+.chat-text-input::placeholder {
+	color: color-mix(in srgb, var(--muted) 75%, transparent);
+}
+.chat-text-input:focus {
+	outline: none;
+	border-color: var(--accent-dim);
+}
+.chat-text-clear {
+	position: absolute;
+	right: 3px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	min-height: 20px;
+	padding: 0;
+	border: 0;
+	border-radius: 2px;
+	background: transparent;
+	color: var(--muted);
+	cursor: pointer;
+}
+.chat-text-clear :deep(svg) { width: 12px; height: 12px; }
+.chat-text-clear:hover {
+	color: var(--white);
+	background: var(--market-hover);
 }
 </style>

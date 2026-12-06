@@ -1,11 +1,34 @@
 import { WebSocketServer, WebSocket } from 'ws';
+import { createHash, randomBytes } from 'node:crypto';
 import { validatePreviewSettings } from '../shared/preview.js';
 import { createUpdates } from './socket-updates.js';
 
 const stateRefreshMs = 60_000;
 
-export function attachSockets(server, { authenticate, hasSession, guestSession, redactState, sessionId, request: dispatch, channel, sell, orders, market, journal }) {
+function sessionTag(id) {
+	if (!id) return '';
+	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
+}
+
+export function attachSockets(server, { authenticate, hasSession, guestSession, redactState, redactSettings, sessionId, request: dispatch, channel, sell, orders, market, journal, settings, accessLog, onConnection = () => {} }) {
 	const sockets = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
+	function syncStreamStatus() {
+		if (!accessLog) return;
+		const streamSessions = new Set();
+		const streamIps = new Set();
+		for (const client of sockets.clients) {
+			if (client.readyState === WebSocket.OPEN && client.authenticated && client.path === '/api/screenshots') {
+				if (client.sessionId) streamSessions.add(client.sessionId);
+				else if (client.ip) streamIps.add(client.ip);
+			}
+		}
+		for (const client of sockets.clients) {
+			if (client.readyState === WebSocket.OPEN && client.authenticated && client.path === '/api/control' && client.connId) {
+				const watching = client.sessionId ? streamSessions.has(client.sessionId) : streamIps.has(client.ip);
+				accessLog.updateActive(client.connId, { watchingStream: watching });
+			}
+		}
+	}
 	server.on('upgrade', (request, socket, head) => {
 		const path = new URL(request.url, 'http://localhost').pathname;
 		if (!['/api/control', '/api/screenshots'].includes(path)) { if (server.listenerCount('upgrade') === 1) socket.destroy(); return; }
@@ -20,8 +43,14 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 			let cookieAuthenticated = false;
 			let guest = false;
 			ws.sessionId = sessionId(request);
+			ws.path = path;
+			ws.ip = request.socket.remoteAddress || '';
+			ws.userAgent = request.headers['user-agent'] || '';
+			ws.connId = path === '/api/control' ? randomBytes(6).toString('hex') : '';
+			ws.authenticated = false;
+			ws.closeDetail = '';
 			let subscription;
-			let unsubscribeJournal; let unsubscribeSell; let unsubscribeOrders; let unsubscribeMarket;
+			let unsubscribeAccess; let unsubscribeSettings; let unsubscribeJournal; let unsubscribeSell; let unsubscribeOrders; let unsubscribeMarket;
 			let preview;
 			let nextFrame = 0;
 			let pending = 0;
@@ -63,6 +92,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 			function publish(type, value) {
 				const isState = type === 'state';
 				if (guest && isState) value = redactState(value);
+				if (guest && type === 'settings' && redactSettings) value = redactSettings(value);
 				const now = isState ? Date.now() : 0;
 				const full = isState && (stateOffline || stateRefreshDue(now));
 				const change = update(type, value, full);
@@ -86,16 +116,38 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 					guest = Boolean(guestSession(request));
 					ws.guest = guest;
 					cookieAuthenticated = guest || hasSession(request);
-					const status = cookieAuthenticated ? 200 : authenticate(request.socket.remoteAddress, message.password);
-					if (message.type !== 'auth' || status !== 200) { send({ type: 'error', error: status === 429 ? 'Too many authentication attempts' : 'Password is invalid' }); ws.close(4401, 'Authentication failed'); return; }
+					let status = cookieAuthenticated ? 200 : 503;
+					if (!cookieAuthenticated) {
+						try { status = await authenticate(request.socket.remoteAddress, message.password); }
+						catch { status = 503; }
+					}
+					if (message.type !== 'auth' || status !== 200) {
+						accessLog?.record({ role: guest ? 'guest' : 'owner', event: status === 429 ? 'login-blocked' : 'ws-failed', ip: ws.ip, userAgent: ws.userAgent, channel: path === '/api/screenshots' ? 'stream' : 'control', detail: status === 429 ? 'Rate limited' : 'Invalid password' });
+						send({ type: 'error', error: status === 429 ? 'Too many authentication attempts' : status === 503 ? 'Bridge unavailable' : 'Password is invalid' }); ws.close(4401, 'Authentication failed'); return;
+					}
 					if (path === '/api/screenshots') {
+						if (guest && settings && settings.snapshot().guestStreamEnabled === false) {
+							accessLog?.record({ role: 'guest', event: 'ws-failed', ip: ws.ip, userAgent: ws.userAgent, channel: 'stream', detail: 'Stream disabled for guests', sessionTag: sessionTag(ws.sessionId) });
+							send({ type: 'error', error: 'Stream viewing is disabled for guests' });
+							ws.close(4403, 'Stream viewing is disabled for guests');
+							return;
+						}
 						try { preview = validatePreviewSettings(message); }
 						catch (error) { ws.close(4400, error.message); return; }
 					}
-					authenticated = true; clearTimeout(timeout);
+					authenticated = true; ws.authenticated = true; clearTimeout(timeout);
 					if (path === '/api/control' && process.env.ENDERWIRE_MINECRAFT_NOTICES === '1') console.log('ENDERWIRE_BROWSER_CONNECTED');
 					send({ type: 'ready' });
-					if (path === '/api/control') { unsubscribeJournal = journal.subscribe(value => publish('journal', value)); unsubscribeSell = sell.subscribe(value => publish('sell', value)); unsubscribeOrders = orders.subscribe(value => publish('orders', value)); unsubscribeMarket = market.subscribe(value => publish('market', value)); }
+					if (path === '/api/control') {
+						onConnection(`${guest ? 'EnderWire: guest' : 'EnderWire: owner'} connected.`);
+						accessLog?.setActive(ws.connId, { role: guest ? 'guest' : 'owner', ip: ws.ip, userAgent: ws.userAgent, connectedAt: Date.now(), watchingStream: false, sessionId: guest ? ws.sessionId : '' });
+						accessLog?.record({ role: guest ? 'guest' : 'owner', event: 'connected', ip: ws.ip, userAgent: ws.userAgent, channel: 'control', sessionTag: sessionTag(ws.sessionId) });
+						syncStreamStatus();
+						if (!guest) unsubscribeAccess = accessLog?.subscribe(value => publish('access', value));
+						unsubscribeSettings = settings?.subscribe(value => publish('settings', value)); unsubscribeJournal = journal.subscribe(value => publish('journal', value)); unsubscribeSell = sell.subscribe(value => publish('sell', value)); unsubscribeOrders = orders.subscribe(value => publish('orders', value)); unsubscribeMarket = market.subscribe(value => publish('market', value));
+					} else {
+						syncStreamStatus();
+					}
 					subscription = channel(path === '/api/control' ? '/events' : '/frames').subscribe(value => {
 						if (!value) { stateOffline = true; send({ type: 'offline', error: 'Bridge disconnected. Make sure the mod is loaded and running in Minecraft, then run /enderwire status in chat.' }); return; }
 						if (path === '/api/control') publish('state', currentState(value));
@@ -106,17 +158,17 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 				if (cookieAuthenticated && !hasSession(request) && !guestSession(request)) { ws.close(4401, 'Session ended'); return; }
 				if (path === '/api/screenshots') {
 					if (message.type !== 'configure') { ws.close(4400, 'Expected preview settings'); return; }
-					let settings;
-					try { settings = validatePreviewSettings(message); }
+					let nextPreview;
+					try { nextPreview = validatePreviewSettings(message); }
 					catch (error) { ws.close(4400, error.message); return; }
-					if (settings.fps !== preview.fps) nextFrame = 0;
-					preview = settings;
-					try { await subscription.configure(settings); send({ type: 'configured', ...settings }); }
+					if (nextPreview.fps !== preview.fps) nextFrame = 0;
+					preview = nextPreview;
+					try { await subscription.configure(nextPreview); send({ type: 'configured', ...nextPreview }); }
 					catch { send({ type: 'error', error: 'Could not configure preview settings' }); }
 					return;
 				}
-				if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'enable', 'stop', 'sell-start', 'sell-configure', 'sell-resume', 'sell-toggle', 'sell-refresh', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
-				if (guest && !['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history'].includes(message.method)) { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
+				if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'connect', 'enable', 'stop', 'sell-start', 'sell-configure', 'sell-resume', 'sell-toggle', 'sell-refresh', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings', 'save-settings', 'access', 'access-history'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'settings', 'access'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
+				if (guest && !['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings'].includes(message.method)) { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
 				if (guest && message.method === 'auction-history' && message.body.operation !== 'list') { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
 				if (pending >= 32) { send({ type: 'response', id: message.id, status: 429, body: { error: 'Too many pending requests' } }); return; }
 				pending++;
@@ -147,17 +199,53 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 							delete body.state;
 						}
 					}
+					if (guest && message.method === 'settings' && redactSettings) body = redactSettings(body);
 					send({ type: 'response', id: message.id, status: result.status, body, stateUpdate });
 				} catch (error) { send({ type: 'response', id: message.id, status: error.status || 503, body: { error: error.publicMessage || 'Bridge unavailable. Load the mod and check minecraftDir in config.json when running from source.' } }); }
 				finally { pending--; }
 			});
-			ws.on('close', () => { if (authenticated && path === '/api/control' && process.env.ENDERWIRE_MINECRAFT_NOTICES === '1') console.log('ENDERWIRE_BROWSER_DISCONNECTED'); clearTimeout(timeout); clearInterval(heartbeat); subscription?.close(); unsubscribeJournal?.(); unsubscribeSell?.(); unsubscribeOrders?.(); unsubscribeMarket?.(); });
+			ws.on('close', () => {
+				if (authenticated && path === '/api/control' && process.env.ENDERWIRE_MINECRAFT_NOTICES === '1') console.log('ENDERWIRE_BROWSER_DISCONNECTED');
+				clearTimeout(timeout); clearInterval(heartbeat);
+				subscription?.close(); unsubscribeAccess?.(); unsubscribeSettings?.(); unsubscribeJournal?.(); unsubscribeSell?.(); unsubscribeOrders?.(); unsubscribeMarket?.();
+				if (authenticated && path === '/api/control') {
+					onConnection(`${guest ? 'EnderWire: guest' : 'EnderWire: owner'} disconnected.`);
+					accessLog?.setActive(ws.connId, null);
+					accessLog?.record({ role: guest ? 'guest' : 'owner', event: 'disconnected', ip: ws.ip, userAgent: ws.userAgent, channel: 'control', detail: ws.closeDetail || '', sessionTag: sessionTag(ws.sessionId) });
+				} else if (authenticated && path === '/api/screenshots') {
+					syncStreamStatus();
+				}
+			});
 		});
 	});
 	server.on('close', () => { for (const ws of sockets.clients) ws.terminate(); sockets.close(); });
 	function close() { for (const ws of sockets.clients) ws.terminate(); }
-	close.guests = () => [...new Set([...sockets.clients].filter(ws => ws.guest && ws.readyState === WebSocket.OPEN).map(ws => ws.sessionId))];
-	close.revokeSession = id => { if (id) for (const ws of sockets.clients) if (ws.sessionId === id) ws.close(4401, 'Session ended'); };
+	close.guests = () => {
+		const bySession = new Map();
+		for (const ws of sockets.clients) {
+			if (!ws.guest || !ws.authenticated || ws.readyState !== WebSocket.OPEN) continue;
+			const key = ws.sessionId || ws.connId;
+			const existing = bySession.get(key) || { id: ws.sessionId, connectedAt: Date.now(), ip: ws.ip, userAgent: ws.userAgent, watchingStream: false };
+			if (ws.path === '/api/screenshots') existing.watchingStream = true;
+			bySession.set(key, existing);
+		}
+		return [...bySession.values()];
+	};
+	close.revokeSession = (id, detail = 'Session ended') => {
+		if (!id) return;
+		for (const ws of sockets.clients) if (ws.sessionId === id) { ws.closeDetail = detail; ws.close(4401, detail); }
+	};
+	close.revokeAllGuests = (detail = 'Guest session ended') => {
+		for (const ws of sockets.clients) if (ws.guest) { ws.closeDetail = detail; ws.close(4401, detail); }
+	};
+	close.revokeGuestStreams = () => {
+		for (const ws of sockets.clients) {
+			if (ws.guest && ws.path === '/api/screenshots' && ws.readyState === WebSocket.OPEN) {
+				ws.send(JSON.stringify({ type: 'error', error: 'Stream viewing is disabled for guests' }));
+				ws.close(4403, 'Stream viewing is disabled for guests');
+			}
+		}
+	};
 	return close;
 }
 

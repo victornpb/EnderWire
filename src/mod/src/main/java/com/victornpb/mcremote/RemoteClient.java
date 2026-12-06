@@ -90,6 +90,7 @@ public final class RemoteClient implements ClientModInitializer {
 	private final MenuPointer menuPointer = new MenuPointer();
 	private long lastSnapshot;
 	private long messageId;
+	private volatile String connectingAddress = "";
 	private long stateSequence;
 	private String publishedState;
 	private String actionError = "";
@@ -192,27 +193,41 @@ public final class RemoteClient implements ClientModInitializer {
 		}
 	}
 
-	private void startHttp() throws IOException {
+	private synchronized void startHttp() throws IOException {
+		if (server != null) return;
 		server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 8);
 		workers = Executors.newVirtualThreadPerTaskExecutor();
 		server.setExecutor(workers);
 		server.createContext("/", this::handle);
 		server.start();
 		renderingClient = this;
-		gateway = new GatewayRuntime(branding.getProperty("__APP_VERSION__"), branding.getProperty("__APP_SLUG_NAME__"), port, token, logger);
-		gateway.initialize();
+		if (gateway == null) {
+			gateway = new GatewayRuntime(branding.getProperty("__APP_VERSION__"), branding.getProperty("__APP_SLUG_NAME__"), port, token, () -> {
+				try { startHttp(); }
+				catch (IOException error) { throw new IllegalStateException("Bridge could not restart", error); }
+			}, this::stopBridge, logger);
+			gateway.initialize();
+		}
+	}
+
+	private synchronized void stopBridge() {
+		if (server != null) { server.stop(0); server = null; }
+		if (workers != null) { workers.shutdownNow(); workers = null; }
+		if (stateStream != null) { stateStream.close(); stateStream = null; }
+		if (frameStream != null) { frameStream.close(); frameStream = null; }
+		enabled.set(false);
+		controlEpoch.incrementAndGet();
+		remoteInput.release(Minecraft.getInstance());
+		menuPointer.release(Minecraft.getInstance().gui.screen());
+		preview.close();
+		publishedState = null;
 	}
 
 	public void close() {
 		if (gateway != null) { gateway.close(); gateway = null; }
 		if (renderingClient == this) renderingClient = null;
-		enabled.set(false);
-		controlEpoch.incrementAndGet();
-		if (server != null) { server.stop(0); server = null; }
-		if (workers != null) workers.shutdownNow();
-		if (stateStream != null) { stateStream.close(); stateStream = null; }
+		stopBridge();
 		publishedState = null;
-		if (frameStream != null) { frameStream.close(); frameStream = null; }
 		connection = null;
 		level = null;
 		player = null;
@@ -301,6 +316,7 @@ public final class RemoteClient implements ClientModInitializer {
 
 	private void tick(Minecraft client) {
 		var screen = client.gui.screen();
+		if (!connectingAddress.isEmpty() && (screen == null || !screen.getClass().getName().endsWith("ConnectScreen"))) connectingAddress = "";
 		if (!enabled.get() || connection != client.getConnection() || level != client.level || player != client.player
 				|| client.gui.overlay() != null || menuPointer.expired()) menuPointer.release(screen);
 
@@ -383,6 +399,9 @@ public final class RemoteClient implements ClientModInitializer {
 		data.addProperty("paused", client.gui.screen() != null && client.gui.screen().isPauseScreen());
 		data.addProperty("worldPaused", client.isPaused());
 		data.addProperty("multiplayer", !client.hasSingleplayerServer());
+		boolean connecting = !connectingAddress.isEmpty() && client.gui.screen() != null && client.gui.screen().getClass().getName().endsWith("ConnectScreen");
+		data.addProperty("connecting", connecting);
+		if (connecting) data.addProperty("connectingAddress", connectingAddress);
 		var chat = new JsonArray();
 		messages.forEach(chat::add);
 		data.add("chat", chat);
@@ -561,6 +580,33 @@ public final class RemoteClient implements ClientModInitializer {
 				var data = JsonParser.parseString(snapshot).getAsJsonObject().getAsJsonObject("capabilities");
 				if (data == null) { reply(exchange, 503, failure("Client is initializing")); return; }
 				reply(exchange, 200, data); return;
+			}
+			if (path.equals("/password") && method.equals("GET")) {
+				String password = gateway == null ? "" : gateway.password();
+				if (password.isBlank()) { reply(exchange, 503, failure("Gateway password is unavailable")); return; }
+				var response = new JsonObject(); response.addProperty("password", password); reply(exchange, 200, response); return;
+			}
+			if (path.equals("/message") && method.equals("POST")) {
+				byte[] bytes = exchange.getRequestBody().readNBytes(257);
+				if (bytes.length > 256) throw new IllegalArgumentException("Message is too long");
+				var request = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+				String message = string(request, "text");
+				if (message.isBlank() || message.startsWith("/") || message.codePoints().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("Message must be nonempty, contain no commands, and contain no control characters");
+				Minecraft.getInstance().execute(() -> Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(Component.literal(message)));
+				reply(exchange, 202, success()); return;
+			}
+			if (path.equals("/connect") && method.equals("POST")) {
+				byte[] bytes = exchange.getRequestBody().readNBytes(257);
+				if (bytes.length > 256) throw new IllegalArgumentException("Server address is too long");
+				var request = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+				String address = string(request, "address");
+				if (address.isBlank() || address.length() > 255 || address.codePoints().anyMatch(codePoint -> Character.isISOControl(codePoint) || Character.isWhitespace(codePoint)) || address.contains("/")) throw new IllegalArgumentException("Invalid server address");
+				Minecraft.getInstance().execute(() -> {
+					try { connect(Minecraft.getInstance(), address); }
+					catch (Exception error) { connectingAddress = ""; logger.warn("Could not connect to server {}", address, error); }
+				});
+				connectingAddress = address;
+				reply(exchange, 202, success()); return;
 			}
 			if (path.equals("/state") && method.equals("GET")) {
 				var data = JsonParser.parseString(snapshot).getAsJsonObject();
@@ -880,6 +926,32 @@ public final class RemoteClient implements ClientModInitializer {
 			response.add("changes", changes);
 		}
 		return response;
+	}
+
+	private static void connect(Minecraft client, String address) throws Exception {
+		Class<?> addressType = Class.forName("net.minecraft.client.multiplayer.resolver.ServerAddress");
+		Object serverAddress = addressType.getMethod("parseString", String.class).invoke(null, address);
+		Class<?> dataType = Class.forName("net.minecraft.client.multiplayer.ServerData");
+		Object serverData = null;
+		for (var constructor : dataType.getConstructors()) {
+			var parameters = constructor.getParameterTypes();
+			if (parameters.length != 3 || parameters[0] != String.class || parameters[1] != String.class) continue;
+			Object type = parameters[2].isEnum() ? Enum.valueOf((Class) parameters[2], "OTHER") : false;
+			serverData = constructor.newInstance("EnderWire", address, type);
+			break;
+		}
+		if (serverData == null) throw new IllegalStateException("Minecraft server connection API is unavailable");
+		Class<?> connectType = Class.forName("net.minecraft.client.gui.screens.ConnectScreen");
+		for (var method : connectType.getMethods()) {
+			var parameters = method.getParameterTypes();
+			if (!method.getName().equals("startConnecting") || !java.lang.reflect.Modifier.isStatic(method.getModifiers()) || (parameters.length != 5 && parameters.length != 6)) continue;
+			Object[] arguments = new Object[parameters.length];
+			arguments[0] = client.gui.screen(); arguments[1] = client; arguments[2] = serverAddress; arguments[3] = serverData; arguments[4] = false;
+			if (parameters.length == 6) arguments[5] = null;
+			method.invoke(null, arguments);
+			return;
+		}
+		throw new IllegalStateException("Minecraft connection screen API is unavailable");
 	}
 
 	private static String string(JsonObject object, String key) {

@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { fixture } from '../fixture.js';
 
-test('main tabs and DonutSMP views restore from their URLs', async ({ page, request }) => {
-	await request.post('/__fixture', { data: { state: fixture() } });
+test('main tabs and DonutSMP views restore from their URLs', async ({ page, browser, request }) => {
+	await request.post('/__fixture', { data: { state: fixture(), settings: { autoSellEnabled: false } } });
 	await page.goto('/donutsmp/buy');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
@@ -46,6 +46,24 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, requ
 		await expect(page).toHaveURL(path);
 	}
 	await expect(page.getByRole('region', { name: 'Control Panel' }).getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+
+	// Global Auto Sell setting is active on a separate browser context with empty localStorage and syncs live.
+	const otherContext = await browser.newContext();
+	const otherPage = await otherContext.newPage();
+	try {
+		await otherPage.goto('/donutsmp/sell');
+		await otherPage.getByLabel('Password', { exact: true }).fill('foobar');
+		await otherPage.getByRole('button', { name: 'Connect to your client' }).click();
+		await expect(otherPage).toHaveURL('/donutsmp/sell');
+		await expect(otherPage.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button', { name: 'Auto Sell', exact: true })).toBeVisible();
+
+		// Disabling on the first browser live-hides Auto Sell on the second browser.
+		await page.getByLabel('Enable Auto Sell tab').uncheck();
+		await expect(otherPage).toHaveURL('/donutsmp/buy');
+		await expect(otherPage.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button', { name: 'Auto Sell', exact: true })).toHaveCount(0);
+	} finally {
+		await otherContext.close();
+	}
 });
 
 test('DonutSMP routes fall back to Inventory on other servers', async ({ page, request }) => {

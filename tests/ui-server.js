@@ -77,7 +77,12 @@ server.on('request', async (request, response) => {
 	if (request.method === 'POST') {
 		const chunks = []; for await (const chunk of request) chunks.push(chunk);
 		const body = JSON.parse(Buffer.concat(chunks));
-		if (body.state) { await server.dispatch('stop', {}); await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]); ordersGame = null; marketGame = null; state = body.state; auction.calls.length = 0; auction.playerSlots = null; }
+		if (body.state) {
+			const resetSettings = body.state.session !== state.session;
+			await server.dispatch('stop', {}); await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]); ordersGame = null; marketGame = null; state = body.state; auction.calls.length = 0; auction.playerSlots = null;
+			if (resetSettings) server.settings.update({ autoSellEnabled: false, guestEnabled: false, guestPassword: '', guestStreamEnabled: true });
+		}
+		if (body.settings) server.settings.update(body.settings);
 		if (body.marketRows) marketStore.add(body.marketRows);
 		if (body.marketMode) marketGame = createMarketGame({ state });
 		if (body.ordersMode) ordersGame = createOrderGame({ state, delivered: body.delivered ?? 128 });

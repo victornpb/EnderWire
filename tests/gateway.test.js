@@ -21,6 +21,18 @@ test('private state requires authentication and never calls the bridge on failur
 	assert.equal(calls, 1);
 });
 
+test('fresh password authentication follows the bridge password', async t => {
+	let current = password;
+	const server = createGateway({ password, getPassword: async () => current, bridge: async () => ({ status: 200, body: {} }) });
+	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+	t.after(() => { server.closeAllConnections(); server.close(); });
+	const base = `http://127.0.0.1:${server.address().port}`;
+	assert.equal((await fetch(`${base}/api/session`, { method: 'POST', headers: { 'X-Password': password } })).status, 200);
+	current = 'new-password';
+	assert.equal((await fetch(`${base}/api/session`, { method: 'POST', headers: { 'X-Password': password } })).status, 401);
+	assert.equal((await fetch(`${base}/api/session`, { method: 'POST', headers: { 'X-Password': current } })).status, 200);
+});
+
 test('session cookie authenticates requests and logout revokes it', async t => {
 	const base = await setup(t, async () => ({ status: 200, body: { connected: true } }));
 	assert.deepEqual(await (await fetch(`${base}/api/session`)).json(), { authenticated: false });
@@ -89,4 +101,14 @@ test('capabilities are discoverable and gateway helpers reach the bridge as gene
 	assert.equal(calls[1].body.action, 'container-input');
 	assert.deepEqual(calls[1].body.clicks, [{ slot: 4, button: 1, input: 'PICKUP' }]);
 	assert.equal(calls[1].body.expect[1].value, 'item');
+});
+
+test('connect validates and forwards a server address to the bridge', async t => {
+	const calls = [];
+	const base = await setup(t, async (path, method, body) => { calls.push({ path, method, body }); return { status: 202, body: { ok: true } }; });
+	const headers = { 'X-Password': password, 'Content-Type': 'application/json' };
+	const response = await fetch(`${base}/api/connect`, { method: 'POST', headers, body: JSON.stringify({ address: 'play.example.net:25565' }) });
+	assert.equal(response.status, 202);
+	assert.deepEqual(calls[0], { path: '/connect', method: 'POST', body: { address: 'play.example.net:25565' } });
+	assert.equal((await fetch(`${base}/api/connect`, { method: 'POST', headers, body: JSON.stringify({ address: 'play example.net' }) })).status, 400);
 });

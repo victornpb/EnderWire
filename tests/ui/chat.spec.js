@@ -152,3 +152,56 @@ test('Minecraft colours override category colours and uncoloured runs use the na
 	await expect(overlay.getByText('Toast native green', { exact: true })).toHaveCSS('color', 'rgb(85, 255, 85)');
 	await expect(overlay.getByText('and white', { exact: true })).toHaveCSS('color', 'rgb(255, 255, 255)');
 });
+
+test('chat filter popover filters messages containing or not containing text and persists across reload', async ({ page, request }) => {
+	const state = fixture();
+	state.enabled = true;
+	state.chat = [
+		{ id: 91001, time: Date.now(), kind: 'chat', text: '[Auction] Sold Diamond Sword for $500' },
+		{ id: 91002, time: Date.now(), kind: 'chat', text: '[Ad] Visit /warp shop for cheap iron!' },
+		{ id: 91003, time: Date.now(), kind: 'chat', text: 'Alex: want to buy emerald blocks' }
+	];
+	await request.post('/__fixture', { data: { state, full: false } });
+	await page.goto('/');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await page.getByRole('button', { name: 'Chat', exact: true }).click();
+
+	const view = page.locator('.chat-view');
+	const log = view.getByRole('log', { name: 'Minecraft chat', exact: true });
+	const trigger = view.getByRole('button', { name: 'Filter chat', exact: true });
+	await expect(log).toContainText('Sold Diamond Sword');
+	await expect(log).toContainText('Visit /warp shop');
+	await expect(log).toContainText('want to buy emerald blocks');
+
+	// Filter by Contains (case-insensitive)
+	await trigger.click();
+	const filters = page.getByRole('group', { name: 'Chat sources', exact: true });
+	const textInput = filters.getByLabel('Filter messages by text', { exact: true });
+	await textInput.fill('diamond');
+	await expect(trigger).toHaveClass(/\bactive\b/);
+	await expect(log).toContainText('Sold Diamond Sword');
+	await expect(log).not.toContainText('Visit /warp shop');
+	await expect(log).not.toContainText('want to buy emerald blocks');
+
+	// Switch to Not containing
+	await filters.getByRole('button', { name: 'Not containing', exact: true }).click();
+	await textInput.fill('[ad]');
+	await expect(log).toContainText('Sold Diamond Sword');
+	await expect(log).toContainText('want to buy emerald blocks');
+	await expect(log).not.toContainText('Visit /warp shop');
+
+	// Persists across reload
+	await page.reload();
+	await page.getByRole('button', { name: 'Chat', exact: true }).click();
+	await expect(log).toContainText('Sold Diamond Sword');
+	await expect(log).not.toContainText('Visit /warp shop');
+
+	// Clear button restores all messages
+	await trigger.click();
+	await expect(filters.getByLabel('Filter messages by text', { exact: true })).toHaveValue('[ad]');
+	await expect(filters.getByRole('button', { name: 'Not containing', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await filters.getByRole('button', { name: 'Clear text filter', exact: true }).click();
+	await expect(log).toContainText('Visit /warp shop');
+	await expect(trigger).not.toHaveClass(/\bactive\b/);
+});

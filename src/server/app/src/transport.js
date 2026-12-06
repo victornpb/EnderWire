@@ -2,7 +2,7 @@ import { defaultPreviewSettings, validatePreviewSettings } from '../../shared/pr
 import { createRequestId } from './request-id.js';
 import { decodeFrame } from './frame.js';
 
-export function createLiveTransport({ baseUrl, password, onState, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onStatus = () => {}, WebSocketImpl = globalThis.WebSocket }) {
+export function createLiveTransport({ baseUrl, password, onState, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onStatus = () => {}, WebSocketImpl = globalThis.WebSocket }) {
 	const endpoint = new URL(baseUrl || globalThis.location.origin);
 	endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
 	endpoint.pathname = '/api/control'; endpoint.search = ''; endpoint.hash = '';
@@ -44,6 +44,8 @@ export function createLiveTransport({ baseUrl, password, onState, onJournal = ()
 			try { message = JSON.parse(event.data); }
 			catch { socket.close(4400, 'Invalid response'); return; }
 			if (message.type === 'ready') { authenticated = true; return; }
+			if (message.type === 'access') { onAccess(apply('access', message)); return; }
+			if (message.type === 'settings') { onSettings(apply('settings', message)); return; }
 			if (message.type === 'journal') { onJournal(apply('journal', message)); return; }
 			if (message.type === 'market') { onMarket(apply('market', message)); return; }
 			if (message.type === 'orders') { onOrders(apply('orders', message)); return; }
@@ -127,7 +129,7 @@ export function createLiveTransport({ baseUrl, password, onState, onJournal = ()
 					catch { frameSocket.close(4400, 'Invalid frame'); return; }
 					if (message.type === 'offline' || message.type === 'error') onError(message.error);
 				});
-				frameSocket.addEventListener('close', event => { if (!disposed && event.code !== 4401) timer = setTimeout(open, 1000); });
+				frameSocket.addEventListener('close', event => { if (!disposed && event.code !== 4401 && event.code !== 4403) timer = setTimeout(open, 1000); });
 			}
 			open();
 			function close() { disposed = true; clearTimeout(timer); frameSocket?.close(); frameSubscriptions.delete(close); }

@@ -16,6 +16,12 @@ Updates that reuse these operations require no jar rebuild. A new native operati
 
 Use authenticated `GET /api/capabilities`, SDK `remote.capabilities()`, or `state.capabilities`. Control WebSocket RPC also accepts method `capabilities`. The public gateway uses its existing port for HTTP, `/api/control` and binary `/api/screenshots`; the internal mod bridge remains loopback only. See [transport and authentication](protocol.md).
 
+The authenticated bridge `GET /password` returns the current owner password to the local gateway. The authenticated bridge `POST /message` accepts `{ "text": "..." }` and displays a local system message in the Minecraft client; gateway connection lifecycle notifications use this primitive. `/enderwire stop` stops the bridge listener as well as the bundled gateway, so development gateways lose their bridge connections too. `/enderwire start` starts the listener again.
+
+The authenticated bridge `POST /connect` accepts `{ "address": "host:port" }` and invokes Minecraft's native server connection screen on the client thread. It is asynchronous: the response confirms that the request was accepted, while state updates report whether the client is connecting or connected.
+
+The client commands `/enderwire version`, `/enderwire connections`, `/enderwire reload`, and `/enderwire disconnect` provide version information, active gateway counts, configuration reload with restart, and bridge-listener shutdown respectively. Guest settings can be changed with `/enderwire guest enable`, `/enderwire guest disable`, `/enderwire guest password <password>`, and `/enderwire guest clear`.
+
 Capabilities contain:
 
 - `version: 1`.

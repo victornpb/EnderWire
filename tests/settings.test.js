@@ -46,10 +46,10 @@ test('global settings persist across restarts, redact guestPassword from guests,
 		guestStreamEnabled: true,
 		ipProtection: {
 			cooldownEnabled: true,
-			cooldownMaxAttempts: 5,
+			cooldownMaxAttempts: 3,
 			cooldownSeconds: 60,
 			autoBlockEnabled: true,
-			autoBlockAttempts: 15,
+			autoBlockAttempts: 5,
 			autoBlockMinutes: 60
 		}
 	});
@@ -95,9 +95,10 @@ test('global settings persist across restarts, redact guestPassword from guests,
 	const guestMessages = [];
 	guestControl.on('message', data => guestMessages.push(JSON.parse(data)));
 	guestControl.send(JSON.stringify({ type: 'auth' }));
-	while (!guestMessages.some(m => m.type === 'settings')) await new Promise(resolve => setTimeout(resolve, 5));
+	while (!guestMessages.some(m => m.type === 'settings') || !guestMessages.some(m => m.type === 'access')) await new Promise(resolve => setTimeout(resolve, 5));
 	assert.equal('guestPassword' in guestMessages.find(m => m.type === 'settings').settings, false);
-	assert.equal(guestMessages.some(m => m.type === 'access'), false);
+	const guestAccess = guestMessages.find(m => m.type === 'access').access;
+	assert.deepEqual(guestAccess, { summary: { total: 3, owners: 2, guests: 1 } });
 
 	const guestStream = new WebSocket(base.replace('http:', 'ws:') + '/api/screenshots', { headers: { Cookie: guestCookie } });
 	await once(guestStream, 'open');
@@ -152,10 +153,10 @@ test('global settings persist across restarts, redact guestPassword from guests,
 		guestStreamEnabled: false,
 		ipProtection: {
 			cooldownEnabled: true,
-			cooldownMaxAttempts: 5,
+			cooldownMaxAttempts: 3,
 			cooldownSeconds: 60,
 			autoBlockEnabled: true,
-			autoBlockAttempts: 15,
+			autoBlockAttempts: 5,
 			autoBlockMinutes: 60
 		}
 	});

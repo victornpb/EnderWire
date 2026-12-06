@@ -1,7 +1,10 @@
 <template>
-	<div id="cp-guest-access" class="cp-card">
+	<div v-if="section === 'all' || section === 'guests'" id="cp-guest-access" class="cp-card">
 		<div class="cp-card-header">
-			<h2>Guest Access</h2>
+			<div class="cp-card-title">
+				<UiIcon name="users" class="cp-card-icon" />
+				<h2>Guest Access</h2>
+			</div>
 			<span v-if="!settings.guestEnabled" class="cp-card-meta">Disabled</span>
 			<span v-else-if="activeGuests.length" class="guest-live-pill"><span class="guest-live-dot" aria-hidden="true"></span>{{ activeGuests.length }} connected</span>
 			<span v-else class="cp-card-meta">Enabled &middot; None connected</span>
@@ -45,22 +48,30 @@
 			</form>
 			<div class="guest-active-section">
 				<div class="guest-section-head">
-					<span class="guest-section-title">Connected guests</span>
-					<button v-if="activeGuests.length > 1" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-all-guests')">Disconnect all</button>
+					<span class="guest-section-title">{{ activeFilter === 'guests' ? 'Connected guests' : 'Active connections' }}</span>
+					<div class="active-head-controls">
+						<div class="cp-segmented" role="group" aria-label="Filter active connections">
+							<button type="button" class="cp-seg-btn" :class="{ active: activeFilter === 'all' }" :aria-pressed="activeFilter === 'all'" @click="activeFilter = 'all'">All ({{ activeAll.length }})</button>
+							<button type="button" class="cp-seg-btn" :class="{ active: activeFilter === 'guests' }" :aria-pressed="activeFilter === 'guests'" @click="activeFilter = 'guests'">Guests ({{ activeGuests.length }})</button>
+						</div>
+						<button v-if="activeGuests.length > 1" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-all-guests')">Disconnect all guests</button>
+					</div>
 				</div>
-				<p v-if="!activeGuests.length" class="guest-empty">No guests currently connected.</p>
-				<ul v-else class="guest-active-list" aria-label="Connected guests">
-					<li v-for="guest in activeGuests" :key="guest.id" class="guest-active-row">
+				<p v-if="!filteredActive.length" class="guest-empty">{{ activeFilter === 'guests' ? 'No guests currently connected.' : 'No active connections.' }}</p>
+				<ul v-else class="guest-active-list" :aria-label="activeFilter === 'guests' ? 'Connected guests' : 'Active connections'">
+					<li v-for="conn in filteredActive" :key="conn.id" class="guest-active-row">
 						<div class="guest-active-info">
 							<span class="guest-live-dot" aria-hidden="true"></span>
-							<strong class="guest-ip">{{ guest.ip }}</strong>
-							<span v-if="formatAgent(guest.userAgent)" class="guest-agent">{{ formatAgent(guest.userAgent) }}</span>
-							<span v-if="guest.watchingStream" class="guest-stream-badge">Watching stream</span>
-							<span class="guest-since">since {{ formatTime(guest.connectedAt) }}</span>
+							<span class="history-role" :class="conn.role">{{ conn.role === 'guest' ? 'Guest' : 'Owner' }}</span>
+							<strong class="guest-ip">{{ conn.ip }}</strong>
+							<span v-if="formatAgent(conn.userAgent)" class="guest-agent">{{ formatAgent(conn.userAgent) }}</span>
+							<span v-if="conn.watchingStream" class="guest-stream-badge">Watching stream</span>
+							<span class="guest-since">since {{ formatTime(conn.connectedAt) }}</span>
 						</div>
 						<div class="guest-row-actions">
-							<button v-if="canBlockIp(guest.ip) && !isBlocked(guest.ip)" type="button" class="inv-btn inv-btn-sm" :aria-label="'Block IP ' + guest.ip" @click="$emit('block-ip', guest.ip, { reason: 'Blocked from connected guests' })">Block IP</button>
-							<button type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-guest', guest.sessionId)">Disconnect</button>
+							<span v-if="yourConnId && conn.id === yourConnId" class="history-self-tag">You</span>
+							<button v-if="canBlockIp(conn.ip) && !isBlocked(conn.ip)" type="button" class="inv-btn inv-btn-sm" :aria-label="'Block IP ' + conn.ip" @click="$emit('block-ip', conn.ip, { reason: 'Blocked from active connections' })">Block IP</button>
+							<button v-if="conn.role === 'guest'" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-guest', conn.sessionId)">Disconnect</button>
 						</div>
 					</li>
 				</ul>
@@ -68,9 +79,84 @@
 		</div>
 	</div>
 
-	<div id="cp-ip-protection" class="cp-card">
+	<div v-if="section === 'security'" id="cp-active-connections" class="cp-card">
 		<div class="cp-card-header">
-			<h2>IP Protection</h2>
+			<div class="cp-card-title">
+				<UiIcon name="users" class="cp-card-icon" />
+				<h2>Active Connections</h2>
+			</div>
+			<div class="history-header-right">
+				<div class="cp-segmented" role="group" aria-label="Filter active connections">
+					<button type="button" class="cp-seg-btn" :class="{ active: activeFilter === 'all' }" :aria-pressed="activeFilter === 'all'" @click="activeFilter = 'all'">All ({{ activeAll.length }})</button>
+					<button type="button" class="cp-seg-btn" :class="{ active: activeFilter === 'guests' }" :aria-pressed="activeFilter === 'guests'" @click="activeFilter = 'guests'">Guests ({{ activeGuests.length }})</button>
+				</div>
+				<button v-if="activeGuests.length > 1" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-all-guests')">Disconnect all guests</button>
+			</div>
+		</div>
+		<div class="cp-card-body">
+			<p v-if="!filteredActive.length" class="guest-empty">{{ activeFilter === 'guests' ? 'No guests currently connected.' : 'No active connections.' }}</p>
+			<ul v-else class="guest-active-list" :aria-label="activeFilter === 'guests' ? 'Connected guests' : 'Active connections'">
+				<li v-for="conn in filteredActive" :key="conn.id" class="guest-active-row">
+					<div class="guest-active-info">
+						<span class="guest-live-dot" aria-hidden="true"></span>
+						<span class="history-role" :class="conn.role">{{ conn.role === 'guest' ? 'Guest' : 'Owner' }}</span>
+						<strong class="guest-ip">{{ conn.ip }}</strong>
+						<span v-if="formatAgent(conn.userAgent)" class="guest-agent">{{ formatAgent(conn.userAgent) }}</span>
+						<span v-if="conn.watchingStream" class="guest-stream-badge">Watching stream</span>
+						<span class="guest-since">since {{ formatTime(conn.connectedAt) }}</span>
+					</div>
+					<div class="guest-row-actions">
+						<span v-if="yourConnId && conn.id === yourConnId" class="history-self-tag">You</span>
+						<button v-if="canBlockIp(conn.ip) && !isBlocked(conn.ip)" type="button" class="inv-btn inv-btn-sm" :aria-label="'Block IP ' + conn.ip" @click="$emit('block-ip', conn.ip, { reason: 'Blocked from active connections' })">Block IP</button>
+						<button v-if="conn.role === 'guest'" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-guest', conn.sessionId)">Disconnect</button>
+					</div>
+				</li>
+			</ul>
+		</div>
+	</div>
+
+	<div v-if="section === 'all' || section === 'security'" id="cp-connection-history" class="cp-card">
+		<div class="cp-card-header">
+			<div class="cp-card-title">
+				<UiIcon name="history" class="cp-card-icon" />
+				<h2>Connection History</h2>
+			</div>
+			<div class="history-header-right">
+				<div class="cp-segmented" role="group" aria-label="Filter connection history">
+					<button type="button" class="cp-seg-btn" :class="{ active: historyFilter === 'all' }" :aria-pressed="historyFilter === 'all'" @click="historyFilter = 'all'">All</button>
+					<button type="button" class="cp-seg-btn" :class="{ active: historyFilter === 'guest' }" :aria-pressed="historyFilter === 'guest'" @click="historyFilter = 'guest'">Guests</button>
+					<button type="button" class="cp-seg-btn" :class="{ active: historyFilter === 'failed' }" :aria-pressed="historyFilter === 'failed'" @click="historyFilter = 'failed'">Failed</button>
+				</div>
+				<span class="cp-card-meta">{{ filteredEntries.length }} events</span>
+			</div>
+		</div>
+		<div class="cp-card-body">
+			<div v-if="!filteredEntries.length" class="guest-empty">No connection events recorded yet.</div>
+			<div v-else class="history-list" role="log" aria-label="Connection history">
+				<div v-for="entry in filteredEntries" :key="entry.id" class="history-row">
+					<time class="history-time">{{ formatTime(entry.time) }}</time>
+					<span class="history-role" :class="entry.role">{{ entry.role === 'guest' ? 'Guest' : 'Owner' }}</span>
+					<span class="history-badge" :class="badgeClass(entry.event)">{{ eventLabel(entry.event) }}</span>
+					<span class="history-ip">{{ entry.ip }}</span>
+					<span v-if="formatAgent(entry.userAgent)" class="history-agent" :title="entry.userAgent">{{ formatAgent(entry.userAgent) }}</span>
+					<span v-if="entry.detail" class="history-detail">{{ entry.detail }}</span>
+					<span v-if="yourIp && entry.ip === yourIp" class="history-self-tag">You</span>
+					<button v-else-if="canBlockIp(entry.ip) && isBlocked(entry.ip)" type="button" class="history-action-btn is-unblock" :aria-label="'Unblock IP ' + entry.ip" @click="$emit('unblock-ip', entry.ip)">Unblock</button>
+					<button v-else-if="canBlockIp(entry.ip)" type="button" class="history-action-btn is-block" :aria-label="'Block IP ' + entry.ip" @click="$emit('block-ip', entry.ip, { reason: 'Blocked from connection history' })">Block</button>
+				</div>
+			</div>
+			<div v-if="access.hasMore" class="history-footer">
+				<button type="button" class="inv-btn inv-btn-sm" :disabled="access.loadingOlder" @click="$emit('load-more')">{{ access.loadingOlder ? 'Loading...' : 'Load older history' }}</button>
+			</div>
+		</div>
+	</div>
+
+	<div v-if="section === 'all' || section === 'security'" id="cp-ip-protection" class="cp-card">
+		<div class="cp-card-header">
+			<div class="cp-card-title">
+				<UiIcon name="lock" class="cp-card-icon" />
+				<h2>IP Protection</h2>
+			</div>
 			<span v-if="blockedIps.length" class="ip-blocked-pill">{{ blockedIps.length }} blocked</span>
 			<span v-else-if="ipPolicy.cooldownEnabled || ipPolicy.autoBlockEnabled" class="cp-card-meta">Active</span>
 			<span v-else class="cp-card-meta">Disabled</span>
@@ -166,60 +252,34 @@
 			</div>
 		</div>
 	</div>
-
-	<div id="cp-connection-history" class="cp-card">
-		<div class="cp-card-header">
-			<h2>Connection History</h2>
-			<div class="history-header-right">
-				<div class="cp-segmented" role="group" aria-label="Filter connection history">
-					<button type="button" class="cp-seg-btn" :class="{ active: historyFilter === 'all' }" :aria-pressed="historyFilter === 'all'" @click="historyFilter = 'all'">All</button>
-					<button type="button" class="cp-seg-btn" :class="{ active: historyFilter === 'guest' }" :aria-pressed="historyFilter === 'guest'" @click="historyFilter = 'guest'">Guests</button>
-					<button type="button" class="cp-seg-btn" :class="{ active: historyFilter === 'failed' }" :aria-pressed="historyFilter === 'failed'" @click="historyFilter = 'failed'">Failed</button>
-				</div>
-				<span class="cp-card-meta">{{ filteredEntries.length }} events</span>
-			</div>
-		</div>
-		<div class="cp-card-body">
-			<div v-if="!filteredEntries.length" class="guest-empty">No connection events recorded yet.</div>
-			<div v-else class="history-list" role="log" aria-label="Connection history">
-				<div v-for="entry in filteredEntries" :key="entry.id" class="history-row">
-					<time class="history-time">{{ formatTime(entry.time) }}</time>
-					<span class="history-role" :class="entry.role">{{ entry.role === 'guest' ? 'Guest' : 'Owner' }}</span>
-					<span class="history-badge" :class="badgeClass(entry.event)">{{ eventLabel(entry.event) }}</span>
-					<span class="history-ip">{{ entry.ip }}</span>
-					<span v-if="formatAgent(entry.userAgent)" class="history-agent" :title="entry.userAgent">{{ formatAgent(entry.userAgent) }}</span>
-					<span v-if="entry.detail" class="history-detail">{{ entry.detail }}</span>
-					<span v-if="yourIp && entry.ip === yourIp" class="history-self-tag">You</span>
-					<button v-else-if="canBlockIp(entry.ip) && isBlocked(entry.ip)" type="button" class="history-action-btn is-unblock" :aria-label="'Unblock IP ' + entry.ip" @click="$emit('unblock-ip', entry.ip)">Unblock</button>
-					<button v-else-if="canBlockIp(entry.ip)" type="button" class="history-action-btn is-block" :aria-label="'Block IP ' + entry.ip" @click="$emit('block-ip', entry.ip, { reason: 'Blocked from connection history' })">Block</button>
-				</div>
-			</div>
-			<div v-if="access.hasMore" class="history-footer">
-				<button type="button" class="inv-btn inv-btn-sm" :disabled="access.loadingOlder" @click="$emit('load-more')">{{ access.loadingOlder ? 'Loading...' : 'Load older history' }}</button>
-			</div>
-		</div>
-	</div>
 </template>
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
 import UiIcon from './UiIcon.vue';
 
 const props = defineProps({
+	section: { type: String, default: 'all' },
 	settings: { type: Object, required: true },
 	access: { type: Object, required: true },
 	ipGuard: { type: Object, default: () => ({ blocked: [], cooldowns: [] }) },
 	yourIp: { type: String, default: '' },
+	yourConnId: { type: String, default: '' },
 	saving: Boolean
 });
 const emit = defineEmits(['update', 'disconnect-guest', 'disconnect-all-guests', 'block-ip', 'unblock-ip', 'load-more']);
 
 const passwordDraft = ref(props.settings.guestPassword ?? '');
 const showPassword = ref(false);
+const activeFilter = ref(props.section === 'guests' ? 'guests' : 'all');
 const historyFilter = ref('all');
 const manualIp = ref('');
 const manualReason = ref('');
 
-const defaultIpPolicy = { cooldownEnabled: true, cooldownMaxAttempts: 5, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 15, autoBlockMinutes: 60 };
+watch(() => props.section, value => {
+	activeFilter.value = value === 'guests' ? 'guests' : 'all';
+});
+
+const defaultIpPolicy = { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 };
 const ipPolicy = computed(() => ({ ...defaultIpPolicy, ...(props.settings.ipProtection || {}) }));
 const ipDraft = reactive({
 	cooldownMaxAttempts: ipPolicy.value.cooldownMaxAttempts,
@@ -255,7 +315,9 @@ const ipDraftValid = computed(() =>
 const blockedIps = computed(() => props.ipGuard?.blocked || []);
 const activeCooldowns = computed(() => props.ipGuard?.cooldowns || []);
 const blockedSet = computed(() => new Set(blockedIps.value.map(item => item.ip)));
-const activeGuests = computed(() => (props.access.active || []).filter(item => item.role === 'guest'));
+const activeAll = computed(() => props.access.active || []);
+const activeGuests = computed(() => activeAll.value.filter(item => item.role === 'guest'));
+const filteredActive = computed(() => activeFilter.value === 'guests' ? activeGuests.value : activeAll.value);
 const filteredEntries = computed(() => {
 	const items = [...(props.access.entries || [])].reverse();
 	if (historyFilter.value === 'guest') return items.filter(item => item.role === 'guest');
@@ -355,10 +417,11 @@ function formatTime(value) {
 </script>
 <style scoped>
 .cp-card {
-	background: #151515;
-	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-	border-radius: 4px;
+	background: #141414;
+	border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	border-radius: 6px;
 	overflow: hidden;
+	scroll-margin-top: 14px;
 }
 .cp-card-header {
 	display: flex;
@@ -366,17 +429,30 @@ function formatTime(value) {
 	justify-content: space-between;
 	gap: 8px;
 	flex-wrap: wrap;
-	padding: 8px 12px;
-	background: #1a1a1a;
-	border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	padding: 10px 14px;
+	background: #181818;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.cp-card-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.cp-card-icon {
+	width: 14px;
+	height: 14px;
+	color: var(--muted);
+	flex: none;
 }
 .cp-card-header h2 {
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: normal;
 	color: var(--white);
+	letter-spacing: .01em;
 }
 .cp-card-meta { color: var(--muted); font-size: 11px; }
-.cp-card-body { padding: 10px 12px; }
+.cp-card-body { padding: 12px 14px; }
 .cp-settings-list {
 	display: flex;
 	flex-direction: column;
@@ -386,18 +462,18 @@ function formatTime(value) {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 14px;
-	padding: 10px 12px;
+	gap: 16px;
+	padding: 12px 14px;
 }
 .cp-setting-row + .cp-setting-row {
-	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+	border-top: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
 }
 .cp-toggle-row { cursor: pointer; }
-.cp-toggle-row:hover { background: color-mix(in srgb, var(--market-hover) 70%, transparent); }
+.cp-toggle-row:hover { background: rgb(255 255 255 / 2.2%); }
 .cp-setting-info {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
+	gap: 3px;
 	min-width: 0;
 }
 .cp-setting-title {
@@ -407,7 +483,7 @@ function formatTime(value) {
 .cp-setting-desc {
 	font-size: 11px;
 	color: var(--muted);
-	line-height: 1.35;
+	line-height: 1.4;
 }
 .cp-switch-wrap {
 	position: relative;
@@ -418,6 +494,7 @@ function formatTime(value) {
 .cp-toggle-input {
 	position: absolute;
 	inset: 0;
+	z-index: 1;
 	width: 100%;
 	height: 100%;
 	margin: 0;
@@ -429,8 +506,9 @@ function formatTime(value) {
 	width: 36px;
 	height: 20px;
 	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
-	border-radius: 999px;
+	border-radius: 2px;
 	background: #101010;
+	pointer-events: none;
 	transition: background .15s ease, border-color .15s ease;
 }
 .cp-switch::after {
@@ -440,7 +518,7 @@ function formatTime(value) {
 	left: 2px;
 	width: 14px;
 	height: 14px;
-	border-radius: 50%;
+	border-radius: 1px;
 	background: var(--muted);
 	transition: transform .15s ease, background .15s ease;
 }
@@ -528,9 +606,9 @@ function formatTime(value) {
 .guest-password-block {
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
-	padding: 10px 12px;
-	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+	gap: 7px;
+	padding: 12px 14px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
 }
 .guest-password-head {
 	display: flex;
@@ -561,17 +639,19 @@ function formatTime(value) {
 .guest-password-input {
 	width: 100%;
 	min-width: 0;
-	min-height: 30px;
-	padding: 4px 30px 4px 9px;
-	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
-	border-radius: 3px;
-	background: #101010;
-	color: var(--text);
+	min-height: 32px;
+	padding: 5px 30px 5px 10px;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+	background: #0c0c0c;
+	color: var(--white);
 	font-size: 12px;
+	transition: border-color .12s ease, box-shadow .12s ease;
 }
 .guest-password-input:focus {
 	outline: none;
 	border-color: var(--accent-dim);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .guest-reveal-btn {
 	position: absolute;
@@ -596,14 +676,21 @@ function formatTime(value) {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
-	padding: 10px 12px;
-	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+	padding: 12px 14px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
 }
 .guest-section-head {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+	flex-wrap: wrap;
 	gap: 8px;
+}
+.active-head-controls {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
 }
 .guest-section-title {
 	font-size: 11px;
@@ -630,10 +717,10 @@ function formatTime(value) {
 	justify-content: space-between;
 	gap: 10px;
 	flex-wrap: wrap;
-	padding: 7px 9px;
-	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-	border-radius: 3px;
-	background: #111111;
+	padding: 8px 10px;
+	border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+	border-radius: 4px;
+	background: #101010;
 }
 .guest-active-info {
 	display: flex;
@@ -669,11 +756,11 @@ function formatTime(value) {
 	flex-wrap: wrap;
 }
 .history-list {
-	max-height: 280px;
+	max-height: 300px;
 	overflow-y: auto;
-	border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
-	border-radius: 3px;
-	background: #101010;
+	border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+	border-radius: 4px;
+	background: #0e0e0e;
 	scrollbar-width: thin;
 	scrollbar-color: #3a3a3a transparent;
 }
@@ -682,11 +769,12 @@ function formatTime(value) {
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 5px 8px;
-	padding: 6px 9px;
-	border-bottom: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+	padding: 7px 10px;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 38%, transparent);
 	font-size: 11.5px;
 	line-height: 1.35;
 }
+.history-row:hover { background: rgb(255 255 255 / 2.2%); }
 .history-row:last-child { border-bottom: 0; }
 .history-time {
 	font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
@@ -771,7 +859,7 @@ function formatTime(value) {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
 	gap: 8px 12px;
-	padding: 0 12px 10px;
+	padding: 0 14px 12px;
 }
 .ip-field {
 	display: flex;
@@ -782,17 +870,20 @@ function formatTime(value) {
 }
 .ip-number-input {
 	width: 100%;
-	min-height: 28px;
-	padding: 4px 8px;
-	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
-	border-radius: 3px;
-	background: #101010;
-	color: var(--text);
+	min-height: 30px;
+	padding: 4px 9px;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+	background: #0c0c0c;
+	color: var(--white);
 	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	transition: border-color .12s ease, box-shadow .12s ease;
 }
 .ip-number-input:focus {
 	outline: none;
 	border-color: var(--accent-dim);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .ip-save-bar {
 	display: flex;
@@ -800,9 +891,9 @@ function formatTime(value) {
 	justify-content: space-between;
 	gap: 8px;
 	flex-wrap: wrap;
-	padding: 8px 12px;
-	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
-	background: #121212;
+	padding: 9px 14px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+	background: #101010;
 }
 .ip-validation-error {
 	font-size: 11px;

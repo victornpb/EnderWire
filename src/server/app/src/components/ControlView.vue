@@ -6,7 +6,7 @@
 			inputmode="text" enterkeyhint="enter" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" data-local-keys
 			@focus="ui.menuKeyboard = true" @blur="ui.menuKeyboard = false" @input="handleMenuText"
 			@compositionend="finishMenuComposition" @keydown="menuKeyboardKey">
-		<div ref="touch-stage" class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-touch': touchMode, 'with-panel': !guest && !menuOpen && ui.controls === 'panel', 'with-menu': menuOpen, 'custom-touch': touchMode && touchLayout, 'editing-touch': isEditingLayout, 'portrait-view': compact && orientation === 'portrait', 'portrait-touch': portraitTouch, 'landscape-touch': mobileMenu && orientation === 'landscape' }" :style="stageStyle" @pointerdown="startStageLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
+		<div ref="touch-stage" class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-touch': touchMode, 'with-panel': !menuOpen && ui.controls === 'panel', 'with-menu': menuOpen, 'custom-touch': touchMode && touchLayout, 'editing-touch': isEditingLayout, 'portrait-view': compact && orientation === 'portrait', 'portrait-touch': portraitTouch, 'landscape-touch': mobileMenu && orientation === 'landscape' }" :style="stageStyle" @pointerdown="startStageLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
 			<section v-if="state.protocolVersion >= 6" class="preview-pane" aria-label="Game view">
 				<div class="preview-osd">
 					<div v-if="hasTopReadouts" class="preview-readouts">
@@ -104,7 +104,7 @@
 						<label class="ctrl-switch-row"><span>Show FPS</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showFps" @change="saveReadoutVisibility('showFps', showFpsKey)"></label>
 						<label class="ctrl-switch-row"><span>Show bitrate</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showBitrate" @change="saveReadoutVisibility('showBitrate', showBitrateKey)"></label>
 					</div>
-					<div v-if="!guest" class="control-menu-section">
+					<div class="control-menu-section">
 						<div class="control-menu-heading">Controls</div>
 						<div class="control-mode-row">
 							<span class="control-mode-label" id="control-type-label">Input layout</span>
@@ -114,18 +114,18 @@
 								<button type="button" class="ctrl-seg-btn" :class="{ active: ui.controls === 'off' }" :aria-pressed="ui.controls === 'off'" :disabled="isEditingLayout" @click="setControlMode('off')">Off</button>
 							</div>
 						</div>
-						<div v-if="(touchMode && !isEditingLayout) || (mobileMenu && !menuOpen && menuKeyboardReady)" class="control-menu-actions">
+						<div v-if="!guest && ((touchMode && !isEditingLayout) || (mobileMenu && !menuOpen && menuKeyboardReady))" class="control-menu-actions">
 							<button v-if="touchMode && !isEditingLayout" ref="edit-layout-trigger" class="ctrl-btn" type="button" @click="editTouchLayout">Edit layout</button>
 							<button v-if="mobileMenu && !menuOpen && menuKeyboardReady" type="button" class="ctrl-btn" :aria-pressed="ui.menuKeyboard" @pointerdown.prevent @click="openGameplayKeyboardFromMenu">Keyboard</button>
 						</div>
-						<label class="ctrl-slider-row" for="control-look-sensitivity">
+						<label v-if="!guest" class="ctrl-slider-row" for="control-look-sensitivity">
 							<span class="ctrl-slider-head">
 								<span>Drag look sensitivity</span>
 								<output class="ctrl-slider-value">{{ ui.lookSensitivity.toFixed(1) }}x</output>
 							</span>
 							<input id="control-look-sensitivity" class="ctrl-range" type="range" min="0.5" max="4" step="0.1" v-model.number="ui.lookSensitivity" @input="saveLookSensitivity">
 						</label>
-						<button class="ctrl-btn ctrl-btn-danger stop-button" type="button" @click="releaseFromMenu">Release inputs</button>
+						<button v-if="!guest" class="ctrl-btn ctrl-btn-danger stop-button" type="button" @click="releaseFromMenu">Release inputs</button>
 					</div>
 				</div>
 				<p v-if="ui.preview && ui.captureError" class="preview-message error" role="alert">{{ ui.captureError }}</p>
@@ -176,7 +176,7 @@
 					</div>
 				</div>
 			</section>
-			<section v-else-if="!guest && state.protocolVersion >= 6 && ui.controls !== 'off'" class="input-pane" :class="{ 'keys-panel': !touchMode }" aria-label="Game input">
+			<section v-else-if="state.protocolVersion >= 6 && ui.controls !== 'off'" class="input-pane" :class="{ 'keys-panel': !touchMode }" aria-label="Game input">
 				<div v-if="touchMode" class="move-stick" data-touch-slot="stick" :style="touchStyle('stick')" role="group" aria-label="Movement thumbstick" :aria-disabled="!canControl" :class="{ active: stick.pointer !== null }" @pointerdown="startStick" @pointermove="moveStick" @pointerup="endStick" @pointercancel="endStick" @lostpointercapture="endStick" @contextmenu.prevent>
 					<div class="stick-dial">
 						<span class="stick-mark north" aria-hidden="true"></span>
@@ -337,7 +337,7 @@ const menuSupported = computed(() => props.state.capabilities?.menuPointer === t
 const menuReady = computed(() => menuOpen.value && menuSupported.value && props.enabled && ui.preview && !props.pip
 	&& ui.frame?.session === props.state.session && Number.isSafeInteger(ui.frame?.screenGeneration)
 	&& ui.frame.screenGeneration === props.state.screen.generation);
-const touchMode = computed(() => !props.guest && !menuOpen.value && ui.controls === 'touch' && props.state.protocolVersion >= 6);
+const touchMode = computed(() => !menuOpen.value && ui.controls === 'touch' && props.state.protocolVersion >= 6);
 const portraitTouch = computed(() => props.compact && props.orientation === 'portrait' && touchMode.value);
 const stageSize = reactive({ width: 0, height: 0 });
 const stageObserver = new ResizeObserver(([entry]) => {
@@ -1594,7 +1594,7 @@ onUnmounted(() => {
 	margin: 0;
 	padding: 0;
 	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
-	border-radius: 999px;
+	border-radius: 2px;
 	background: #242424;
 	cursor: pointer;
 	vertical-align: middle;
@@ -1606,7 +1606,7 @@ onUnmounted(() => {
 	left: 2px;
 	width: 11px;
 	height: 11px;
-	border-radius: 50%;
+	border-radius: 1px;
 	background: var(--muted);
 }
 .ctrl-toggle:checked {

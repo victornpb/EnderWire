@@ -24,6 +24,7 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, brow
 
 	// Enabling Auto Sell in Control Panel reveals the tab and enables its route.
 	await tabs.getByRole('button', { name: 'Control Panel', exact: true }).click();
+	await page.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /Automation/ }).click();
 	await page.getByLabel('Enable Auto Sell tab').check();
 	await tabs.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await expect(donutTabs.getByRole('button')).toHaveText(['Buy Auction', 'Market', 'Auto Sell', 'Orders']);
@@ -58,6 +59,7 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, brow
 		await expect(otherPage.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button', { name: 'Auto Sell', exact: true })).toBeVisible();
 
 		// Disabling on the first browser live-hides Auto Sell on the second browser.
+		await page.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /Automation/ }).click();
 		await page.getByLabel('Enable Auto Sell tab').uncheck();
 		await expect(otherPage).toHaveURL('/donutsmp/buy');
 		await expect(otherPage.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button', { name: 'Auto Sell', exact: true })).toHaveCount(0);

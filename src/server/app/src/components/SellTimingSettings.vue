@@ -3,6 +3,7 @@
 		<legend class="sr-only">Sell delays</legend>
 		<header class="timing-card-header">
 			<div class="timing-card-title">
+				<UiIcon name="hourglass" class="timing-card-icon" />
 				<h2>Sell delays</h2>
 				<span class="timing-card-scope">Sell, Orders &amp; Market</span>
 			</div>
@@ -49,6 +50,7 @@
 <script setup>
 import { computed, reactive, useId, watch } from 'vue';
 import { defaultSellTiming, parseSellDuration, restoreSellTiming, validateSellTiming } from '../../../shared/sell-timing.js';
+import UiIcon from './UiIcon.vue';
 
 const props = defineProps({ timing: { type: Object, required: true }, disabled: Boolean });
 const emit = defineEmits(['update:timing']);
@@ -108,9 +110,9 @@ function reset() { Object.assign(draft, formatTiming(defaultSellTiming)); }
 	min-width: 0;
 	margin: 0;
 	padding: 0;
-	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-	border-radius: 4px;
-	background: #151515;
+	border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	border-radius: 6px;
+	background: #141414;
 	overflow: hidden;
 	container-type: inline-size;
 }
@@ -121,19 +123,25 @@ function reset() { Object.assign(draft, formatTiming(defaultSellTiming)); }
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-	padding: 9px 12px;
-	background: #1a1a1a;
-	border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	padding: 10px 14px;
+	background: #181818;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
 }
 .timing-card-title {
 	display: flex;
-	align-items: baseline;
+	align-items: center;
 	flex-wrap: wrap;
-	gap: 2px 10px;
+	gap: 2px 8px;
 	min-width: 0;
 }
+.timing-card-icon {
+	width: 14px;
+	height: 14px;
+	color: var(--muted);
+	flex: none;
+}
 .timing-card-title h2 {
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: normal;
 	color: var(--white);
 	letter-spacing: .01em;
@@ -163,15 +171,15 @@ function reset() { Object.assign(draft, formatTiming(defaultSellTiming)); }
 	grid-template-columns: minmax(0, 1.8fr) 128px 128px;
 	align-items: center;
 	gap: 10px;
-	padding: 5px 12px;
-	border-bottom: 1px solid color-mix(in srgb, var(--line) 38%, transparent);
+	padding: 6px 14px;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 35%, transparent);
 }
 .timing-row:last-child { border-bottom: 0; }
-.timing-row:not(.timing-heading):hover { background: rgb(255 255 255 / 2.5%); }
+.timing-row:not(.timing-heading):hover { background: rgb(255 255 255 / 2.2%); }
 .timing-heading {
-	padding: 6px 12px;
-	background: #121212;
-	border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	padding: 7px 14px;
+	background: #111111;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
 	color: var(--muted);
 	font-size: 10px;
 	letter-spacing: .06em;
@@ -196,16 +204,17 @@ function reset() { Object.assign(draft, formatTiming(defaultSellTiming)); }
 	width: 100%;
 	min-width: 0;
 	min-height: 30px;
-	padding: 4px 8px;
+	padding: 4px 9px;
 	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-	border-radius: 3px;
+	border-radius: 4px;
 	background: #0c0c0c;
 	color: var(--white);
 	font-size: 12px;
 	font-variant-numeric: tabular-nums;
+	transition: border-color .12s ease, box-shadow .12s ease;
 }
 .timing-input:hover:not(:disabled) { border-color: var(--muted); }
-.timing-input:focus-visible { outline: none; border-color: var(--accent-dim); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-dim) 45%, transparent); }
+.timing-input:focus-visible { outline: none; border-color: var(--accent-dim); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent); }
 .timing-input.modified {
 	border-color: color-mix(in srgb, var(--accent-dim) 80%, transparent);
 	background: #12110b;
@@ -221,9 +230,9 @@ function reset() { Object.assign(draft, formatTiming(defaultSellTiming)); }
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
-	padding: 10px 12px;
-	background: #131313;
-	border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	padding: 12px 14px;
+	background: #121212;
+	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
 }
 .timing-timeout-info {
 	display: grid;
@@ -246,9 +255,9 @@ function reset() { Object.assign(draft, formatTiming(defaultSellTiming)); }
 }
 
 .timing-help {
-	padding: 8px 12px;
-	background: #111111;
-	border-top: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+	padding: 9px 14px;
+	background: #101010;
+	border-top: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
 	color: var(--muted);
 	font-size: 11px;
 	line-height: 1.45;
@@ -275,9 +284,9 @@ function reset() { Object.assign(draft, formatTiming(defaultSellTiming)); }
 	justify-content: space-between;
 	flex-wrap: wrap;
 	gap: 8px;
-	padding: 8px 12px;
-	background: #1a1a1a;
-	border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	padding: 10px 14px;
+	background: #181818;
+	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
 }
 .timing-actions-right {
 	display: flex;

@@ -3,10 +3,10 @@ import { normalizeIp } from './client-ip.js';
 
 export const defaultIpProtection = Object.freeze({
 	cooldownEnabled: true,
-	cooldownMaxAttempts: 5,
+	cooldownMaxAttempts: 3,
 	cooldownSeconds: 60,
 	autoBlockEnabled: true,
-	autoBlockAttempts: 15,
+	autoBlockAttempts: 5,
 	autoBlockMinutes: 60
 });
 

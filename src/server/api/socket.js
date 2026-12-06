@@ -159,8 +159,20 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 						accessLog?.record({ role: guest ? 'guest' : 'owner', event: 'connected', ip: ws.ip, userAgent: ws.userAgent, channel: 'control', sessionTag: sessionTag(ws.sessionId) });
 						syncStreamStatus();
 						if (!guest) {
-							unsubscribeAccess = accessLog?.subscribe(value => publish('access', value));
+							unsubscribeAccess = accessLog?.subscribe(value => publish('access', { ...value, yourConnId: ws.connId }));
 							unsubscribeIpGuard = ipGuard?.subscribe(value => publish('ip-guard', { ...value, yourIp: ws.ip }));
+						} else {
+							let lastGuestSummary = '';
+							unsubscribeAccess = accessLog?.subscribe(value => {
+								const active = Array.isArray(value?.active) ? value.active : [];
+								const guests = active.filter(item => item.role === 'guest').length;
+								const owners = active.length - guests;
+								const summary = { total: active.length, owners, guests };
+								const serialized = `${summary.total}:${summary.owners}:${summary.guests}`;
+								if (serialized === lastGuestSummary) return;
+								lastGuestSummary = serialized;
+								publish('access', { summary });
+							});
 						}
 						unsubscribeSettings = settings?.subscribe(value => publish('settings', value)); unsubscribeJournal = journal.subscribe(value => publish('journal', value)); unsubscribeSell = sell.subscribe(value => publish('sell', value)); unsubscribeOrders = orders.subscribe(value => publish('orders', value)); unsubscribeMarket = market.subscribe(value => publish('market', value));
 					} else {

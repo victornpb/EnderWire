@@ -138,7 +138,7 @@ const hasActiveFilter = computed(() => !props.filters.chat || !props.filters.eve
 	margin: 0;
 	padding: 0;
 	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
-	border-radius: 999px;
+	border-radius: 2px;
 	background: #242424;
 	cursor: pointer;
 	vertical-align: middle;
@@ -150,7 +150,7 @@ const hasActiveFilter = computed(() => !props.filters.chat || !props.filters.eve
 	left: 2px;
 	width: 11px;
 	height: 11px;
-	border-radius: 50%;
+	border-radius: 1px;
 	background: var(--muted);
 }
 .chat-toggle:checked {

@@ -993,7 +993,7 @@ function shortId(itemId) { return String(itemId || '').replace(/^minecraft:/, ''
 	position: relative;
 	width: 28px;
 	height: 16px;
-	border-radius: 999px;
+	border-radius: 2px;
 	background: #0b0b0b;
 	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
 	flex: none;
@@ -1006,7 +1006,7 @@ function shortId(itemId) { return String(itemId || '').replace(/^minecraft:/, ''
 	left: 2px;
 	width: 10px;
 	height: 10px;
-	border-radius: 50%;
+	border-radius: 1px;
 	background: var(--muted);
 	transition: transform .14s ease, background-color .14s ease;
 }

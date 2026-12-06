@@ -43,6 +43,7 @@
 		<template v-else-if="name === 'expand'"><path d="m6 10 6 6 6-6" /></template>
 		<template v-else-if="name === 'effects'"><path d="M9 2h6M10 2v6L5 17a3 3 0 0 0 3 4h8a3 3 0 0 0 3-4l-5-9V2M8 14h8" /></template>
 		<template v-else-if="name === 'world'"><circle cx="12" cy="12" r="8" /><path d="M12 1v6M12 17v6M1 12h6M17 12h6" /></template>
+		<template v-else-if="name === 'live'"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" /><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9.2 9.2 0 0 0 0 13M18.5 5.5a9.2 9.2 0 0 1 0 13" /></template>
 		<template v-else-if="name === 'inventory'"><rect x="3" y="4" width="18" height="17" rx="2" /><path d="M3 10h18M9 10v11M15 10v11M3 15h18M9 4V2h6v2" /></template>
 		<template v-else-if="name === 'chat'"><path d="M21 11a8 8 0 0 1-8 8H7l-5 3 2-6a8 8 0 1 1 17-5Z" /><path d="M7 9h10M7 13h6" /></template>
 		<template v-else-if="name === 'donutsmp'">

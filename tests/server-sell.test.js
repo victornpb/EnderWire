@@ -224,6 +224,9 @@ test('directive totals survive fresh starts, completion, settings saves and serv
 		await game.server.sell.start({ ...config, id: randomUUID() });
 		await game.server.sell.settled();
 		assert.equal(game.server.sell.snapshot().listed, 1);
+		assert.equal(game.server.sell.snapshot().completionReason, 'listings');
+		assert.equal(game.server.sell.snapshot().activity.at(-1).kind, 'run-complete');
+		assert.ok(game.server.sell.snapshot().activity.every(step => !['working', 'queued'].includes(step.status)));
 		assert.equal(game.server.sell.snapshot().directiveStatus.deepslate.listed, listed);
 		assert.equal(saved.lastJob, null);
 		game.server.sell.configure(config);

@@ -61,13 +61,13 @@ test('all views fit narrow and wide screens with coordinates only on Control', a
 	await page.evaluate(() => document.fonts.ready);
 	for (const width of [320, 390, 768, 1440]) {
 		await page.setViewportSize({ width, height: 900 });
-		for (const name of ['Inventory', 'Control', 'Buy Auction', 'Auto Sell', 'Market', 'Orders', 'Chat']) {
+		for (const name of ['Inventory', 'Live', 'Buy Auction', 'Auto Sell', 'Market', 'Orders', 'Chat']) {
 			if (['Buy Auction', 'Auto Sell', 'Market', 'Orders'].includes(name)) {
 				await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 				await page.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button', { name, exact: true }).click();
 			} else await page.getByRole('navigation', { name: 'Remote views' }).getByRole('button', { name, exact: true }).click();
-			if (width === 1440 && ['Control', 'Auto Sell'].includes(name)) await page.screenshot({ path: `.local/layout-${name.toLowerCase()}-${width}.png`, fullPage: true });
-			await expect(page.locator('.coordinates')).toHaveCount(name === 'Control' ? 1 : 0);
+			if (width === 1440 && ['Live', 'Auto Sell'].includes(name)) await page.screenshot({ path: `.local/layout-${name.toLowerCase()}-${width}.png`, fullPage: true });
+			await expect(page.locator('.coordinates')).toHaveCount(name === 'Live' ? 1 : 0);
 
 			expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} at ${width}px`).toBe(true);
 		}

@@ -8,7 +8,7 @@
 				<span class="waiting-icon" aria-hidden="true"><UiIcon name="pip" /></span>
 				<span class="waiting-text">Waiting for game view...</span>
 			</div>
-			<button v-if="docked" class="pip-dock-open" type="button" aria-label="Open Control view" title="Click to open Control view"
+			<button v-if="docked" class="pip-dock-open" type="button" aria-label="Open Live view" title="Click to open Live view"
 				@pointerdown="dockPointerDown" @click="onDockedTap"></button>
 			<button v-if="tuckedSide" class="pip-untuck-tab" type="button" aria-label="Restore picture-in-picture" title="Bring picture-in-picture back onscreen"
 				@pointerdown.stop @click="untuck">
@@ -33,7 +33,7 @@
 					<UiIcon name="settings" />
 					<span class="pip-pill-label">{{ quality.fps }} FPS &middot; {{ quality.width }}p</span>
 				</button>
-				<button v-if="!docked" class="pip-ctrl-btn pip-expand" type="button" aria-label="Open Control view" title="Open full Control view"
+				<button v-if="!docked" class="pip-ctrl-btn pip-expand" type="button" aria-label="Open Live view" title="Open full Live view"
 					@pointerdown.stop @click="emit('open-streaming')">
 					<UiIcon name="expand-screen" />
 				</button>

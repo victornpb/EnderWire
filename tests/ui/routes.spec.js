@@ -10,7 +10,7 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, brow
 	const tabs = page.getByRole('navigation', { name: 'Remote views' });
 	const donutTabs = page.getByRole('navigation', { name: 'DonutSMP views' });
 	await expect(donutTabs.getByRole('button', { name: 'Buy Auction', exact: true })).toHaveAttribute('aria-current', 'true');
-	await expect(tabs.getByRole('button')).toHaveText(['Control', 'Inventory', 'DonutSMP', 'Chat', 'Control Panel']);
+	await expect(tabs.getByRole('button')).toHaveText(['Live', 'Inventory', 'DonutSMP', 'Chat', 'Control Panel']);
 	await expect(donutTabs.getByRole('button')).toHaveText(['Buy Auction', 'Market', 'Orders']);
 	const header = page.locator('header[aria-label="Session and game settings"]');
 	await header.getByRole('button', { name: 'Menu', exact: true }).click();
@@ -35,7 +35,7 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, brow
 		[donutTabs, 'Market', '/donutsmp/market'],
 		[donutTabs, 'Buy Auction', '/donutsmp/buy'],
 		[tabs, 'Inventory', '/inventory'],
-		[tabs, 'Control', '/control'],
+		[tabs, 'Live', '/live'],
 		[tabs, 'Chat', '/chat'],
 		[tabs, 'Control Panel', '/control-panel']
 	]) {
@@ -75,4 +75,43 @@ test('DonutSMP routes fall back to Inventory on other servers', async ({ page, r
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	await expect(page).toHaveURL('/inventory');
 	await expect(page.getByRole('navigation', { name: 'Remote views' }).getByRole('button', { name: 'Inventory', exact: true })).toHaveAttribute('aria-current', 'true');
+});
+
+test('Market item view labels Buy in Auction and smart-selects /stack vs /item from scanned listings', async ({ page, request }) => {
+	const now = Date.now();
+	const obs = (id, itemId, name, quantity, price) => ({
+		id, scanId: 'smart-basis', observedAt: now, page: 1, slot: 0,
+		itemId, name, quantity, price, priceCents: price * 100, unitPrice: price / quantity,
+		details: [], tooltip: [name, '$ ' + price], variant: JSON.stringify([itemId, name, []]), iconUrl: ''
+	});
+	await request.post('/__fixture', {
+		data: {
+			state: { ...fixture(), enabled: true },
+			marketRows: [
+				obs('s1', 'minecraft:emerald', 'Emerald', 64, 640),
+				obs('s2', 'minecraft:emerald', 'Emerald', 64, 640),
+				obs('s3', 'minecraft:emerald', 'Emerald', 64, 640),
+				obs('s4', 'minecraft:emerald', 'Emerald', 1, 12),
+				obs('i1', 'minecraft:nether_star', 'Nether Star', 1, 500),
+				obs('i2', 'minecraft:nether_star', 'Nether Star', 1, 510),
+				obs('i3', 'minecraft:nether_star', 'Nether Star', 1, 520),
+				obs('i4', 'minecraft:nether_star', 'Nether Star', 64, 30000)
+			]
+		}
+	});
+
+	await page.goto('/donutsmp/market');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+
+	const basisGroup = page.getByRole('group', { name: 'Price basis' });
+	await page.locator('.catalog-table tbody tr', { hasText: 'Emerald' }).getByRole('button').click();
+	await expect(page.getByRole('button', { name: /Buy in Auction/ })).toBeVisible();
+	await expect(basisGroup.getByRole('button', { name: 'Stack', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await page.screenshot({ path: '.local/market-buy-btn.png' });
+
+	await page.getByRole('button', { name: 'Back', exact: true }).click();
+	await page.locator('.catalog-table tbody tr', { hasText: 'Nether Star' }).getByRole('button').click();
+	await expect(page.getByRole('button', { name: /Buy in Auction/ })).toBeVisible();
+	await expect(basisGroup.getByRole('button', { name: 'Item', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });

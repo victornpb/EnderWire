@@ -18,7 +18,7 @@ test('touch layout editor separates desktop/mobile and portrait/landscape and su
 	});
 
 	await page.setViewportSize({ width: 1280, height: 800 });
-	await page.goto('/control');
+	await page.goto('/live');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 

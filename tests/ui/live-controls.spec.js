@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
-	await page.getByRole('button', { name: 'Control', exact: true }).click();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	await expect(page.getByRole('group', { name: 'Movement thumbstick' })).toBeEnabled();
 });
 
@@ -177,7 +177,7 @@ test('preview settings persist when returning to Control', async ({ page }) => {
 	await apply.click();
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
-	await page.getByRole('button', { name: 'Control', exact: true }).click();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	await streaming.click();
 	await expect(preset).toContainText('Custom');
 	await expect(rate).toHaveValue('45');
@@ -195,7 +195,7 @@ test('saved zero JPEG quality loads at the supported minimum', async ({ page }) 
 		fps: 20, width: 640, quality: 0, preset: 'custom'
 	})));
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
-	await page.getByRole('button', { name: 'Control', exact: true }).click();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	await page.getByRole('button', { name: 'Streaming', exact: true }).click();
 	await expect(page.getByRole('combobox', { name: 'Preview FPS' })).toHaveValue('20');
 	await expect(page.getByRole('combobox', { name: 'Preview width' })).toHaveValue('640');
@@ -217,7 +217,7 @@ test('coordinate visibility cycles and persists while the target shows only its 
 	await coordinates.click();
 	await expect(coordinates).toContainText('\u2022\u2022\u2022 / \u2022\u2022\u2022 / \u2022\u2022\u2022');
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
-	await page.getByRole('button', { name: 'Control', exact: true }).click();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	await expect(coordinates).toContainText('\u2022\u2022\u2022 / \u2022\u2022\u2022 / \u2022\u2022\u2022');
 	await coordinates.click();
 	await expect(coordinates).toContainText('128 / 64 / -32');
@@ -327,7 +327,7 @@ test('picture-in-picture moves, resizes, and temporarily overrides stream qualit
 			settings.push({ width, fps, quality });
 		});
 	});
-	const control = page.getByRole('button', { name: 'Control', exact: true });
+	const control = page.getByRole('button', { name: 'Live', exact: true });
 	const inventory = page.getByRole('button', { name: 'Inventory', exact: true });
 	await inventory.click();
 	const saved = { width: 1280, fps: 20, quality: 30 };

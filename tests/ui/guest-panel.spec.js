@@ -72,7 +72,7 @@ test('Control Panel manages guest access, password, stream permission, active gu
 		await guestPage.getByLabel('Password', { exact: true }).fill('guest-pass-123');
 		await guestPage.getByRole('button', { name: 'Connect to your client' }).click();
 		const guestTabs = guestPage.getByRole('navigation', { name: 'Remote views' });
-		await expect(guestTabs.getByRole('button', { name: 'Control', exact: true })).toBeVisible();
+		await expect(guestTabs.getByRole('button', { name: 'Live', exact: true })).toBeVisible();
 		await expect(guestCard).toContainText('1 connected');
 		await expect(guestCard.getByRole('list', { name: 'Connected guests' })).toContainText('127.0.0.1');
 		await expect(guestCard.getByRole('list', { name: 'Connected guests' })).toContainText('Watching stream');
@@ -138,7 +138,7 @@ test('Control Panel manages guest access, password, stream permission, active gu
 
 		// Owner disables guest stream viewing -> Control tab & PiP vanish immediately on guest
 		await guestCard.getByLabel('Allow guests to watch stream').uncheck();
-		await expect(guestTabs.getByRole('button', { name: 'Control', exact: true })).toHaveCount(0);
+		await expect(guestTabs.getByRole('button', { name: 'Live', exact: true })).toHaveCount(0);
 		await expect(guestCard.getByRole('list', { name: 'Connected guests' })).not.toContainText('Watching stream');
 
 		// Owner disconnects the guest directly from Control Panel -> header indicator disappears again
@@ -255,7 +255,7 @@ test('guest remote view hides sign-in banner while keeping disabled controls', a
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Guest', exact: true }).click();
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
-	const viewTab = page.getByRole('button', { name: /Remote View|Control/, exact: true }).first();
+	const viewTab = page.getByRole('button', { name: /Live|Remote View|Control/, exact: true }).first();
 	await viewTab.click();
 
 	await expect(page.getByRole('region', { name: 'Game view' })).toBeVisible();

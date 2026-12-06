@@ -42,6 +42,8 @@
 									<strong v-else-if="run.phase === 'listing' || run.phase === 'awaiting'">Listing stack from slot {{ run.slot + 1 }}</strong>
 									<strong v-else-if="run.phase === 'full'" class="sale-wait"><UiIcon name="hourglass" /><span>Auction house full. Waiting for a sale.</span></strong>
 									<strong v-else-if="run.phase === 'waiting-slots'" class="sale-wait"><UiIcon name="hourglass" /><span v-if="waitingThreshold === 1">Waiting for a sale to free an allocated slot.</span><span v-else>Waiting for {{ waitingThreshold }} allocated slots to free up.</span></strong>
+									<strong v-else-if="run.phase === 'complete' && run.completionReason === 'time'">Run ended at the time limit.</strong>
+									<strong v-else-if="run.phase === 'complete' && run.completionReason === 'listings'">Run ended at the listing limit.</strong>
 									<strong v-else-if="run.phase === 'complete'">Completed enabled directives.</strong>
 									<strong v-else-if="resumable && !resumeDraft && carried?.count">Place the held stack before starting a new run.</strong>
 									<strong v-else-if="run.phase === 'stopped' && resumeDraft">Auto sell stopped. Edit the sale to start a new run.</strong>

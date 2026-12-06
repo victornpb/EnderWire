@@ -58,8 +58,8 @@
 			</footer>
 		</div>
 	</main>
-	<main v-else class="app-shell" :class="{ 'dock-right': chatPosition === 'right', 'chat-collapsed': !dockExpanded, 'control-shell': ui.tab === 'control', 'landscape-control': landscapeControl, 'landscape-immersive': landscapeControl && ui.landscapeImmersive }" :style="dockStyle">
-		<div class="app-body" :class="{ 'chat-page': ui.tab === 'chat', 'world-page': ui.tab === 'control' }">
+	<main v-else class="app-shell" :class="{ 'dock-right': chatPosition === 'right', 'chat-collapsed': !dockExpanded, 'control-shell': ui.tab === 'live', 'landscape-control': landscapeControl, 'landscape-immersive': landscapeControl && ui.landscapeImmersive }" :style="dockStyle">
+		<div class="app-body" :class="{ 'chat-page': ui.tab === 'chat', 'world-page': ui.tab === 'live' }">
 		<header id="more-menu" class="topbar" :class="{ 'info-popover compact-session': compactControl, 'no-stats': !(ui.state.connected && !ui.offline) }" :popover="compactControl ? 'auto' : null" aria-label="Session and game settings">
 			<div class="brand">
 				<span class="connection" aria-label="Connection status">
@@ -214,7 +214,7 @@
 		<div class="workspace" :class="{ 'with-sidebar': hasSidebar, 'board-workspace': boardView }">
 			<ServerConnectView v-if="serverDisconnected" :state="ui.state" :guest="ui.guest" :busy="ui.busy" @join="joinServer" />
 			<section v-else class="main-view" :class="{ 'interaction-blocked': boardView && ui.mode !== 'inspect' && interactionBlock }" :data-tap-mode="boardView ? ui.mode : null">
-				<ControlView v-if="canWatchStream && (ui.tab === 'control' || pipActive)" ref="world-controls" :active="ui.tab === 'control'" :compact="compactControl" :orientation="ui.viewport.width > ui.viewport.height ? 'landscape' : 'portrait'" :pip="pipActive" :pip-docked="pipDocked" :can-dock-pip="dockExpanded" @toggle-pip-dock="setPipFloating(!ui.pipFloating)" @open-streaming="openControlFromPip" @close-pip="setPip(false)" :remote="ui.remote" :state="ui.state" :guest="ui.guest" :offline="ui.offline" :busy="ui.busy" :active-task="activeTask" :enabled="canHoldInput" @stop="stop" @enable="enable" @resume-game="act('resume-game')" @error="ui.error = $event" @hotbar="selectHotbar" />
+				<LiveView v-if="canWatchStream && (ui.tab === 'live' || pipActive)" ref="world-controls" :active="ui.tab === 'live'" :compact="compactControl" :orientation="ui.viewport.width > ui.viewport.height ? 'landscape' : 'portrait'" :pip="pipActive" :pip-docked="pipDocked" :can-dock-pip="dockExpanded" @toggle-pip-dock="setPipFloating(!ui.pipFloating)" @open-streaming="openLiveFromPip" @close-pip="setPip(false)" :remote="ui.remote" :state="ui.state" :guest="ui.guest" :offline="ui.offline" :busy="ui.busy" :active-task="activeTask" :enabled="canHoldInput" @stop="stop" @enable="enable" @resume-game="act('resume-game')" @error="ui.error = $event" @hotbar="selectHotbar" />
 				<template v-if="ui.tab === 'donutsmp' && onDonutSmp">
 					<div class="subnav-bar">
 						<nav aria-label="DonutSMP views">
@@ -307,27 +307,23 @@
 							<p v-if="ui.guest" class="muted cp-guest-note">Guest access is read-only. Session and security controls are hidden.</p>
 							<Teleport v-else defer to="#header-session-controls" :disabled="ui.tab === 'control-panel'">
 								<div class="session-controls">
-									<button v-if="ui.tab === 'control-panel' && ui.state.player && ui.state.protocolVersion >= 7" class="text-button top-hotbar" type="button" aria-label="Toggle hotbar" aria-describedby="active-slot-summary" title="Show or hide hotbar" :aria-pressed="!ui.dock.hudCollapsed" @click="editDock('hudCollapsed', !ui.dock.hudCollapsed)" data-local-keys>
-										<span class="hotbar-icon">
-											<img v-if="activeHotbarItem?.count && icons[activeHotbarItem.iconKey]" :src="icons[activeHotbarItem.iconKey]" alt="">
-											<UiIcon v-else name="hand" />
-											<span class="slot-index">{{ ui.state.player.selectedSlot + 1 }}</span>
-										</span>
-										<span class="cp-hotbar-label" aria-hidden="true">Hotbar</span>
-										<span id="active-slot-summary" class="sr-only">Slot {{ ui.state.player.selectedSlot + 1 }}. <span v-if="activeHotbarItem?.count">{{ activeHotbarItem.name }}</span><span v-else>Empty hand</span></span>
-									</button>
 									<div class="session-actions" :class="{ confirming: ui.confirmStop }">
 										<template v-if="ui.confirmStop">
 											<button class="game-button stop-button confirm-stop-button" type="button" aria-label="Stop" @click="confirmStopNow"><span>Stop</span></button>
 											<button class="game-button cancel-stop-button" type="button" @click="cancelStopConfirm"><span>Cancel</span></button>
 										</template>
 										<template v-else>
-											<button v-if="!ui.state.enabled" class="game-button enable-button" type="button" aria-label="Enable controls" title="Enable controls" :disabled="!ui.state.connected || ui.offline || ui.busy" @click="enable"><UiIcon name="controls" /><span>Enable controls</span></button>
-											<button v-if="ui.state.paused" class="game-button resume-button" type="button" aria-label="Resume game" title="Resume game" :disabled="!canAct" @click="act('resume-game')"><UiIcon name="play" /><span>Resume game</span></button>
-											<button v-else-if="ui.state.screen?.gameplay === true" class="game-button" type="button" aria-label="Pause game" title="Pause game" :disabled="!canAct || !updated" @click="act('pause-game')"><UiIcon name="pause" /><span>Pause game</span></button>
-											<button v-else class="game-button" type="button" aria-label="Close screen" title="Close screen" :disabled="!canHoldInput" @click="sendEscape"><UiIcon name="close" /><span>Close screen</span></button>
-											<button class="game-button stop-button" type="button" aria-label="Stop" title="Stop" @click="requestStop"><UiIcon name="stop" /><span>Stop</span></button>
-											<button v-if="ui.state.connected" class="game-button disconnect-button" type="button" aria-label="Disconnect from server" title="Disconnect from server" :disabled="ui.offline || ui.busy" @click="disconnectGame"><UiIcon name="close" /><span>Disconnect</span></button>
+											<span class="session-group session-group-game">
+												<button v-if="ui.state.paused" class="game-button resume-button" type="button" aria-label="Resume game" title="Resume game" :disabled="!canAct" @click="act('resume-game')"><UiIcon name="play" /><span>Resume game</span></button>
+												<button v-else-if="ui.state.screen?.gameplay === true" class="game-button" type="button" aria-label="Pause game" title="Pause game" :disabled="!canAct || !updated" @click="act('pause-game')"><UiIcon name="pause" /><span>Pause game</span></button>
+												<button v-else class="game-button" type="button" aria-label="Close screen" title="Close screen" :disabled="!canHoldInput" @click="sendEscape"><UiIcon name="close" /><span>Close screen</span></button>
+												<button v-if="ui.state.connected" class="game-button disconnect-button" type="button" aria-label="Disconnect from server" title="Disconnect from server" :disabled="ui.offline || ui.busy" @click="disconnectGame"><UiIcon name="close" /><span>Disconnect</span></button>
+											</span>
+											<span class="session-group-divider" aria-hidden="true"></span>
+											<span class="session-group session-group-mod">
+												<button v-if="!ui.state.enabled" class="game-button enable-button" type="button" aria-label="Enable controls" title="Enable controls" :disabled="!ui.state.connected || ui.offline || ui.busy" @click="enable"><UiIcon name="controls" /><span>Enable controls</span></button>
+												<button class="game-button stop-button" type="button" aria-label="Stop" title="Stop" @click="requestStop"><UiIcon name="stop" /><span>Stop</span></button>
+											</span>
 										</template>
 									</div>
 								</div>
@@ -364,8 +360,8 @@
 									<div class="cp-card-body cp-settings-list">
 										<label class="cp-setting-row cp-toggle-row" for="cp-auto-switch-container">
 											<span class="cp-setting-info">
-												<span class="cp-setting-title">Auto-switch on Control</span>
-												<span class="cp-setting-desc">Switch to Inventory when a container opens on the Control page, and return when closed.</span>
+												<span class="cp-setting-title">Auto-switch on Live</span>
+												<span class="cp-setting-desc">Switch to Inventory when a container opens on the Live tab, and return when closed.</span>
 											</span>
 											<span class="cp-switch-wrap">
 												<input id="cp-auto-switch-container" class="cp-toggle-input" type="checkbox" :checked="ui.autoSwitchContainer" @change="setAutoSwitchContainer($event.target.checked)">
@@ -493,7 +489,7 @@
 		</div>
 		</div>
 		<div class="chat-dock" :class="{ 'with-pip': pipDocked }">
-			<ChatDock v-if="dockExpanded" ref="chat-dock" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canTypeChat" :can-send="canAct" :can-pip="ui.state.protocolVersion >= 6 && ui.tab !== 'control' && canWatchStream" :pip="ui.pip" :mobile="isMobileLayout" :can-history-up="canChatHistoryUp" :can-history-down="canChatHistoryDown" :has-more="ui.journal.hasMore" :loading-more="ui.journal.loadingOlder" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="setChatMessage" @history="stepChatHistory" @load-more="loadOlderJournal" @send="sendMessage" @toggle-pip="togglePip" />
+			<ChatDock v-if="dockExpanded" ref="chat-dock" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canTypeChat" :can-send="canAct" :can-pip="ui.state.protocolVersion >= 6 && ui.tab !== 'live' && canWatchStream" :pip="ui.pip" :mobile="isMobileLayout" :can-history-up="canChatHistoryUp" :can-history-down="canChatHistoryDown" :has-more="ui.journal.hasMore" :loading-more="ui.journal.loadingOlder" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="setChatMessage" @history="stepChatHistory" @load-more="loadOlderJournal" @send="sendMessage" @toggle-pip="togglePip" />
 			<div v-show="pipDocked" id="pip-dock" class="pip-dock"></div>
 		</div>
 		<div v-if="ui.tab !== 'chat' && !compactControl && !dockExpanded && ui.chatFilters.chat && visibleChatOverlay.length" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in visibleChatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>
@@ -540,7 +536,7 @@ import PlayerVitals from './components/PlayerVitals.vue';
 import ChatDock from './components/ChatDock.vue';
 import InventoryTop from './components/InventoryTop.vue';
 import PlayerHud from './components/PlayerHud.vue';
-import ControlView from './components/ControlView.vue';
+import LiveView from './components/LiveView.vue';
 import ServerConnectView from './components/ServerConnectView.vue';
 import TooltipLines from './components/TooltipLines.vue';
 import { isDonutSmp } from '../../shared/donutsmp.js';
@@ -570,7 +566,7 @@ const chatDock = useTemplateRef('chat-dock');
 const chatPageInput = useTemplateRef('chat-page-input');
 const buyConfirmDialogEl = useTemplateRef('buy-confirm-dialog');
 const donutTabs = [{ id: 'buy', label: 'Buy Auction' }, { id: 'market', label: 'Market' }, { id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }];
-const tabs = [{ id: 'control', label: 'Control', icon: 'world' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP' }, { id: 'chat', label: 'Chat' }, { id: 'control-panel', label: 'Control Panel', icon: 'settings' }];
+const tabs = [{ id: 'live', label: 'Live', icon: 'live' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP' }, { id: 'chat', label: 'Chat' }, { id: 'control-panel', label: 'Control Panel', icon: 'settings' }];
 const modes = [{ id: 'interact', label: 'Interact' }, { id: 'inspect', label: 'Inspect' }, { id: 'left', label: 'Left click' }, { id: 'right', label: 'Right click' }, { id: 'quick-move', label: 'Shift click' }];
 const touchDevice = matchMedia('(pointer: coarse)').matches;
 const mobileLaunch = touchDevice || innerWidth <= 760;
@@ -668,11 +664,11 @@ const connectionIndicatorLabel = computed(() => {
 	return connectionBreakdownText.value ? `${total} connected (${connectionBreakdownText.value})` : `${total} connected`;
 });
 const connectionIndicatorTitle = computed(() => ui.guest ? connectionIndicatorLabel.value : `${connectionIndicatorLabel.value} — View active connections and history`);
-const remoteTabs = computed(() => tabs.filter(tab => (tab.id !== 'donutsmp' || onDonutSmp.value) && (tab.id !== 'control' || canWatchStream.value)));
+const remoteTabs = computed(() => tabs.filter(tab => (tab.id !== 'donutsmp' || onDonutSmp.value) && (tab.id !== 'live' || canWatchStream.value)));
 const isMobileLayout = computed(() => touchDevice || ui.viewport.width <= 760);
 const autoSellAvailable = computed(() => ui.autoSellEnabled || Boolean(ui.sell?.running));
 const visibleDonutTabs = computed(() => donutTabs.filter(tab => tab.id !== 'sell' || autoSellAvailable.value));
-const landscapeControl = computed(() => ui.tab === 'control' && touchDevice && ui.viewport.width > ui.viewport.height);
+const landscapeControl = computed(() => ui.tab === 'live' && touchDevice && ui.viewport.width > ui.viewport.height);
 watch(landscapeControl, active => {
 	if (!active) ui.landscapeImmersive = false;
 	const collapseBrowserChrome = Boolean(active && touchDevice && !standaloneDisplay());
@@ -680,10 +676,10 @@ watch(landscapeControl, active => {
 	if (collapseBrowserChrome) requestAnimationFrame(() => window.scrollTo(0, 1));
 	else if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
 }, { immediate: true });
-const compactControl = computed(() => ui.tab === 'control' && (ui.viewport.width <= 760 || touchDevice));
+const compactControl = computed(() => ui.tab === 'live' && (ui.viewport.width <= 760 || touchDevice));
 const hudStatusMode = computed(() => landscapeControl.value && ui.dock.statusMode === 'normal' ? 'compact' : ui.dock.statusMode);
 const dockExpanded = computed(() => compactControl.value ? ui.controlChatOpen : !ui.dock.collapsed && ui.tab !== 'chat');
-const pipActive = computed(() => ui.pip && canWatchStream.value && ui.state.protocolVersion >= 6 && ui.tab !== 'control');
+const pipActive = computed(() => ui.pip && canWatchStream.value && ui.state.protocolVersion >= 6 && ui.tab !== 'live');
 const pipDocked = computed(() => pipActive.value && dockExpanded.value && !ui.pipFloating);
 function togglePip() {
 	setPip(!ui.pip);
@@ -719,7 +715,7 @@ function applySettings(value) {
 		if (ui.tab === 'donutsmp') openDonutTab('buy', true);
 		else ui.donutTab = 'buy';
 	}
-	if (!canWatchStream.value && ui.tab === 'control') {
+	if (!canWatchStream.value && ui.tab === 'live') {
 		changeTab('inventory', { automatic: true });
 	}
 }
@@ -1086,7 +1082,7 @@ function applyMarketRoute(route) {
 	ui.market.lastItem = { itemId, name: itemId.replace(/^minecraft:/, '').replaceAll('_', ' '), variant };
 	ui.market.historyMode = true;
 	editMarket('view', nextView);
-	void loadMarketHistory();
+	void loadMarketHistory({ autoBasis: !params.has('basis') });
 }
 let catalogRequest = 0; let historyRequest = 0; let watchlistGeneration = 0; let marketJobWaiter;
 async function loadMarketCatalog() {
@@ -1107,7 +1103,7 @@ async function browseMarketItem(item) {
 	editMarket('view', { ...ui.market.view });
 	ui.market.historyMode = true;
 	syncMarketUrl({ push: true });
-	await loadMarketHistory();
+	await loadMarketHistory({ autoBasis: true });
 }
 function closeMarketItem() {
 	ui.market.historyMode = false;
@@ -1145,7 +1141,7 @@ function openBuyItemInMarket({ itemId = '', name = '', variant = null, quantity 
 		editMarket('view', { ...ui.market.view });
 		ui.market.historyMode = true;
 		changeTab('donutsmp', { donutTab: 'market' });
-		void loadMarketHistory();
+		void loadMarketHistory({ autoBasis: true });
 		return;
 	}
 	ui.market.historyMode = false;
@@ -1199,7 +1195,26 @@ async function refreshMarketWatchlist(entries) {
 		editMarket('form', baseForm); void loadMarketCatalog();
 	}
 }
-async function loadMarketHistory() {
+function preferredMarketBasis(distributions, variant) {
+	if (!Array.isArray(distributions) || !distributions.length) return null;
+	const profile = (variant && distributions.find(entry => entry.variant === variant)) || distributions[0];
+	const sizes = profile?.all?.sizes;
+	if (!Array.isArray(sizes) || !sizes.length) return null;
+	let total = 0;
+	let single = 0;
+	let stack = 0;
+	for (const size of sizes) {
+		const count = Number(size?.observations) || 0;
+		total += count;
+		if (size.quantity === 1) single += count;
+		else if (size.quantity === 64) stack += count;
+	}
+	if (!total) return null;
+	if (stack > total / 2) return 'stack';
+	if (single > total / 2) return 'item';
+	return null;
+}
+async function loadMarketHistory({ autoBasis = false } = {}) {
 	if (!onDonutSmp.value) return;
 	void loadMarketCatalog();
 	const request = ++historyRequest; ui.market.historyLoading = true; ui.error = '';
@@ -1207,6 +1222,13 @@ async function loadMarketHistory() {
 		const result = await ui.remote.marketHistory({ query: ui.market.form.query, stackSize: ui.market.form.stackSize, details: ui.market.form.details, ...marketPeriodBounds(ui.market.view.period, Date.now(), ui.market.view.from, ui.market.view.to), limit: 1000, scanId: null, variant: ui.market.view.variant });
 		if (request !== historyRequest) return;
 		ui.market.distributions = result.distributions; ui.market.history = result.observations; ui.market.historyTruncated = result.truncated; ui.market.historyMode = true;
+		if (autoBasis) {
+			const preferred = preferredMarketBasis(result.distributions, ui.market.view.variant);
+			if (preferred && ui.market.view.distributionPriceBasis !== preferred) {
+				editMarket('view', { ...ui.market.view, distributionPriceBasis: preferred });
+				syncMarketUrl();
+			}
+		}
 	} catch (error) { ui.error = error.message; } finally { if (request === historyRequest) ui.market.historyLoading = false; }
 }
 const legacySellDraftKey = __APP_SLUG_NAME__ + ':sell-draft';
@@ -1296,8 +1318,8 @@ const canClick = computed(() => canAct.value && ui.state.screen?.interactive && 
 function openDonutTab(donutTab, automatic = false) {
 	if (onDonutSmp.value) changeTab('donutsmp', { donutTab, automatic });
 }
-function openControlFromPip() {
-	changeTab('control');
+function openLiveFromPip() {
+	changeTab('live');
 }
 function readTabRoute() {
 	const path = location.pathname.replace(/\/$/, '');
@@ -1319,13 +1341,14 @@ function readTabRoute() {
 		}
 		return null;
 	}
+	if (segments.length === 1 && tab === 'control') return { tab: 'live' };
 	if (segments.length === 1 && tabs.some(view => view.id === tab)) return { tab };
 	return null;
 }
 function restoreTab() {
 	if (!ui.remote) return;
 	const route = readTabRoute();
-	if (route?.tab === 'control' && !canWatchStream.value) {
+	if (route?.tab === 'live' && !canWatchStream.value) {
 		changeTab('inventory', { automatic: true });
 		return;
 	}
@@ -1348,11 +1371,11 @@ function restoreTab() {
 function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory = false } = {}) {
 	// The first game snapshot and job updates must leave explicit URLs available for restoration after login.
 	if (automatic && !ui.remote && readTabRoute()) return;
-	if (tab === 'control' && !canWatchStream.value) tab = 'inventory';
+	if (tab === 'live' && !canWatchStream.value) tab = 'inventory';
 	if (tab === 'donutsmp' && !onDonutSmp.value) tab = 'inventory';
 	if (tab === 'donutsmp' && donutTab === 'sell' && !autoSellAvailable.value) donutTab = 'buy';
 	if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab;
-	if (tab === 'control' && ui.tab !== 'control') {
+	if (tab === 'live' && ui.tab !== 'live') {
 		ui.controlChatOpen = false;
 	}
 	if (!automatic) {
@@ -1416,13 +1439,13 @@ function applyState(state) {
 	const isAuctionScreen = onDonutSmp.value && auctionPage(state.screen) !== null;
 	if (container !== ui.lastContainer) { ui.gesture = null; desktop?.cancel(); }
 	if (state.screen?.interactive && container !== ui.lastContainer && !isRunning.value) {
-		if (ui.tab === 'control') {
+		if (ui.tab === 'live') {
 			if (isAuctionScreen && ui.autoSwitchAuctionBuy) {
-				containerReturnTab = 'control';
+				containerReturnTab = 'live';
 				containerReturnDonutTab = ui.donutTab;
 				changeTab('donutsmp', { donutTab: 'buy', automatic: true });
 			} else if (ui.autoSwitchContainer) {
-				containerReturnTab = 'control';
+				containerReturnTab = 'live';
 				containerReturnDonutTab = ui.donutTab;
 				changeTab('inventory', { automatic: true });
 			}
@@ -2062,7 +2085,7 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window
 	--control-label-size: 13px; --control-border: 2px solid #111; --equipped-bg: #356d78; --equipped-border: #a4f0ff; --equipped-ring: inset 0 0 0 3px var(--equipped-border); --movement-pad-width: 260px;
 	--tooltip-layer: 1000; --tooltip-max-width: 420px; --tooltip-frame: 2px solid var(--tooltip-border); --tooltip-shadow: 0 0 0 2px #160b20; --cursor-size: 36px;
 	--dock-min-height: 160px; --dock-min-width: 240px; --dock-control: 32px; --dock-grip: 6px; --top-item-size: 24px; --vital-icon-size: 14px; --hud-status-width: 240px;
-	--compact-chat-height: 240px; --chat-log-size: 14px; --chat-preview-size: 13px; --sell-content-width: 720px; --sell-inventory-width: 420px; --sell-card-width: 280px; --sell-editor-width: 640px; --delay-icon-size: 28px; --pip-width: 320px; --pip-min-width: 160px; --pip-shadow: 0 8px 24px rgb(0 0 0 / 55%); --world-panel-width: 336px; --world-touch: 44px; --world-screen-off: #000;
+	--compact-chat-height: 240px; --chat-log-size: 12px; --chat-preview-size: 11px; --sell-content-width: 720px; --sell-inventory-width: 420px; --sell-card-width: 280px; --sell-editor-width: 640px; --delay-icon-size: 28px; --pip-width: 320px; --pip-min-width: 160px; --pip-shadow: 0 8px 24px rgb(0 0 0 / 55%); --world-panel-width: 336px; --world-touch: 44px; --world-screen-off: #000;
 	--touch-stick-size: 152px; --touch-actions-width: 212px; --touch-key-min: 44px; --touch-key-size: 52px; --touch-actions-height: calc(2 * var(--touch-key-size) + var(--touch-key-min) + 2 * var(--gap-sm)); --touch-key-radius: 12px; --touch-jump-icon: 26px; --touch-edit-handle: 24px; --touch-edit-stick-min: 72px;
 	--touch-portrait-stick-size: 184px; --touch-portrait-deck-min: 212px; --touch-grid-line: rgb(255 255 255 / 26%); --touch-grid-subline: rgb(255 255 255 / 10%);
 	--landscape-nav-height: 30px; --landscape-menu-key-height: 28px;
@@ -2070,7 +2093,7 @@ onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window
 	--panel-gap: 12px; --nav-size: 12px; --status-size: 11px; --sidebar-narrow: 240px; --empty-height: 160px;
 	--status-layer: 20; --status-width: 460px;
 	--minecraft-text: #ffffff;
-	--chat-overlay-width: 360px; --chat-overlay-bg: #101010b3; --chat-toast-height: 24dvh; --chat-overlay-font: 13px/1.4 'Game UI', monospace;
+	--chat-overlay-width: 360px; --chat-overlay-bg: #101010b3; --chat-toast-height: 24dvh; --chat-overlay-font: 11.5px/1.4 'Game UI', monospace;
 	--hud-slot: 44px; --hud-frame: 2px; --hud-bg: #161616f5; --hud-meter-height: 12px; --hud-xp-height: 5px; --hud-level-size: 12px;
 	--inventory-label-size: clamp(10px, 1.4vw, 16px);
 	--price-listed: #80bfff; --price-tax: #f0b55a; --price-final: #ff8888; --tax-input-width: 100px;
@@ -2268,6 +2291,8 @@ img { image-rendering: pixelated; }
 .conn-pop-value { color: var(--white); font-variant-numeric: tabular-nums; }
 .conn-pop-value.is-guest { color: var(--accent); }
 .session-actions { order: 4; margin-left: auto; display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.session-group { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.session-group-divider { width: 1px; height: 16px; margin-inline: 2px; background: color-mix(in srgb, var(--line) 65%, transparent); flex: none; }
 .menu-trigger { order: 5; position: relative; margin-left: 20px; anchor-name: --app-menu-trigger; }
 .menu-alert-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--error); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
 .mobile-menu-trigger { position: relative; flex: none; width: 38px; padding: 0; border-bottom-color: transparent; color: var(--text); }
@@ -2893,32 +2918,15 @@ img { image-rendering: pixelated; }
 }
 .control-panel .session-actions {
 	margin-left: 0;
-	flex: 0 1 auto;
+	flex: 1 1 auto;
 	min-width: 0;
 	max-width: 100%;
+	justify-content: space-between;
 	flex-wrap: wrap;
-	gap: 6px;
+	gap: 8px;
 }
-.control-panel .top-hotbar {
-	min-height: 32px;
-	padding: 4px 10px;
-	gap: 7px;
-	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-	border-radius: 3px;
-	background: #1e1e1e;
-	color: var(--text);
-	font-size: 12px;
-}
-.control-panel .top-hotbar:hover {
-	background: #2a2a2a;
-	border-color: var(--muted);
-	color: var(--white);
-}
-.control-panel .top-hotbar[aria-pressed='true'] {
-	border-color: color-mix(in srgb, var(--accent-dim) 55%, var(--line));
-}
-.cp-hotbar-label { font-size: 12px; }
-.topbar .cp-hotbar-label { display: none; }
+.control-panel .session-group { gap: 6px; }
+.control-panel .session-group-divider { display: none; }
 .control-panel .session-actions .game-button {
 	min-height: 32px;
 	padding: 4px 12px;
@@ -3405,7 +3413,7 @@ img { image-rendering: pixelated; }
 	border: 0;
 	background: transparent;
 	color: var(--white);
-	font-size: 13px;
+	font-size: 12px;
 	outline: none;
 }
 .chat-composer-field input::placeholder {

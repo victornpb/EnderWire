@@ -7,7 +7,7 @@ async function openControl(page) {
 	state.capabilities.keyboardInput = true;
 	state.screen = { ...state.screen, gameplay: true, interactive: false, title: 'Game' };
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
-	await page.goto('/control');
+	await page.goto('/live');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	await expect(page.getByRole('region', { name: 'Game view' })).toBeVisible();
@@ -70,10 +70,10 @@ test('control status hint explains when Auto Sell is running instead of saying t
 		});
 	});
 	await page.setViewportSize({ width: 1280, height: 800 });
-	await page.goto('/control');
+	await page.goto('/live');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
-	await page.getByRole('button', { name: 'Control', exact: true }).click();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	const banner = page.getByRole('status', { name: 'Control status', exact: true });
 	await expect(banner).toContainText('Controls unavailable while Auto Sell is running.');
 	await expect(banner.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();

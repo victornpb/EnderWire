@@ -222,26 +222,26 @@ function time(value) {
 }
 .message time {
 	color: #7c7c7c;
-	font-size: 10px;
+	font-size: 9.5px;
 	font-variant-numeric: tabular-nums;
 	margin-right: 7px;
 	white-space: nowrap;
 	user-select: none;
 }
 .compact .message time {
-	font-size: 9.5px;
+	font-size: 9px;
 	margin-right: 6px;
 }
 .source {
 	display: inline-block;
 	vertical-align: 1px;
-	padding: 0 5px;
-	margin-right: 6px;
+	padding: 0 4px;
+	margin-right: 5px;
 	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
 	border-radius: 2px;
 	background: #202020;
 	color: var(--muted);
-	font-size: 9.5px;
+	font-size: 8.5px;
 	line-height: 1.35;
 	letter-spacing: .04em;
 	text-transform: uppercase;

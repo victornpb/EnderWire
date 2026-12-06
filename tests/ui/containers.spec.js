@@ -206,8 +206,8 @@ test('containers auto-switch only from Control, return on close, and respect Con
 	// On Control, opening a container auto-switches to Inventory (even with menuPointer) and returns when closed.
 	state.screen.interactive = false;
 	state.screen.gameplay = true;
-	await views.getByRole('button', { name: 'Control', exact: true }).click();
-	await expect(views.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-current', 'true');
+	await views.getByRole('button', { name: 'Live', exact: true }).click();
+	await expect(views.getByRole('button', { name: 'Live', exact: true })).toHaveAttribute('aria-current', 'true');
 	await page.waitForTimeout(500);
 	state.screen.interactive = true;
 	state.screen.gameplay = false;
@@ -218,22 +218,22 @@ test('containers auto-switch only from Control, return on close, and respect Con
 
 	state.screen.interactive = false;
 	state.screen.gameplay = true;
-	await expect(views.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-current', 'true');
+	await expect(views.getByRole('button', { name: 'Live', exact: true })).toHaveAttribute('aria-current', 'true');
 
 	// Disabling Auto-switch on Control keeps the user on Control.
 	await views.getByRole('button', { name: 'Control Panel', exact: true }).click();
-	const autoSwitch = page.getByLabel('Auto-switch on Control');
+	const autoSwitch = page.getByLabel('Auto-switch on Live');
 	await expect(autoSwitch).toBeChecked();
 	await autoSwitch.uncheck();
 	await expect(autoSwitch).not.toBeChecked();
 
-	await views.getByRole('button', { name: 'Control', exact: true }).click();
+	await views.getByRole('button', { name: 'Live', exact: true }).click();
 	state.screen.interactive = true;
 	state.screen.gameplay = false;
 	state.screen.generation++;
 	state.screen.title = 'Barrel';
 	await page.waitForTimeout(600);
-	await expect(views.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-current', 'true');
+	await expect(views.getByRole('button', { name: 'Live', exact: true })).toHaveAttribute('aria-current', 'true');
 });
 
 test('auction page offer can enable auto-opening Buy Auction and still returns to Control', async ({ page }) => {
@@ -245,7 +245,7 @@ test('auction page offer can enable auto-opening Buy Auction and still returns t
 	const views = page.getByRole('navigation', { name: 'Remote views' });
 	const donutViews = page.getByRole('navigation', { name: 'DonutSMP views' });
 
-	await views.getByRole('button', { name: 'Control', exact: true }).click();
+	await views.getByRole('button', { name: 'Live', exact: true }).click();
 	await page.waitForTimeout(500);
 
 	// First auction page opens Inventory with both View as table and Always view as table buttons.
@@ -263,7 +263,7 @@ test('auction page offer can enable auto-opening Buy Auction and still returns t
 	// Closing the auction returns to Control since we were auto-switched from Control.
 	state.screen.interactive = false;
 	state.screen.gameplay = true;
-	await expect(views.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-current', 'true');
+	await expect(views.getByRole('button', { name: 'Live', exact: true })).toHaveAttribute('aria-current', 'true');
 
 	// Next auction page jumps directly to Buy Auction without stopping at Inventory.
 	state.screen.interactive = true;
@@ -275,7 +275,7 @@ test('auction page offer can enable auto-opening Buy Auction and still returns t
 	// Closing returns to Control again.
 	state.screen.interactive = false;
 	state.screen.gameplay = true;
-	await expect(views.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-current', 'true');
+	await expect(views.getByRole('button', { name: 'Live', exact: true })).toHaveAttribute('aria-current', 'true');
 });
 
 test('Buy Auction purchase confirmation dialog mode confirms in-place without leaving Buy Auction', async ({ page }) => {

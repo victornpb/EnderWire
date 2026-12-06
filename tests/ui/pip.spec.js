@@ -39,8 +39,8 @@ test('PiP renders cleanly when waiting, docked, floating, resized, and adjusting
 	await page.screenshot({ path: '.local/pip-docked-desktop.png' });
 
 	// Clicking the docked PiP surface opens Control without Streaming settings, and leaving Control restores PiP
-	await pip.getByRole('button', { name: 'Open Control view', exact: true }).click();
-	await expect(page.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-current', 'true');
+	await pip.getByRole('button', { name: 'Open Live view', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Live', exact: true })).toHaveAttribute('aria-current', 'true');
 	await expect(pip).toHaveCount(0);
 	await expect(page.getByRole('group', { name: 'Streaming settings', exact: true })).toBeHidden();
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
@@ -48,7 +48,7 @@ test('PiP renders cleanly when waiting, docked, floating, resized, and adjusting
 	await expect(pip).toHaveCSS('position', 'absolute');
 
 	// Navigating directly to Control tab and back also preserves PiP
-	await page.getByRole('button', { name: 'Control', exact: true }).click();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	await expect(pip).toHaveCount(0);
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
 	await expect(pip).toBeVisible();

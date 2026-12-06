@@ -1,6 +1,6 @@
 <template>
 	<section v-show="active" class="world-controls" aria-label="Control">
-		<h1 class="sr-only">Control</h1>
+		<h1 class="sr-only">Live</h1>
 		<div v-if="state.protocolVersion < 6" class="message-bar">Install the updated mod to use binary previews and cursor controls.</div>
 		<input v-if="(mobileMenu || touchMode) && nativeKeyboard" ref="menu-keyboard" type="text" class="menu-keyboard-input" tabindex="-1" aria-label="Type in Minecraft"
 			inputmode="text" enterkeyhint="enter" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" data-local-keys
@@ -53,15 +53,20 @@
 				</div>
 				<div id="control-settings-menu" ref="control-menu" class="control-menu" popover role="group" aria-label="Control settings" @pointerdown.stop data-local-keys>
 					<div class="control-menu-section">
+						<div class="control-menu-heading">Streaming</div>
+						<label class="ctrl-switch-row">
+							<span>Live stream</span>
+							<input class="ctrl-toggle" type="checkbox" :checked="ui.preview" @change="togglePreview">
+						</label>
 						<form class="preview-settings" @submit.prevent="configurePreview">
 							<div class="preset-picker">
-								<label id="streaming-quality-label" for="streaming-quality">Streaming quality</label>
-								<button id="streaming-quality" ref="quality-trigger" class="preset-trigger" type="button" aria-labelledby="streaming-quality-label" popovertarget="streaming-quality-options" :disabled="!ui.preview">
-									<strong v-if="selectedPreset">{{ selectedPreset.label }}</strong>
-									<strong v-else>Custom</strong>
-									<span v-if="selectedPreset" class="preset-details">{{ selectedPreset.width }} px &middot; {{ selectedPreset.fps }} FPS &middot; {{ selectedPreset.quality }}% JPEG &middot; ~{{ selectedPreset.mbps }} Mbps</span>
-									<span v-else class="preset-details">{{ previewDraft.width }} px &middot; {{ previewDraft.fps }} FPS &middot; {{ previewDraft.quality }}% JPEG</span>
-									<span class="preset-chevron" aria-hidden="true">&#9662;</span>
+								<label id="streaming-quality-label" for="streaming-quality">Quality</label>
+								<button id="streaming-quality" ref="quality-trigger" class="preset-trigger" type="button" aria-labelledby="streaming-quality-label" popovertarget="streaming-quality-options" :disabled="!ui.preview" :title="selectedPreset ? `${selectedPreset.label}: ${selectedPreset.width} px · ${selectedPreset.fps} FPS · ${selectedPreset.quality}% JPEG · ~${selectedPreset.mbps} Mbps` : `Custom: ${previewDraft.width} px · ${previewDraft.fps} FPS · ${previewDraft.quality}% JPEG`">
+									<span class="preset-value">
+										<strong>{{ selectedPreset ? selectedPreset.label : 'Custom' }}</strong>
+										<span class="preset-summary">{{ previewDraft.width }}p &middot; {{ previewDraft.fps }} FPS</span>
+									</span>
+									<span class="preset-chevron" aria-hidden="true"><UiIcon name="expand" /></span>
 								</button>
 								<div id="streaming-quality-options" ref="quality-options" class="preset-options" popover role="group" aria-label="Streaming quality options">
 									<div class="preset-options-list">
@@ -83,10 +88,6 @@
 								<button class="ctrl-btn ctrl-btn-accent" type="submit" :disabled="!ui.preview" aria-label="Apply preview settings">Apply</button>
 							</template>
 						</form>
-						<label class="ctrl-switch-row">
-							<span>Game screen</span>
-							<input class="ctrl-toggle" type="checkbox" :checked="ui.preview" @change="togglePreview">
-						</label>
 					</div>
 					<div class="control-menu-section">
 						<div class="control-menu-heading">HUD overlays</div>
@@ -1450,36 +1451,60 @@ onUnmounted(() => {
 }
 .control-menu-actions > button { flex: 1 1 0; }
 .control-menu .stop-button { width: 100%; }
-.preview-settings { display: grid; gap: 10px; }
-.preset-picker { display: grid; gap: 6px; }
+.preview-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.preset-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
 .preset-picker label {
-	color: var(--muted);
-	font-size: 10px;
-	letter-spacing: .06em;
-	text-transform: uppercase;
+	color: var(--text);
+	font-size: 12px;
 }
 .preset-trigger {
-	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
 	width: 100%;
+	min-width: 0;
+	min-height: 30px;
 	text-align: start;
-	padding: 8px 32px 8px 10px;
-	background: #0e0e0e;
-	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	padding: 0 0 0 9px;
+	background: #0c0c0c;
+	border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
 	border-radius: 3px;
 	color: var(--white);
 	font-size: 12px;
+	overflow: hidden;
 	anchor-name: --streaming-quality;
 }
 .preset-trigger:hover:not(:disabled) { border-color: var(--muted); background: #141414; }
-.preset-trigger strong { display: block; font-weight: normal; color: var(--white); }
-.preset-chevron {
-	position: absolute;
-	inset-block-start: 50%;
-	inset-inline-end: 10px;
-	transform: translateY(-50%);
-	color: var(--muted);
-	font-size: 11px;
+.preset-trigger:has(+ #streaming-quality-options:popover-open) { border-color: var(--accent-dim); }
+.preset-value {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
 }
+.preset-trigger strong {
+	font-weight: normal;
+	color: var(--white);
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.preset-summary { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.preset-chevron {
+	display: inline-grid;
+	place-items: center;
+	width: 26px;
+	height: 28px;
+	flex: none;
+	border-left: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	color: var(--muted);
+}
+.preset-chevron :deep(svg) { width: 13px; height: 13px; transition: transform .12s ease; }
+.preset-trigger:has(+ #streaming-quality-options:popover-open) .preset-chevron :deep(svg) { transform: rotate(180deg); color: var(--accent); }
 .preset-details { display: block; color: var(--muted); font-size: 10.5px; line-height: 1.45; margin-top: 1px; }
 .preset-options {
 	display: block;

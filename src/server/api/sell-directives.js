@@ -158,7 +158,11 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	let collectedThisRun = initialCollected;
 	function totalListed() { return listedThisRun; }
 	function limitReached() { return Date.now() >= deadline || runLimit.mode === 'listings' && totalListed() >= runLimit.value; }
-	function finishAtLimit() { progress('complete', { completionReason: runLimit.mode }); }
+	function finishAtLimit() {
+		advanceStep();
+		activity = appendSellActivity(activity, 'run-complete', { status: 'completed' });
+		progress('complete', { completionReason: runLimit.mode });
+	}
 	let changed = 0;
 	const wake = new Set();
 	function notify() { changed++; for (const listener of wake) listener(); }

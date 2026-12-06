@@ -80,8 +80,8 @@
 					</label>
 
 					<div class="seg-mini" role="group" aria-label="Price display">
-						<button type="button" class="seg-mini-btn" :class="{ active: view.libraryPriceBasis === 'item' }" :aria-pressed="view.libraryPriceBasis === 'item'" @click="setBasis('item')">/ item</button>
-						<button type="button" class="seg-mini-btn" :class="{ active: view.libraryPriceBasis === 'stack' }" :aria-pressed="view.libraryPriceBasis === 'stack'" @click="setBasis('stack')">/ stack</button>
+						<button type="button" class="seg-mini-btn" :class="{ active: view.libraryPriceBasis === 'item' }" :aria-pressed="view.libraryPriceBasis === 'item'" @click="setBasis('item')">Item</button>
+						<button type="button" class="seg-mini-btn" :class="{ active: view.libraryPriceBasis === 'stack' }" :aria-pressed="view.libraryPriceBasis === 'stack'" @click="setBasis('stack')">Stack</button>
 					</div>
 
 					<button type="button" class="mkt-btn mkt-btn-sm mkt-btn-ghost" :class="{ active: activeFilterCount > 0 }" popovertarget="market-catalog-filters" aria-label="Catalog display filters" title="Filter options">
@@ -218,13 +218,13 @@
 					</div>
 				</div>
 				<div class="card-header-actions">
-					<button v-if="activeItemName" class="mkt-btn mkt-btn-sm mkt-btn-primary" type="button" :title="openBuyTitle" @click="openInBuy">
+					<button v-if="activeItemName" class="mkt-btn mkt-btn-sm mkt-btn-ghost buy-auction-btn" type="button" :title="openBuyTitle" @click="openInBuy">
 						<UiIcon name="buy" />
-						<span>Open in Buy<template v-if="typeof local.heatmapQty === 'number'"> (x{{ local.heatmapQty }})</template></span>
+						<span>Buy in Auction</span>
 					</button>
 					<div class="seg-mini" role="group" aria-label="Price basis">
-						<button type="button" class="seg-mini-btn" :class="{ active: view.distributionPriceBasis === 'item' }" :aria-pressed="view.distributionPriceBasis === 'item'" @click="setBasis('item')">/ item</button>
-						<button type="button" class="seg-mini-btn" :class="{ active: view.distributionPriceBasis === 'stack' }" :aria-pressed="view.distributionPriceBasis === 'stack'" @click="setBasis('stack')">/ stack</button>
+						<button type="button" class="seg-mini-btn" :class="{ active: view.distributionPriceBasis === 'item' }" :aria-pressed="view.distributionPriceBasis === 'item'" @click="setBasis('item')">Item</button>
+						<button type="button" class="seg-mini-btn" :class="{ active: view.distributionPriceBasis === 'stack' }" :aria-pressed="view.distributionPriceBasis === 'stack'" @click="setBasis('stack')">Stack</button>
 					</div>
 				</div>
 			</header>
@@ -375,7 +375,7 @@ const activeItemName = computed(() => activeProfile.value?.name || activeCatalog
 const activeItemIcon = computed(() => activeCatalogItem.value?.iconUrl || props.history.find(r => r.variant === activeVariant.value && r.iconUrl)?.iconUrl || '');
 const openBuyTitle = computed(() => {
 	const qty = typeof local.heatmapQty === 'number' ? ` (x${local.heatmapQty})` : '';
-	return `Open ${activeItemName.value}${qty} on Buy Auction`;
+	return `Buy ${activeItemName.value}${qty} in Auction`;
 });
 function openInBuy() {
 	if (!activeItemName.value) return;
@@ -841,6 +841,8 @@ function shortId(itemId) { return String(itemId || '').replace(/^minecraft:/, ''
 	border-color: var(--accent);
 	color: var(--accent);
 }
+.buy-auction-btn :deep(svg) { color: var(--muted); }
+.buy-auction-btn:hover:not(:disabled) :deep(svg) { color: var(--accent); }
 .icon-only-btn { width: 28px; padding: 0; }
 .filter-count {
 	display: inline-grid;

@@ -138,7 +138,7 @@ test.describe('iOS mobile viewport and landscape fullscreen', () => {
 		state.screen = { ...state.screen, gameplay: true, interactive: false, title: 'Game' };
 		await page.route('**/api/state', route => route.fulfill({ json: state }));
 
-		await page.getByRole('button', { name: 'Control', exact: true }).click();
+		await page.getByRole('button', { name: 'Live', exact: true }).click();
 		await expect(page.locator('body')).not.toHaveClass(/landscape-scroll-collapse/);
 
 		// Rotate to landscape (iPhone dimensions).
@@ -204,7 +204,7 @@ test('Control view overlays FPS, coords, and target on top-left and puts all set
 	state.screen = { ...state.screen, gameplay: true, interactive: false, title: 'Game' };
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
 
-	await page.getByRole('button', { name: 'Control', exact: true }).click();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Capture cursor', exact: true })).toBeVisible();
 	const readouts = page.locator('.preview-readouts');
 	const targetOverlay = page.locator('.preview-target');
@@ -219,7 +219,7 @@ test('Control view overlays FPS, coords, and target on top-left and puts all set
 	await menuBtn.click();
 	const menu = page.getByRole('group', { name: 'Control settings', exact: true });
 	await expect(menu).toBeVisible();
-	await expect(menu.getByRole('button', { name: 'Streaming quality', exact: true })).toBeVisible();
+	await expect(menu.getByRole('button', { name: 'Quality', exact: true })).toBeVisible();
 	await expect(menu.getByRole('button', { name: 'Release inputs', exact: true })).toBeVisible();
 	await expect(menu.getByLabel('Show looking at')).toBeChecked();
 	await expect(menu.getByLabel('Show coordinates')).not.toBeChecked();
@@ -251,18 +251,18 @@ test('Control view overlays FPS, coords, and target on top-left and puts all set
 	// Control Panel Reset all preferences restores defaults without deleting data keys.
 	await page.evaluate(() => localStorage.setItem('enderwire:auction-search-history', JSON.stringify(['diamond'])));
 	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
-	await page.getByLabel('Auto-switch on Control').uncheck();
+	await page.getByLabel('Auto-switch on Live').uncheck();
 	await page.getByRole('group', { name: 'Auction purchase confirmation' }).getByRole('button', { name: 'Dialog', exact: true }).click();
 	const prefsCard = page.locator('.cp-card').filter({ hasText: 'Reset all preferences' });
 	await prefsCard.getByRole('button', { name: 'Reset defaults', exact: true }).click();
 	await prefsCard.getByRole('button', { name: 'Confirm reset', exact: true }).click();
 
 	await expect(page.locator('.message-bar[role="status"]')).toContainText('All preferences reset to defaults.');
-	await expect(page.getByLabel('Auto-switch on Control')).toBeChecked();
+	await expect(page.getByLabel('Auto-switch on Live')).toBeChecked();
 	await expect(page.getByRole('group', { name: 'Auction purchase confirmation' }).getByRole('button', { name: 'Inventory', exact: true })).toHaveAttribute('aria-pressed', 'true');
 	expect(await page.evaluate(() => localStorage.getItem('enderwire:auction-search-history'))).toBe('["diamond"]');
 	expect(await page.evaluate(() => localStorage.getItem('enderwire:look-sensitivity'))).toBeNull();
-	await page.getByRole('button', { name: 'Control', exact: true }).click();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
 	await expect(menu.getByLabel('Show coordinates')).not.toBeChecked();
 	await expect(menu).toContainText('2.0x');

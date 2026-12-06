@@ -241,3 +241,58 @@ test('top bar toggles the complete hotbar and chat and follows the equipped slot
 	await expect(page.getByRole('heading', { name: 'Live chat', exact: true })).toHaveCount(0);
 	await page.screenshot({ path: '.local/top-panel-toggles.png', fullPage: true });
 });
+
+test('chat command history supports ArrowUp/ArrowDown on desktop and focused Up/Down buttons on mobile', async ({ page }) => {
+	// Desktop ArrowUp / ArrowDown in docked chat (no mobile Up/Down bar).
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.evaluate(() => localStorage.clear());
+	await page.goto('/');
+	const dockInput = page.getByLabel('Message or slash command', { exact: true });
+	await expect(dockInput).toBeEnabled();
+	await dockInput.focus();
+	await expect(page.getByRole('group', { name: 'Command history' })).toHaveCount(0);
+
+	await dockInput.fill('/ah diamond');
+	await dockInput.press('Enter');
+	await expect(dockInput).toHaveValue('');
+	await expect(dockInput).toBeFocused();
+	await dockInput.fill('hello world');
+	await page.getByRole('button', { name: 'Send', exact: true }).click();
+	await expect(dockInput).toHaveValue('');
+	await expect(dockInput).toBeFocused();
+
+	await dockInput.fill('draft text');
+	await dockInput.press('ArrowUp');
+	await expect(dockInput).toHaveValue('hello world');
+	await dockInput.press('ArrowUp');
+	await expect(dockInput).toHaveValue('/ah diamond');
+	await dockInput.press('ArrowDown');
+	await expect(dockInput).toHaveValue('hello world');
+	await dockInput.press('ArrowDown');
+	await expect(dockInput).toHaveValue('draft text');
+
+	// Mobile focused Up/Down buttons above the input on both docked chat and full chat page.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await dockInput.blur();
+	await expect(page.getByRole('group', { name: 'Command history' })).toHaveCount(0);
+	await dockInput.focus();
+	const dockHistory = page.getByRole('group', { name: 'Command history' });
+	await expect(dockHistory).toBeVisible();
+	await page.screenshot({ path: '.local/mobile-dock-chat-history.png' });
+	await dockHistory.getByRole('button', { name: 'Previous command', exact: true }).click();
+	await expect(dockInput).toHaveValue('hello world');
+	await expect(dockInput).toBeFocused();
+	await dockHistory.getByRole('button', { name: 'Previous command', exact: true }).click();
+	await expect(dockInput).toHaveValue('/ah diamond');
+	await dockHistory.getByRole('button', { name: 'Next command', exact: true }).click();
+	await expect(dockInput).toHaveValue('hello world');
+
+	// Also works on the full Chat page.
+	await page.getByRole('button', { name: 'Open full chat', exact: true }).click();
+	const fullInput = page.getByLabel('Message or slash command', { exact: true });
+	await fullInput.focus();
+	const fullHistory = page.getByRole('group', { name: 'Command history' });
+	await expect(fullHistory).toBeVisible();
+	await fullHistory.getByRole('button', { name: 'Previous command', exact: true }).click();
+	await expect(fullInput).toHaveValue('/ah diamond');
+});

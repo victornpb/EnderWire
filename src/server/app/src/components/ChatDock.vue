@@ -5,24 +5,37 @@
 		<div class="dock-content">
 			<ChatLog :messages="messages" :filters="filters" compact />
 			<form class="composer dock-composer" @submit.prevent="$emit('send')">
+				<div v-if="mobile && focused" class="chat-history-bar" role="group" aria-label="Command history">
+					<button type="button" class="history-btn" aria-label="Previous command" title="Previous command" :disabled="!canHistoryUp" @pointerdown.prevent @mousedown.prevent @click="stepHistory(-1)"><UiIcon name="collapse" /></button>
+					<button type="button" class="history-btn" aria-label="Next command" title="Next command" :disabled="!canHistoryDown" @pointerdown.prevent @mousedown.prevent @click="stepHistory(1)"><UiIcon name="expand" /></button>
+				</div>
 				<div class="composer-field">
 					<label class="sr-only" for="dock-message">Message or slash command</label>
-					<input ref="message-input" id="dock-message" :value="message" maxlength="256" placeholder="Chat or /command" :disabled="!enabled" autocomplete="off" @input="$emit('message', $event.target.value)">
-					<button class="composer-send" :disabled="!enabled || !message.trim()">Send</button>
+					<input ref="message-input" id="dock-message" :value="message" maxlength="256" placeholder="Chat or /command" :disabled="!enabled" autocomplete="off" @focus="focused = true" @blur="focused = false" @keydown="handleKeydown" @input="$emit('message', $event.target.value)">
+					<button class="composer-send" :disabled="!canSend || !message.trim()" @pointerdown.prevent @mousedown.prevent>Send</button>
 				</div>
 			</form>
 		</div>
 	</section>
 </template>
 <script setup>
-import { computed, reactive, useTemplateRef } from 'vue';
+import { computed, reactive, ref, useTemplateRef } from 'vue';
 import ChatLog from './ChatLog.vue';
 import ChatFilters from './ChatFilters.vue';
 import UiIcon from './UiIcon.vue';
-const props = defineProps({ position: { type: String, required: true }, dock: { type: Object, required: true }, messages: { type: Array, required: true }, filters: { type: Object, required: true }, message: { type: String, required: true }, enabled: Boolean, canPip: Boolean, pip: Boolean });
-const emit = defineEmits(['change', 'resize', 'save', 'full', 'filter', 'message', 'send', 'toggle-pip']);
+const props = defineProps({ position: { type: String, required: true }, dock: { type: Object, required: true }, messages: { type: Array, required: true }, filters: { type: Object, required: true }, message: { type: String, required: true }, enabled: Boolean, canSend: Boolean, canPip: Boolean, pip: Boolean, mobile: Boolean, canHistoryUp: Boolean, canHistoryDown: Boolean });
+const emit = defineEmits(['change', 'resize', 'save', 'full', 'filter', 'message', 'send', 'toggle-pip', 'history']);
 const messageInput = useTemplateRef('message-input');
+const focused = ref(false);
 const drag = reactive({ pointer: null });
+function stepHistory(direction) {
+	emit('history', direction, messageInput.value);
+}
+function handleKeydown(event) {
+	if (event.altKey || event.ctrlKey || event.metaKey) return;
+	if (event.key === 'ArrowUp') { event.preventDefault(); stepHistory(-1); }
+	else if (event.key === 'ArrowDown') { event.preventDefault(); stepHistory(1); }
+}
 const size = computed(() => props.dock[props.position]);
 const orientation = computed(() => props.position === 'right' ? 'vertical' : 'horizontal');
 function beginResize(event) { if (event.button !== 0) return; event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); drag.pointer = event.pointerId; }
@@ -259,10 +272,37 @@ defineExpose({ focusMessage });
 }
 
 .dock-composer {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
 	padding: 5px 8px;
 	background: #171717;
 	border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
 	flex: none;
+}
+.chat-history-bar {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.history-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 30px;
+	height: 26px;
+	padding: 0;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #1f1f1f;
+	color: var(--text);
+	flex: none;
+}
+.history-btn :deep(svg) { width: 14px; height: 14px; }
+.history-btn:hover:not(:disabled) {
+	background: #2b2b2b;
+	border-color: var(--muted);
+	color: var(--white);
 }
 .right .dock-composer {
 	padding: 7px 8px;

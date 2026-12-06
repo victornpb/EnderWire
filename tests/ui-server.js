@@ -48,7 +48,7 @@ const server = createGateway({ marketStore, password: 'foobar', async bridge(pat
 			}
 		}
 		if (body.action === 'command') {
-			for (const entry of body.expect) assert.deepEqual(entry.path.reduce((value, key) => value?.[key], state), entry.value);
+			for (const entry of body.expect || []) assert.deepEqual(entry.path.reduce((value, key) => value?.[key], state), entry.value);
 			if (body.text === 'ah') {
 				auction.playerSlots = state.screen.slots;
 				auctionMenu('Auction House', [{ slot: 0, itemId: 'minecraft:chest', name: 'Your Items', count: 1, fingerprint: 'your-items' }]);

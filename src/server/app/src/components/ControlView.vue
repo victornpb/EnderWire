@@ -1707,7 +1707,7 @@ onUnmounted(() => {
 	box-shadow: 0 4px 14px rgb(0 0 0 / 50%);
 }
 .cursor-toggle.capture-toggle {
-	inset-block-start: 76%;
+	inset-block-start: 60%;
 	inset-inline-start: 50%;
 	transform: translate(-50%, -50%);
 	min-height: 44px;

@@ -240,10 +240,14 @@
 					</header>
 					<ChatLog :messages="ui.journal.entries" :filters="ui.chatFilters" />
 					<form class="composer chat-page-composer" @submit.prevent="sendMessage">
+						<div v-if="isMobileLayout && ui.chatInputFocused" class="chat-history-bar" role="group" aria-label="Command history">
+							<button type="button" class="history-btn" aria-label="Previous command" title="Previous command" :disabled="!canChatHistoryUp" @pointerdown.prevent @mousedown.prevent @click="stepChatHistory(-1, chatPageInput)"><UiIcon name="collapse" /></button>
+							<button type="button" class="history-btn" aria-label="Next command" title="Next command" :disabled="!canChatHistoryDown" @pointerdown.prevent @mousedown.prevent @click="stepChatHistory(1, chatPageInput)"><UiIcon name="expand" /></button>
+						</div>
 						<div class="chat-composer-field">
 							<label class="sr-only" for="chat-text">Message or slash command</label>
-							<input id="chat-text" v-model="ui.message" maxlength="256" placeholder="Message or /command" :disabled="!canAct" autocomplete="off">
-							<button class="chat-composer-send" :disabled="!canAct || !ui.message.trim()">Send</button>
+							<input ref="chat-page-input" id="chat-text" :value="ui.message" maxlength="256" placeholder="Message or /command" :disabled="!canTypeChat" autocomplete="off" @focus="ui.chatInputFocused = true" @blur="ui.chatInputFocused = false" @keydown="handleChatKeydown" @input="setChatMessage($event.target.value)">
+							<button class="chat-composer-send" :disabled="!canAct || !ui.message.trim()" @pointerdown.prevent @mousedown.prevent>Send</button>
 						</div>
 					</form>
 				</section>
@@ -404,7 +408,7 @@
 		</div>
 		</div>
 		<div class="chat-dock" :class="{ 'with-pip': pipDocked }">
-			<ChatDock v-if="dockExpanded" ref="chat-dock" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canAct" :can-pip="ui.state.protocolVersion >= 6 && ui.tab !== 'control'" :pip="ui.pip" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="ui.message = $event" @send="sendMessage" @toggle-pip="togglePip" />
+			<ChatDock v-if="dockExpanded" ref="chat-dock" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canTypeChat" :can-send="canAct" :can-pip="ui.state.protocolVersion >= 6 && ui.tab !== 'control'" :pip="ui.pip" :mobile="isMobileLayout" :can-history-up="canChatHistoryUp" :can-history-down="canChatHistoryDown" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="setChatMessage" @history="stepChatHistory" @send="sendMessage" @toggle-pip="togglePip" />
 			<div v-show="pipDocked" id="pip-dock" class="pip-dock"></div>
 		</div>
 		<div v-if="ui.tab !== 'chat' && !compactControl && !dockExpanded && ui.chatFilters.chat" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in ui.chatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>
@@ -476,6 +480,7 @@ const appVersion = __APP_VERSION__;
 document.title = appName;
 const worldControls = useTemplateRef('world-controls');
 const chatDock = useTemplateRef('chat-dock');
+const chatPageInput = useTemplateRef('chat-page-input');
 const buyConfirmDialogEl = useTemplateRef('buy-confirm-dialog');
 const donutTabs = [{ id: 'buy', label: 'Buy Auction' }, { id: 'market', label: 'Market' }, { id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }];
 const tabs = [{ id: 'control', label: 'Control', icon: 'world' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP' }, { id: 'chat', label: 'Chat' }, { id: 'control-panel', label: 'Control Panel', icon: 'settings' }];
@@ -503,7 +508,7 @@ try { if (localStorage.getItem(autoSwitchContainerKey) === 'false') savedAutoSwi
 try { savedAutoSwitchAuctionBuy = localStorage.getItem(autoSwitchAuctionBuyKey) === 'true'; } catch { }
 try { if (localStorage.getItem(buyConfirmModeKey) === 'dialog') savedBuyConfirmMode = 'dialog'; } catch { }
 try { savedAutoSellEnabled = localStorage.getItem(autoSellEnabledKey) === 'true'; } catch { }
-const ui = reactive({ password: '', showPassword: false, guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: savedAutoSellEnabled, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+const ui = reactive({ password: '', showPassword: false, guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: savedAutoSellEnabled, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -564,6 +569,7 @@ function toggleLandscapeFullscreen() {
 }
 const onDonutSmp = computed(() => !ui.offline && isDonutSmp(ui.state));
 const remoteTabs = computed(() => tabs.filter(tab => tab.id !== 'donutsmp' || onDonutSmp.value));
+const isMobileLayout = computed(() => touchDevice || ui.viewport.width <= 760);
 const autoSellAvailable = computed(() => ui.autoSellEnabled || Boolean(ui.sell?.running));
 const visibleDonutTabs = computed(() => donutTabs.filter(tab => tab.id !== 'sell' || autoSellAvailable.value));
 const landscapeControl = computed(() => ui.tab === 'control' && touchDevice && ui.viewport.width > ui.viewport.height);
@@ -620,7 +626,7 @@ function viewAuctionAsTable(always = false) {
 }
 function resetAllPreferences() {
 	const prefix = `${__APP_SLUG_NAME__}:`;
-	const preserveDataKeys = new Set([`${prefix}sell-config`, `${prefix}auction-search-history`]);
+	const preserveDataKeys = new Set([`${prefix}sell-config`, `${prefix}auction-search-history`, `${prefix}chat-history`]);
 	try {
 		for (const key of Object.keys(localStorage)) {
 			if (key.startsWith(prefix) && !preserveDataKeys.has(key)) localStorage.removeItem(key);
@@ -996,7 +1002,8 @@ const activeTask = computed(() => {
 	if (ui.market.watchlistRun.running || ui.market.run.running) return 'the Market scan';
 	return '';
 });
-const canAct = computed(() => Boolean(!ui.guest && ui.state.connected && ui.state.enabled && !ui.offline && !ui.busy && !ui.desktopBusy && !isRunning.value));
+const canTypeChat = computed(() => Boolean(!ui.guest && ui.state.connected && ui.state.enabled && !ui.offline && !isRunning.value));
+const canAct = computed(() => Boolean(canTypeChat.value && !ui.busy && !ui.desktopBusy));
 const canRefreshSellAuction = computed(() => typeof ui.sell.refreshingAuction === 'boolean'
 	&& (canAct.value || Boolean(ui.sell.running && !ui.guest && ui.state.enabled && !ui.offline && ui.sell.session === ui.state.session)));
 const canLaunchSell = computed(() => Boolean(!ui.guest && ui.state.connected && !ui.offline && !ui.busy && !ui.desktopBusy && !isRunning.value));
@@ -1521,10 +1528,72 @@ function sendEscape() {
 	} else if (ui.state.paused) void act('resume-game');
 	else if (ui.state.screen?.interactive) void closeMenu();
 }
+const chatHistoryKey = `${__APP_SLUG_NAME__}:chat-history`;
+let savedChatHistory = [];
+try {
+	const saved = JSON.parse(localStorage.getItem(chatHistoryKey));
+	if (Array.isArray(saved)) savedChatHistory = saved.filter(item => typeof item === 'string' && item.trim()).slice(-50);
+} catch { }
+const chatHistory = reactive({ entries: savedChatHistory, index: -1, draft: '' });
+const canChatHistoryUp = computed(() => chatHistory.entries.length > 0 && (chatHistory.index === -1 || chatHistory.index > 0));
+const canChatHistoryDown = computed(() => chatHistory.index !== -1);
+function setChatMessage(value) {
+	ui.message = value;
+	chatHistory.index = -1;
+}
+function recordChatHistory(text) {
+	if (!text.trim()) return;
+	if (chatHistory.entries.at(-1) !== text) {
+		chatHistory.entries.push(text);
+		if (chatHistory.entries.length > 50) chatHistory.entries.splice(0, chatHistory.entries.length - 50);
+		try { localStorage.setItem(chatHistoryKey, JSON.stringify(chatHistory.entries)); } catch { }
+	}
+	chatHistory.index = -1;
+	chatHistory.draft = '';
+}
+function stepChatHistory(direction, inputEl = null) {
+	if (direction < 0) {
+		if (!chatHistory.entries.length) return;
+		if (chatHistory.index === -1) {
+			chatHistory.draft = ui.message;
+			chatHistory.index = chatHistory.entries.length - 1;
+		} else if (chatHistory.index > 0) {
+			chatHistory.index--;
+		} else {
+			return;
+		}
+		ui.message = chatHistory.entries[chatHistory.index];
+	} else if (direction > 0) {
+		if (chatHistory.index === -1) return;
+		if (chatHistory.index < chatHistory.entries.length - 1) {
+			chatHistory.index++;
+			ui.message = chatHistory.entries[chatHistory.index];
+		} else {
+			chatHistory.index = -1;
+			ui.message = chatHistory.draft;
+		}
+	}
+	if (inputEl) {
+		void nextTick(() => {
+			const end = ui.message.length;
+			try { inputEl.setSelectionRange(end, end); } catch { }
+		});
+	}
+}
+function handleChatKeydown(event) {
+	if (event.altKey || event.ctrlKey || event.metaKey) return;
+	if (event.key === 'ArrowUp') { event.preventDefault(); stepChatHistory(-1, event.target); }
+	else if (event.key === 'ArrowDown') { event.preventDefault(); stepChatHistory(1, event.target); }
+}
 async function sendMessage() {
+	if (!canAct.value) return;
 	const text = ui.message;
+	if (!text.trim()) return;
 	const sent = text.startsWith('/') ? await act('command', { text: text.slice(1) }) : await act('chat', { text });
-	if (sent) ui.message = '';
+	if (sent) {
+		recordChatHistory(text);
+		if (ui.message === text) ui.message = '';
+	}
 }
 async function selectHotbar(slot) { await act('select-hotbar', { slot }); }
 async function closeMenu() { desktop?.cancel(); ui.gesture = null; await act('close-screen'); }
@@ -2609,9 +2678,36 @@ img { image-rendering: pixelated; }
 	min-height: 28px;
 }
 .chat-page-composer {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
 	padding: 8px 10px;
 	background: #181818;
 	border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.chat-history-bar {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.history-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 28px;
+	padding: 0;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #202020;
+	color: var(--text);
+	flex: none;
+}
+.history-btn :deep(svg) { width: 14px; height: 14px; }
+.history-btn:hover:not(:disabled) {
+	background: #2c2c2c;
+	border-color: var(--muted);
+	color: var(--white);
 }
 .chat-composer-field {
 	display: flex;

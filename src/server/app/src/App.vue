@@ -21,8 +21,6 @@
 						<span>Guest</span>
 					</button>
 				</div>
-				<p v-if="ui.guest" class="login-role-note">Read-only view of inventory, chat, and market. Controls are disabled.</p>
-				<p v-if="ui.guest && !ui.guestAccess.passwordRequired" class="login-role-note">Guest access does not require a password.</p>
 				<div v-if="!ui.guest || ui.guestAccess.passwordRequired" class="login-field">
 					<div class="login-label-row">
 						<label for="password">Password</label>
@@ -45,11 +43,18 @@
 						<UiIcon name="arrow" />
 					</template>
 				</button>
+				<div class="login-session-meta">
+					<span class="login-session-badge" :class="{ 'has-tip': ui.guest }" :tabindex="ui.guest ? 0 : undefined" :aria-describedby="ui.guest ? 'login-guest-tip' : undefined">
+						<span class="login-session-dot" :class="{ 'is-guest': ui.guest }" aria-hidden="true"></span>
+						<span class="login-session-label">{{ ui.guest ? 'Read-only session' : 'Local network gateway' }}</span>
+						<span v-if="ui.guest" id="login-guest-tip" class="login-session-tip" role="tooltip">Read-only view of inventory, chat, and market. Controls are disabled.</span>
+					</span>
+				</div>
 			</form>
 			<footer class="login-footer">
 				<span>{{ appName }} v{{ appVersion }}</span>
 				<span class="login-footer-sep" aria-hidden="true">&middot;</span>
-				<span>{{ ui.guest ? 'Read-only session' : 'Local network gateway' }}</span>
+				<span>Made by Victor</span>
 			</footer>
 		</div>
 	</main>
@@ -376,6 +381,11 @@
 							</div>
 						</div>
 					</div>
+					<footer class="cp-footer">
+						<span>{{ appName }} v{{ appVersion }}</span>
+						<span class="cp-footer-sep" aria-hidden="true">&middot;</span>
+						<span>Made by Victor</span>
+					</footer>
 				</section>
 			</section>
 			<aside v-if="hasSidebar" class="side-view">
@@ -3020,13 +3030,13 @@ img { image-rendering: pixelated; }
 	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
 	border-radius: 6px;
 	box-shadow: 0 18px 48px rgb(0 0 0 / 55%);
-	overflow: hidden;
 }
 .login-card::before {
 	content: '';
 	position: absolute;
 	inset: 0 0 auto 0;
 	height: 2px;
+	border-radius: 6px 6px 0 0;
 	background: linear-gradient(90deg, transparent, var(--accent-dim) 25%, var(--accent) 50%, var(--accent-dim) 75%, transparent);
 	opacity: .85;
 	pointer-events: none;
@@ -3102,16 +3112,6 @@ img { image-rendering: pixelated; }
 	background: color-mix(in srgb, var(--accent) 13%, #191919);
 	border-color: color-mix(in srgb, var(--accent) 38%, transparent);
 	color: var(--accent);
-}
-.login-role-note {
-	margin-top: -6px;
-	padding: 7px 10px;
-	border-radius: 3px;
-	background: #121212;
-	border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
-	font-size: 11.5px;
-	line-height: 1.4;
-	color: var(--muted);
 }
 .login-field {
 	display: flex;
@@ -3224,15 +3224,91 @@ img { image-rendering: pixelated; }
 }
 @keyframes login-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .login-spinner { animation: none; } }
+.login-session-meta {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	margin-top: -2px;
+	padding-top: 12px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+	font-size: 11px;
+	color: var(--muted);
+}
+.login-session-badge {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+}
+.login-session-badge.has-tip {
+	cursor: help;
+}
+.login-session-badge.has-tip .login-session-label {
+	text-decoration: underline dotted color-mix(in srgb, var(--muted) 65%, transparent);
+	text-underline-offset: 3px;
+}
+.login-session-badge.has-tip:hover .login-session-label,
+.login-session-badge.has-tip:focus-visible .login-session-label {
+	color: var(--text);
+}
+.login-session-tip {
+	position: absolute;
+	left: 50%;
+	top: calc(100% + 10px);
+	transform: translateX(-50%);
+	width: max-content;
+	max-width: min(290px, calc(100vw - 48px));
+	padding: 8px 11px;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 45%, var(--line));
+	border-radius: 4px;
+	background: #141414;
+	box-shadow: 0 10px 24px rgb(0 0 0 / 70%);
+	color: var(--text);
+	font-size: 11px;
+	line-height: 1.4;
+	text-align: center;
+	white-space: normal;
+	pointer-events: none;
+	opacity: 0;
+	visibility: hidden;
+	z-index: 10;
+}
+.login-session-badge.has-tip:hover .login-session-tip,
+.login-session-badge.has-tip:focus-visible .login-session-tip {
+	opacity: 1;
+	visibility: visible;
+}
+.login-session-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--online);
+	box-shadow: 0 0 6px color-mix(in srgb, var(--online) 55%, transparent);
+	flex: none;
+}
+.login-session-dot.is-guest {
+	background: var(--accent-dim);
+	box-shadow: none;
+}
 .login-footer {
 	display: flex;
 	align-items: center;
 	justify-content: center;
+	flex-wrap: wrap;
 	gap: 7px;
 	font-size: 11px;
 	color: color-mix(in srgb, var(--muted) 75%, transparent);
 }
-.login-footer-sep { opacity: .5; }
+.login-footer-sep, .cp-footer-sep { opacity: .5; }
+.cp-footer {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 7px;
+	padding: 6px 0 4px;
+	font-size: 11px;
+	color: color-mix(in srgb, var(--muted) 75%, transparent);
+}
 
 @container (max-width: 940px) {
 	.workspace.with-sidebar { grid-template-columns: minmax(0, 1fr) var(--sidebar-narrow); }

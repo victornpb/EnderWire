@@ -145,3 +145,25 @@ test('Control Panel IP Protection configures cooldown/auto-block and blocks/unbl
 		await remoteGuestContext.close();
 	}
 });
+
+test('guest remote view shows clean read-only stream without sign-in banner or disabled controls', async ({ page, request }) => {
+	const state = fixture();
+	state.enabled = true;
+	state.screen = { ...state.screen, gameplay: true, interactive: false, title: 'Game' };
+	await request.post('/__fixture', {
+		data: { state, full: false, settings: { guestEnabled: true, guestPassword: '', guestCanStream: true } }
+	});
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Guest', exact: true }).click();
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	const viewTab = page.getByRole('button', { name: /Remote View|Control/, exact: true }).first();
+	await viewTab.click();
+
+	await expect(page.getByRole('region', { name: 'Game view' })).toBeVisible();
+	await expect(page.getByText(/Sign in to move/i)).toHaveCount(0);
+	await expect(page.getByRole('status', { name: 'Control status' })).toHaveCount(0);
+	await expect(page.getByRole('group', { name: 'Movement thumbstick' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Capture cursor' })).toHaveCount(0);
+	await page.screenshot({ path: '.local/guest-remote-view.png' });
+});

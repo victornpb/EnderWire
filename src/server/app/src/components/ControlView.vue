@@ -6,7 +6,7 @@
 			inputmode="text" enterkeyhint="enter" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" data-local-keys
 			@focus="ui.menuKeyboard = true" @blur="ui.menuKeyboard = false" @input="handleMenuText"
 			@compositionend="finishMenuComposition" @keydown="menuKeyboardKey">
-		<div ref="touch-stage" class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-touch': touchMode, 'with-panel': !menuOpen && ui.controls === 'panel', 'with-menu': menuOpen, 'custom-touch': touchMode && touchLayout, 'editing-touch': isEditingLayout, 'portrait-view': compact && orientation === 'portrait', 'portrait-touch': portraitTouch, 'landscape-touch': mobileMenu && orientation === 'landscape' }" :style="stageStyle" @pointerdown="startStageLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
+		<div ref="touch-stage" class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-touch': touchMode, 'with-panel': !guest && !menuOpen && ui.controls === 'panel', 'with-menu': menuOpen, 'custom-touch': touchMode && touchLayout, 'editing-touch': isEditingLayout, 'portrait-view': compact && orientation === 'portrait', 'portrait-touch': portraitTouch, 'landscape-touch': mobileMenu && orientation === 'landscape' }" :style="stageStyle" @pointerdown="startStageLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
 			<section v-if="state.protocolVersion >= 6" class="preview-pane" aria-label="Game view">
 				<div class="preview-osd">
 					<div v-if="hasTopReadouts" class="preview-readouts">
@@ -104,13 +104,13 @@
 						<label class="ctrl-switch-row"><span>Show FPS</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showFps" @change="saveReadoutVisibility('showFps', showFpsKey)"></label>
 						<label class="ctrl-switch-row"><span>Show bitrate</span><input class="ctrl-toggle" type="checkbox" v-model="ui.showBitrate" @change="saveReadoutVisibility('showBitrate', showBitrateKey)"></label>
 					</div>
-					<div class="control-menu-section">
+					<div v-if="!guest" class="control-menu-section">
 						<div class="control-menu-heading">Controls</div>
 						<div class="control-mode-row">
 							<span class="control-mode-label" id="control-type-label">Input layout</span>
 							<div class="ctrl-segmented" role="group" aria-labelledby="control-type-label">
-								<button type="button" class="ctrl-seg-btn" :class="{ active: ui.controls === 'panel' }" :aria-pressed="ui.controls === 'panel'" :disabled="isEditingLayout" @click="setControlMode('panel')">Keys</button>
 								<button type="button" class="ctrl-seg-btn" :class="{ active: ui.controls === 'touch' }" :aria-pressed="ui.controls === 'touch'" :disabled="isEditingLayout" @click="setControlMode('touch')">Touch</button>
+								<button type="button" class="ctrl-seg-btn" :class="{ active: ui.controls === 'panel' }" :aria-pressed="ui.controls === 'panel'" :disabled="isEditingLayout" @click="setControlMode('panel')">Keys</button>
 								<button type="button" class="ctrl-seg-btn" :class="{ active: ui.controls === 'off' }" :aria-pressed="ui.controls === 'off'" :disabled="isEditingLayout" @click="setControlMode('off')">Off</button>
 							</div>
 						</div>
@@ -176,7 +176,7 @@
 					</div>
 				</div>
 			</section>
-			<section v-else-if="state.protocolVersion >= 6 && ui.controls !== 'off'" class="input-pane" :class="{ 'keys-panel': !touchMode }" aria-label="Game input">
+			<section v-else-if="!guest && state.protocolVersion >= 6 && ui.controls !== 'off'" class="input-pane" :class="{ 'keys-panel': !touchMode }" aria-label="Game input">
 				<div v-if="touchMode" class="move-stick" data-touch-slot="stick" :style="touchStyle('stick')" role="group" aria-label="Movement thumbstick" :aria-disabled="!canControl" :class="{ active: stick.pointer !== null }" @pointerdown="startStick" @pointermove="moveStick" @pointerup="endStick" @pointercancel="endStick" @lostpointercapture="endStick" @contextmenu.prevent>
 					<div class="stick-dial">
 						<span class="stick-mark north" aria-hidden="true"></span>
@@ -270,8 +270,8 @@ const fpsKey = `${__APP_SLUG_NAME__}:preview-fps`;
 const coordsKey = `${__APP_SLUG_NAME__}:redact-coordinates`;
 const controlsKey = `${__APP_SLUG_NAME__}:controls-mode`;
 const lookSensitivityKey = `${__APP_SLUG_NAME__}:look-sensitivity`;
-const controlModes = ['panel', 'touch', 'off'];
-let controlMode = mobileMenu ? 'touch' : 'panel';
+const controlModes = ['touch', 'panel', 'off'];
+let controlMode = 'touch';
 let lookSensitivity = 2.0;
 try {
 	const saved = localStorage.getItem(controlsKey);
@@ -331,13 +331,13 @@ const bitrateMbps = computed(() => Math.round(ui.bitrateKbps / 1000));
 const savedPreset = streamPresets.find(({ fps, width, quality }) => fps === savedPreview.fps && width === savedPreview.width && quality === savedPreview.quality);
 const previewDraft = reactive({ ...savedPreview, preset: savedMode === 'custom' ? savedMode : savedPreset?.id ?? 'custom' });
 const selectedPreset = computed(() => streamPresets.find(preset => preset.id === previewDraft.preset));
-const menuOpen = computed(() => props.active && props.state.protocolVersion >= 6 && props.state.screen?.gameplay === false);
+const menuOpen = computed(() => !props.guest && props.active && props.state.protocolVersion >= 6 && props.state.screen?.gameplay === false);
 const mouseButtons = [{ id: 1, label: 'LMB' }, { id: 3, label: 'MMB' }, { id: 2, label: 'RMB' }];
 const menuSupported = computed(() => props.state.capabilities?.menuPointer === true);
 const menuReady = computed(() => menuOpen.value && menuSupported.value && props.enabled && ui.preview && !props.pip
 	&& ui.frame?.session === props.state.session && Number.isSafeInteger(ui.frame?.screenGeneration)
 	&& ui.frame.screenGeneration === props.state.screen.generation);
-const touchMode = computed(() => !menuOpen.value && ui.controls === 'touch' && props.state.protocolVersion >= 6);
+const touchMode = computed(() => !props.guest && !menuOpen.value && ui.controls === 'touch' && props.state.protocolVersion >= 6);
 const portraitTouch = computed(() => props.compact && props.orientation === 'portrait' && touchMode.value);
 const stageSize = reactive({ width: 0, height: 0 });
 const stageObserver = new ResizeObserver(([entry]) => {
@@ -473,16 +473,19 @@ const isEditingLayout = computed(() => touchMode.value && (touchDraft.value !== 
 const canControl = computed(() => props.active && props.enabled && !isEditingLayout.value && props.state.screen?.gameplay === true);
 const controlBlock = computed(() => {
 	if (props.state.protocolVersion < 6) return null;
+	if (props.guest) {
+		if (props.offline || !props.state.connected) return { error: true, message: 'Client is offline.' };
+		return null;
+	}
 	if (props.offline || !props.state.connected) return { error: true, message: 'Controls unavailable: reconnect to the client first.' };
 	if (props.activeTask) return { error: true, action: 'stop', message: `Controls unavailable while ${props.activeTask} is running.` };
-	if (props.guest) return { message: 'Sign in to move and interact.' };
 	if (!props.state.enabled) return { action: 'enable', message: 'Controls are disabled. Enable controls to move and interact.' };
 	if (props.state.paused) return { action: 'resume', message: 'Game is paused. Resume the game to move and interact.' };
 	if (!menuOpen.value && props.state.screen?.gameplay !== true) return { message: 'Close the current menu to move and interact.' };
 	return null;
 });
 const menuDisabledHint = computed(() => {
-	if (props.guest) return 'Sign in to interact with this menu.';
+	if (props.guest) return 'Guest access is read-only.';
 	if (props.offline || !props.state.connected) return 'Controls unavailable: reconnect to the client first.';
 	if (props.activeTask) return `Menu controls unavailable while ${props.activeTask} is running.`;
 	return 'Enable controls to interact with this menu.';
@@ -520,7 +523,7 @@ function openGameplayKeyboardFromMenu(event) {
 }
 function resetPreferences() {
 	release();
-	ui.controls = mobileMenu ? 'touch' : 'panel';
+	ui.controls = 'touch';
 	ui.lookSensitivity = 2.0;
 	ui.preview = true;
 	ui.showFps = true;

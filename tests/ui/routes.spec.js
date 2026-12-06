@@ -11,11 +11,22 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, requ
 	const donutTabs = page.getByRole('navigation', { name: 'DonutSMP views' });
 	await expect(donutTabs.getByRole('button', { name: 'Buy Auction', exact: true })).toHaveAttribute('aria-current', 'true');
 	await expect(tabs.getByRole('button')).toHaveText(['Control', 'Inventory', 'DonutSMP', 'Chat', 'Control Panel']);
-	await expect(donutTabs.getByRole('button')).toHaveText(['Buy Auction', 'Market', 'Auto Sell', 'Orders']);
+	await expect(donutTabs.getByRole('button')).toHaveText(['Buy Auction', 'Market', 'Orders']);
 	const header = page.locator('header[aria-label="Session and game settings"]');
 	await header.getByRole('button', { name: 'Menu', exact: true }).click();
 	await expect(header.getByRole('button', { name: 'Picture-in-picture' })).toBeVisible();
 	await page.keyboard.press('Escape');
+
+	// Direct /donutsmp/sell falls back to /donutsmp/buy while Auto Sell is disabled.
+	await page.goto('/donutsmp/sell');
+	await expect(page).toHaveURL('/donutsmp/buy');
+	await expect(donutTabs.getByRole('button', { name: 'Auto Sell', exact: true })).toHaveCount(0);
+
+	// Enabling Auto Sell in Control Panel reveals the tab and enables its route.
+	await tabs.getByRole('button', { name: 'Control Panel', exact: true }).click();
+	await page.getByLabel('Enable Auto Sell tab').check();
+	await tabs.getByRole('button', { name: 'DonutSMP', exact: true }).click();
+	await expect(donutTabs.getByRole('button')).toHaveText(['Buy Auction', 'Market', 'Auto Sell', 'Orders']);
 
 	for (const [nav, name, path] of [
 		[donutTabs, 'Auto Sell', '/donutsmp/sell'],

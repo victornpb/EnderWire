@@ -186,14 +186,14 @@
 				<template v-if="ui.tab === 'donutsmp' && onDonutSmp">
 					<div class="subnav-bar">
 						<nav aria-label="DonutSMP views">
-							<button v-for="tab in donutTabs" :key="tab.id" class="subnav-tab" :class="{ active: ui.donutTab === tab.id }" type="button" :aria-current="ui.donutTab === tab.id" @click="openDonutTab(tab.id)">
+							<button v-for="tab in visibleDonutTabs" :key="tab.id" class="subnav-tab" :class="{ active: ui.donutTab === tab.id }" type="button" :aria-current="ui.donutTab === tab.id" @click="openDonutTab(tab.id)">
 								<UiIcon :name="tab.id" />
 								<span>{{ tab.label }}</span>
 							</button>
 						</nav>
 					</div>
 					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :route="ui.buyRoute" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" @sync-route="syncBuyUrl" @open-market="openBuyItemInMarket" />
-					<SellView v-else-if="ui.donutTab === 'sell'" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" @refresh-auction="refreshSellAuction" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-control-panel="changeTab('control-panel')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
+					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" @refresh-auction="refreshSellAuction" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-control-panel="changeTab('control-panel')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :view="ui.market.view" :capture="ui.market.run.capture" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :last-item="ui.market.lastItem" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @close="closeMarketItem" @open-buy="openMarketItemInBuy" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
@@ -326,6 +326,24 @@
 									<button type="button" class="cp-seg-btn" :class="{ active: ui.buyConfirmMode === 'dialog' }" :aria-pressed="ui.buyConfirmMode === 'dialog'" @click="setBuyConfirmMode('dialog')">Dialog</button>
 								</div>
 							</div>
+						</div>
+					</div>
+					<div class="cp-card">
+						<div class="cp-card-header">
+							<h2>Features</h2>
+						</div>
+						<div class="cp-card-body cp-settings-list">
+							<label class="cp-setting-row cp-toggle-row" for="cp-auto-sell-enabled">
+								<span class="cp-setting-info">
+									<span class="cp-setting-title">Enable Auto Sell tab</span>
+									<span class="cp-setting-desc">Show the DonutSMP Auto Sell tab for automated auction listing.</span>
+								</span>
+								<span class="cp-switch-wrap">
+									<input id="cp-auto-sell-enabled" class="cp-toggle-input" type="checkbox" :checked="ui.autoSellEnabled" @change="setAutoSellEnabled($event.target.checked)">
+									<span class="cp-switch" aria-hidden="true"></span>
+								</span>
+							</label>
+							<p class="cp-warning" role="note"><strong>Use at your own risk:</strong> Auto Sell is technically against DonutSMP rules and can get your account banned. Although it only automates routine actions you can do manually in-game as a minor convenience and quality-of-life feature rather than providing a significant advantage, enabling it is entirely at your own risk.</p>
 						</div>
 					</div>
 					<SellTimingSettings :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
@@ -469,11 +487,13 @@ const pipDockKey = `${__APP_SLUG_NAME__}:pip-floating`;
 const autoSwitchContainerKey = `${__APP_SLUG_NAME__}:auto-switch-container`;
 const autoSwitchAuctionBuyKey = `${__APP_SLUG_NAME__}:auto-switch-auction-buy`;
 const buyConfirmModeKey = `${__APP_SLUG_NAME__}:buy-confirm-mode`;
+const autoSellEnabledKey = `${__APP_SLUG_NAME__}:auto-sell-enabled`;
 let savedPipState = !mobileLaunch;
 let savedPipFloating = false;
 let savedAutoSwitchContainer = true;
 let savedAutoSwitchAuctionBuy = false;
 let savedBuyConfirmMode = 'inventory';
+let savedAutoSellEnabled = false;
 try {
 	const saved = localStorage.getItem(pipStateKey);
 	if (saved === 'true' || saved === 'false') savedPipState = saved === 'true';
@@ -482,7 +502,8 @@ try { savedPipFloating = localStorage.getItem(pipDockKey) === 'true'; } catch { 
 try { if (localStorage.getItem(autoSwitchContainerKey) === 'false') savedAutoSwitchContainer = false; } catch { }
 try { savedAutoSwitchAuctionBuy = localStorage.getItem(autoSwitchAuctionBuyKey) === 'true'; } catch { }
 try { if (localStorage.getItem(buyConfirmModeKey) === 'dialog') savedBuyConfirmMode = 'dialog'; } catch { }
-const ui = reactive({ password: '', showPassword: false, guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, buyConfirmDialog: { open: false, listing: null }, donutTab: 'sell', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+try { savedAutoSellEnabled = localStorage.getItem(autoSellEnabledKey) === 'true'; } catch { }
+const ui = reactive({ password: '', showPassword: false, guest: false, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: savedAutoSellEnabled, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '' }, chatFilters: { chat: true, event: true }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -543,6 +564,8 @@ function toggleLandscapeFullscreen() {
 }
 const onDonutSmp = computed(() => !ui.offline && isDonutSmp(ui.state));
 const remoteTabs = computed(() => tabs.filter(tab => tab.id !== 'donutsmp' || onDonutSmp.value));
+const autoSellAvailable = computed(() => ui.autoSellEnabled || Boolean(ui.sell?.running));
+const visibleDonutTabs = computed(() => donutTabs.filter(tab => tab.id !== 'sell' || autoSellAvailable.value));
 const landscapeControl = computed(() => ui.tab === 'control' && touchDevice && ui.viewport.width > ui.viewport.height);
 watch(landscapeControl, active => {
 	if (!active) ui.landscapeImmersive = false;
@@ -579,6 +602,14 @@ function setBuyConfirmMode(mode) {
 	ui.buyConfirmMode = mode === 'dialog' ? 'dialog' : 'inventory';
 	try { localStorage.setItem(buyConfirmModeKey, ui.buyConfirmMode); } catch { }
 }
+function setAutoSellEnabled(enabled) {
+	ui.autoSellEnabled = Boolean(enabled);
+	try { localStorage.setItem(autoSellEnabledKey, String(ui.autoSellEnabled)); } catch { }
+	if (!autoSellAvailable.value && ui.donutTab === 'sell') {
+		if (ui.tab === 'donutsmp') openDonutTab('buy', true);
+		else ui.donutTab = 'buy';
+	}
+}
 function viewAuctionAsTable(always = false) {
 	if (always) setAutoSwitchAuctionBuy(true);
 	if (containerReturnTab) {
@@ -601,6 +632,8 @@ function resetAllPreferences() {
 	ui.autoSwitchContainer = true;
 	ui.autoSwitchAuctionBuy = false;
 	ui.buyConfirmMode = 'inventory';
+	ui.autoSellEnabled = false;
+	if (!autoSellAvailable.value && ui.donutTab === 'sell') ui.donutTab = 'buy';
 	Object.assign(ui.dock, { position: 'auto', bottom: 20, right: 25, collapsed: isMobile, hudCollapsed: false, statusMode: 'compact' });
 	Object.assign(ui.chatFilters, { chat: true, event: true });
 	Object.assign(ui.market.view, defaultMarketView());
@@ -1011,7 +1044,7 @@ function openControlFromPip() {
 function readTabRoute() {
 	const path = location.pathname.replace(/\/$/, '');
 	const segments = path.slice(1).split('/').filter(Boolean);
-	const [tab, donutTab = 'sell', subSlug] = segments;
+	const [tab, donutTab = 'buy', subSlug] = segments;
 	if (tab === 'donutsmp') {
 		if (segments.length <= 2 && donutTabs.some(view => view.id === donutTab)) {
 			return { tab, donutTab, marketItem: null, buyQuery: '', params: new URLSearchParams(location.search) };
@@ -1038,6 +1071,10 @@ function restoreTab() {
 		changeTab('inventory', { automatic: true });
 		return;
 	}
+	if (route?.tab === 'donutsmp' && route?.donutTab === 'sell' && !autoSellAvailable.value) {
+		changeTab('donutsmp', { donutTab: 'buy', automatic: true });
+		return;
+	}
 	changeTab(route?.tab ?? 'inventory', { donutTab: route?.donutTab, fromHistory: true });
 	if (route?.tab === 'donutsmp' && route?.donutTab === 'market') applyMarketRoute(route);
 	if (route?.tab === 'donutsmp' && route?.donutTab === 'buy') {
@@ -1050,6 +1087,7 @@ function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory
 	// The first game snapshot and job updates must leave explicit URLs available for restoration after login.
 	if (automatic && !ui.remote && readTabRoute()) return;
 	if (tab === 'donutsmp' && !onDonutSmp.value) tab = 'inventory';
+	if (tab === 'donutsmp' && donutTab === 'sell' && !autoSellAvailable.value) donutTab = 'buy';
 	if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab;
 	if (tab === 'control' && ui.tab !== 'control') {
 		ui.controlChatOpen = false;
@@ -1981,6 +2019,21 @@ img { image-rendering: pixelated; }
 	align-items: center;
 	gap: 6px;
 	flex: none;
+}
+.cp-warning {
+	margin: 0 12px 10px;
+	padding: 8px 10px;
+	border: 1px solid color-mix(in srgb, var(--error) 45%, var(--line));
+	border-left: 3px solid var(--error);
+	border-radius: 3px;
+	background: color-mix(in srgb, var(--danger) 14%, #141414);
+	color: var(--text);
+	font-size: 11px;
+	line-height: 1.45;
+}
+.cp-warning strong {
+	color: var(--error);
+	font-weight: normal;
 }
 .buy-confirm-dialog {
 	width: min(440px, calc(100vw - 24px));

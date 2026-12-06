@@ -11,6 +11,8 @@ test.beforeEach(async ({ page }, testInfo) => {
 	await page.request.post('/__fixture', { data: { state, full: false } });
 	await page.goto('/'); await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
+	await page.getByLabel('Enable Auto Sell tab').check();
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await page.getByRole('button', { name: 'Add item to sell', exact: true }).click();

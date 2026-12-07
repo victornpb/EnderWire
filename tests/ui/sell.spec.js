@@ -544,8 +544,9 @@ test('all edited Sell fields and Settings state survive refresh without starting
 	await editDeepslate(page);
 	await expect(page.locator('.sell-form').getByLabel('Hotbar', { exact: true })).toHaveCount(0);
 	await page.getByLabel('Collect delivered orders when sellable inventory runs out').check();
-	const limit = page.getByLabel('Slots per collection');
-	await expect(limit.getByRole('option')).toHaveText(['1', '9', '18', '27', '36', 'Fill inventory']);
+	const limit = page.getByLabel('Auto collect');
+	await expect(limit.getByRole('option')).toHaveText(['Same as auctioned (1)', '1 Slot', '9 Slots', '18 Slots', '27 Slots', '36 Slots', 'Fill inventory']);
+	await expect(limit.locator('option:checked')).toHaveText('Same as auctioned (1)');
 	await limit.selectOption('9');
 	await page.getByLabel('Price $', { exact: true }).fill('15.3k');
 	await page.getByRole('radio', { name: 'After tax', exact: true }).check();

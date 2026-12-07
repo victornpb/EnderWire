@@ -62,7 +62,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, onUpdated, reactive, useTemplateRef } from 'vue';
 import UiIcon from './UiIcon.vue';
-import { calculateAuctionPrice, formatAuctionPrice } from '../../../shared/auction.js';
+import { calculateAuctionPrice, formatAuctionPrice, resolveCollectStackLimit } from '../../../shared/auction.js';
 
 const props = defineProps({ activity: Array, directives: Array, slot: Number, listed: Number, countingDown: Boolean });
 const collectionPhases = {
@@ -114,7 +114,7 @@ const events = computed(() => {
 			const directive = props.directives?.find(item => item.id === event.directiveId);
 			collection = {
 				id: event.id, kind: 'collect', directiveId: event.directiveId, name: directive?.selection.name ?? event.name,
-				progress: { count: 0, current: 0, total: directive?.form.collectStackLimit }
+				progress: { count: 0, current: 0, total: resolveCollectStackLimit(directive?.form.collectStackLimit, directive?.slots) }
 			};
 			rows.push(collection);
 		}

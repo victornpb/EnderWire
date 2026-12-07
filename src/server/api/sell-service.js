@@ -66,8 +66,8 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 	function sale(selection, form) {
 		if (!selection || typeof selection.itemId !== 'string' || typeof selection.name !== 'string' || !Array.isArray(selection.tooltip) || !selection.tooltip.every(line => typeof line === 'string') || !form) throw publicError('Invalid auto-sell item', 400);
 		if (form.autoCollect !== undefined && typeof form.autoCollect !== 'boolean') throw publicError('autoCollect must be a boolean', 400);
-		const collectStackLimit = form.collectStackLimit ?? defaultSellForm.collectStackLimit;
-		if (!collectionSlotOptions.includes(collectStackLimit)) throw publicError('Choose a valid number of collection slots', 400);
+		const collectStackLimit = form.collectStackLimit === undefined ? defaultSellForm.collectStackLimit : form.collectStackLimit;
+		if (collectStackLimit !== null && !collectionSlotOptions.includes(collectStackLimit)) throw publicError('Choose a valid number of collection slots', 400);
 		let price;
 		try { price = calculateAuctionPrice(form.price, form.tax, form.basis).listed; }
 		catch (error) { throw publicError(error.message, 400); }

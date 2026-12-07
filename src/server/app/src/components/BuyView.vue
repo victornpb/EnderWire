@@ -267,11 +267,15 @@
 			</nav>
 			<section v-if="showPageSummary" class="page-summary" aria-labelledby="auction-page-summary">
 				<h2 id="auction-page-summary">This page has no listings that match your filters</h2>
+				<div class="page-summary-actions">
+					<button class="buy-btn buy-btn-ghost" type="button" @click="clearFilters">Clear all filters</button>
+					<button class="buy-btn buy-btn-primary" type="button" :disabled="!canClick || !next" @click="$emit('click-slot', next)">Next page</button>
+				</div>
 				<div class="page-summary-preview">
-					<h3 id="auction-page-items">Items on this page</h3>
+					<h3 id="auction-page-items">Items on page {{ page }}</h3>
 					<ul class="page-items" aria-labelledby="auction-page-items">
 						<li v-for="type in pageItemTypes" :key="type.id">
-							<span v-if="icons[type.iconKey]" class="item-slot buy-icon"><img :src="icons[type.iconKey]" alt=""></span>
+							<span v-if="icons[type.iconKey]" class="buy-icon"><img :src="icons[type.iconKey]" alt=""></span>
 							<span class="page-item-label">
 								<strong>{{ type.name }}</strong>
 								<small v-if="type.count === 1">1 listing</small>
@@ -279,10 +283,6 @@
 							</span>
 						</li>
 					</ul>
-				</div>
-				<div class="page-summary-actions">
-					<button class="buy-btn buy-btn-ghost" type="button" @click="clearFilters">Clear all filters</button>
-					<button class="buy-btn buy-btn-primary" type="button" :disabled="!canClick || !next" @click="$emit('click-slot', next)">Next page</button>
 				</div>
 			</section>
 			<p v-if="!listings.length" class="buy-empty buy-workspace-empty">No listings with a readable price on this page.</p>
@@ -1805,6 +1805,9 @@ const visibleColumns = computed(() => {
 	flex: none;
 	border-radius: 2px;
 }
+.buy-table .item-slot.buy-icon {
+	box-shadow: inset 1px 1px #373737, inset -1px -1px #c1c1c1;
+}
 .thumb-sm .buy-icon { width: 24px; height: 24px; }
 .thumb-md .buy-icon { width: 32px; height: 32px; }
 .thumb-lg .buy-icon { width: var(--buy-icon-size); height: var(--buy-icon-size); }
@@ -1866,9 +1869,14 @@ const visibleColumns = computed(() => {
 	border-top: 1px solid rgb(255 255 255 / 6%);
 }
 .page-summary h2 { margin: 0; font-size: 14px; color: var(--accent); }
-.page-summary-preview { display: grid; gap: 8px; min-width: 0; }
+.page-summary-preview { display: grid; gap: 8px; min-width: 0; margin-top: 6px; }
 .page-summary h3 { margin: 0; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-.page-summary-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.page-summary-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.page-summary-actions .buy-btn {
+	min-height: 36px;
+	padding: 6px 15px;
+	font-size: 12.5px;
+}
 .page-items { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .page-items li {
 	display: flex;
@@ -1879,8 +1887,13 @@ const visibleColumns = computed(() => {
 	border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
 	border-radius: 3px;
 	text-align: left;
+	transition: background-color .12s ease, border-color .12s ease;
 }
-.page-items .buy-icon { width: 26px; height: 26px; }
+.page-items li:hover {
+	background: #404040;
+	border-color: color-mix(in srgb, var(--muted) 65%, transparent);
+}
+.page-items .buy-icon { width: 32px; height: 32px; }
 .page-item-label { display: grid; min-width: 0; font-size: 11.5px; overflow-wrap: anywhere; }
 .page-item-label strong { font-weight: normal; color: var(--white); }
 .page-item-label small { color: var(--muted); font-size: 10.5px; }

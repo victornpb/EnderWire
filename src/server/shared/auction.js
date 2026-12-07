@@ -1,8 +1,14 @@
 import { defaultSellRunLimit, validateSellRunLimit } from './sell-run-limit.js';
 
-export const defaultSellForm = Object.freeze({ price: '45k', tax: 2, basis: 'before', stackSize: 64, autoCollect: false, collectStackLimit: 0 });
+export const defaultSellForm = Object.freeze({ price: '45k', tax: 2, basis: 'before', stackSize: 64, autoCollect: false, collectStackLimit: null });
 export const collectionSlotOptions = Object.freeze([1, 9, 18, 27, 36, 0]);
 export const defaultAuctionSlots = Object.freeze({ total: 6, borrow: false, inspect: false, hotbarMode: 'swap' });
+
+export function resolveCollectStackLimit(collectStackLimit, slots) {
+	return collectStackLimit === null || collectStackLimit === undefined
+		? Math.max(1, Number(slots) || 1)
+		: collectStackLimit;
+}
 
 export function defaultRelistThreshold(slots) {
 	return Math.ceil(slots / 2);

@@ -188,6 +188,7 @@
 										<dt>Resell waits</dt><dd><template v-if="(item.relistThreshold ?? defaultRelistThreshold(item.slots)) === 1">1 sale</template><template v-else>{{ item.relistThreshold ?? defaultRelistThreshold(item.slots) }} sales</template></dd>
 										<dt>Collect orders</dt>
 										<dd v-if="!item.form.autoCollect">No</dd>
+										<dd v-else-if="item.form.collectStackLimit === null || item.form.collectStackLimit === undefined">Same as auctioned ({{ item.slots }})</dd>
 										<dd v-else-if="item.form.collectStackLimit === 0">Fill inventory</dd>
 										<dd v-else-if="item.form.collectStackLimit === 1">1 slot</dd>
 										<dd v-else>{{ item.form.collectStackLimit }} slots</dd>
@@ -365,9 +366,11 @@
 								</div>
 								<label class="auto-collect"><span>Collect delivered orders when sellable inventory runs out</span><input class="sell-toggle" type="checkbox" :checked="form.autoCollect" :disabled="editorLocked" @change="update('autoCollect', $event.target.checked)"></label>
 								<label v-if="form.autoCollect" class="collect-limit"><span>Auto collect</span>
-									<select :value="form.collectStackLimit" :disabled="editorLocked" @change="update('collectStackLimit', Number($event.target.value))">
+									<select :value="form.collectStackLimit ?? ''" :disabled="editorLocked" @change="update('collectStackLimit', $event.target.value === '' ? null : Number($event.target.value))">
+										<option value="">Same as auctioned ({{ editorSlots }})</option>
 										<option v-for="slots in collectionSlotOptions" :key="slots" :value="slots">
 											<template v-if="slots === 0">Fill inventory</template>
+											<template v-else-if="slots === 1">1 Slot</template>
 											<template v-else>{{ slots }} Slots</template>
 										</option>
 									</select>

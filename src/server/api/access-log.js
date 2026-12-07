@@ -91,7 +91,7 @@ export function createAccessLog(filePath) {
 		const value = snapshot();
 		for (const listener of [...listeners]) listener(value);
 	}
-	function record({ role = 'owner', event, ip = '', userAgent = '', channel = 'session', detail = '', sessionTag = '' }) {
+	function record({ role = 'owner', event, ip = '', userAgent = '', channel = 'session', detail = '', attempt, sessionTag = '' }) {
 		const entry = {
 			id: sequence + 1,
 			time: Date.now(),
@@ -101,6 +101,7 @@ export function createAccessLog(filePath) {
 			userAgent: typeof userAgent === 'string' ? userAgent.slice(0, 200) : '',
 			channel: String(channel || 'session'),
 			...(detail ? { detail: String(detail).slice(0, 200) } : {}),
+			...(typeof attempt === 'string' ? { attempt: attempt.slice(0, 120) } : {}),
 			...(sessionTag ? { sessionTag: String(sessionTag).slice(0, 16) } : {})
 		};
 		if (filePath) {

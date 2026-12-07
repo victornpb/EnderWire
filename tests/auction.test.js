@@ -163,14 +163,14 @@ test('hotbar staging recovers when an Orders parent replaces the inventory', asy
 	assert.deepEqual(game.calls.slice(0, 3).map(call => call.action), ['open-inventory', 'close-screen', 'open-inventory']);
 });
 
-test('hotbar selection closes a late Auction House reopen before listing', async () => {
+for (const title of ['Auction House', 'Orders -> Your Orders']) test('hotbar selection closes a late ' + title + ' reopen before listing', async () => {
 	const game = simulation([0]);
 	const action = game.remote.action;
 	let reopened = false;
 	game.remote.action = async (state, name, fields) => {
 		if (name === 'select-hotbar' && !reopened) {
 			reopened = true;
-			Object.assign(game.state.screen, { gameplay: false, interactive: true, inventory: false, title: 'Auction House', generation: 2, slots: [{ itemId: 'minecraft:chest', name: 'Your Items', playerInventory: false }] });
+			Object.assign(game.state.screen, { gameplay: false, interactive: true, inventory: false, title, generation: 2, slots: title === 'Auction House' ? [{ itemId: 'minecraft:chest', name: 'Your Items', playerInventory: false }] : [] });
 			game.publish();
 			throw new Error('Close the current screen before selecting a hotbar slot');
 		}

@@ -18,7 +18,7 @@ import { createJournal, recordJournal } from './journal.js';
 import { createAccessLog } from './access-log.js';
 import { createIpGuard, normalizeIpProtection, parseValidIp, validateIpProtectionPatch } from './ip-guard.js';
 import { createSessions } from './sessions.js';
-import { resolveClientIp } from './client-ip.js';
+import { normalizeIp, resolveClientIp } from './client-ip.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const packagePath = existsSync(resolve(root, 'package.json')) ? resolve(root, 'package.json') : resolve(root, '../../package.json');
@@ -27,6 +27,49 @@ const __APP_NAME__ = pkg.prodName || pkg.name;
 const __APP_SLUG_NAME__ = pkg.name;
 const __APP_TAGLINE__ = pkg.prodTagline || pkg.description;
 const __APP_VERSION__ = pkg.version;
+
+const ipLookupCache = new Map();
+const IP_LOOKUP_TTL_MS = 30 * 60 * 1000;
+function classifyIpScope(rawIp) {
+	const ip = normalizeIp(rawIp).toLowerCase();
+	if (!ip || ip === 'unknown') return 'external';
+	if (ip === '::1' || ip === 'localhost' || /^127\./.test(ip)) return 'localhost';
+	if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) return 'lan';
+	if (/^(fe80:|fc[0-9a-f]{2}:|fd[0-9a-f]{2}:)/i.test(ip)) return 'lan';
+	return 'external';
+}
+async function lookupIpInfo(ip) {
+	const cleanIp = parseValidIp(ip) || normalizeIp(ip);
+	const scope = classifyIpScope(cleanIp);
+	if (scope === 'localhost') return { ip: cleanIp, scope, label: 'Localhost (loopback)' };
+	if (scope === 'lan') return { ip: cleanIp, scope, label: 'Private local network (LAN)' };
+	const cached = ipLookupCache.get(cleanIp);
+	if (cached && cached.expires > Date.now()) return cached.data;
+	try {
+		const res = await fetch(`https://ipwho.is/${encodeURIComponent(cleanIp)}`, { signal: AbortSignal.timeout(4000) });
+		if (!res.ok) throw new Error(`HTTP ${res.status}`);
+		const jsonBody = await res.json();
+		if (jsonBody?.success === false) {
+			return { ip: cleanIp, scope, error: jsonBody.message || 'Lookup unavailable' };
+		}
+		const data = {
+			ip: cleanIp,
+			scope,
+			country: jsonBody.country || '',
+			countryCode: jsonBody.country_code || '',
+			region: jsonBody.region || '',
+			city: jsonBody.city || '',
+			isp: jsonBody.connection?.isp || jsonBody.connection?.org || '',
+			asn: jsonBody.connection?.asn ? `AS${jsonBody.connection.asn}` : '',
+			timezone: jsonBody.timezone?.id || ''
+		};
+		if (ipLookupCache.size >= 200) ipLookupCache.delete(ipLookupCache.keys().next().value);
+		ipLookupCache.set(cleanIp, { data, expires: Date.now() + IP_LOOKUP_TTL_MS });
+		return data;
+	} catch (error) {
+		return { ip: cleanIp, scope, error: error?.message || 'Lookup failed' };
+	}
+}
 
 function redactState(state) {
 	if (!state?.player) return state;
@@ -75,13 +118,24 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 	}
 	let touchLayouts = normalizeTouchLayouts(touchLayoutPreferences?.read());
 	const settingsListeners = new Set();
+	function normalizeKnownIps(raw) {
+		if (!Array.isArray(raw)) return [];
+		const seen = new Set();
+		for (const item of raw) {
+			const ip = parseValidIp(item);
+			if (ip) seen.add(ip);
+			if (seen.size >= 500) break;
+		}
+		return [...seen];
+	}
 	function normalizeSettings(raw) {
 		return {
 			autoSellEnabled: raw?.autoSellEnabled === true,
 			guestEnabled: typeof raw?.guestEnabled === 'boolean' ? raw.guestEnabled : Boolean(guestEnabled),
 			guestPassword: typeof raw?.guestPassword === 'string' ? raw.guestPassword : String(guestPassword || ''),
 			guestStreamEnabled: typeof raw?.guestStreamEnabled === 'boolean' ? raw.guestStreamEnabled : true,
-			ipProtection: normalizeIpProtection(raw?.ipProtection)
+			ipProtection: normalizeIpProtection(raw?.ipProtection),
+			knownIps: normalizeKnownIps(raw?.knownIps)
 		};
 	}
 	let globalSettings = normalizeSettings(settingsPreferences?.read());
@@ -111,6 +165,17 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 			}
 			if (Object.hasOwn(patch, 'ipProtection')) {
 				next.ipProtection = validateIpProtectionPatch(patch.ipProtection, next.ipProtection);
+			}
+			if (Object.hasOwn(patch, 'knownIps')) {
+				if (!Array.isArray(patch.knownIps)) { const error = new Error('knownIps must be an array.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				const seen = new Set();
+				for (const item of patch.knownIps) {
+					const ip = parseValidIp(item);
+					if (!ip) { const error = new Error(`Invalid IP in knownIps: ${item}`); error.status = 400; error.publicMessage = error.message; throw error; }
+					seen.add(ip);
+					if (seen.size > 500) { const error = new Error('knownIps cannot exceed 500 entries.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				}
+				next.knownIps = [...seen];
 			}
 			settingsPreferences?.save(next);
 			globalSettings = next;
@@ -416,7 +481,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 					if (auth.status !== 200) {
 						const eventName = auth.code === 'auto-blocked' ? 'ip-blocked' : auth.status === 429 || auth.status === 403 ? 'login-blocked' : 'login-failed';
 						const detail = auth.code === 'auto-blocked' ? auth.blockedEntry.reason : auth.status === 429 ? 'Login cooldown' : auth.status === 403 ? 'Blocked IP' : 'Invalid password';
-						accessLog.record({ role: 'guest', event: eventName, ip: clientIp, userAgent: clientUa, channel: 'session', detail });
+						accessLog.record({ role: 'guest', event: eventName, ip: clientIp, userAgent: clientUa, channel: 'session', detail, ...(detail === 'Invalid password' ? { attempt: String(request.headers['x-password'] ?? '') } : {}) });
 						if (auth.retryAfterSec) response.setHeader('Retry-After', String(auth.retryAfterSec));
 						json(auth.status, { error: auth.error || 'Guest authentication failed' }); return;
 					}
@@ -441,7 +506,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 				if (auth.status !== 200) {
 					const eventName = auth.code === 'auto-blocked' ? 'ip-blocked' : auth.status === 429 || auth.status === 403 ? 'login-blocked' : 'login-failed';
 					const detail = auth.code === 'auto-blocked' ? auth.blockedEntry.reason : auth.status === 429 ? 'Login cooldown' : auth.status === 403 ? 'Blocked IP' : 'Invalid password';
-					accessLog.record({ role: 'owner', event: eventName, ip: clientIp, userAgent: clientUa, channel: 'session', detail });
+					accessLog.record({ role: 'owner', event: eventName, ip: clientIp, userAgent: clientUa, channel: 'session', detail, ...(detail === 'Invalid password' ? { attempt: String(request.headers['x-password'] ?? '') } : {}) });
 					if (auth.retryAfterSec) response.setHeader('Retry-After', String(auth.retryAfterSec));
 					json(auth.status, { error: auth.error || 'Password is invalid' }); return;
 				}
@@ -462,6 +527,12 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 						const result = await dispatch('unblock-ip', { ip: url.searchParams.get('ip') || '' }, { clientIp });
 						json(result.status, result.body); return;
 					}
+				}
+				if (url.pathname === '/api/ip-lookup' && request.method === 'GET') {
+					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
+					const targetIp = normalizeIp(url.searchParams.get('ip') || '');
+					if (!targetIp || targetIp === 'unknown') { json(400, { error: 'Valid IP address is required' }); return; }
+					json(200, await lookupIpInfo(targetIp)); return;
 				}
 				if (url.pathname === '/api/guests') {
 					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }

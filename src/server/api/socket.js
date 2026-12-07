@@ -135,7 +135,15 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 						const st = message.type !== 'auth' ? 401 : authResult.status;
 						const eventName = authResult.code === 'auto-blocked' ? 'ip-blocked' : st === 429 || st === 403 ? 'login-blocked' : 'ws-failed';
 						const detail = authResult.code === 'auto-blocked' ? authResult.blockedEntry?.reason : st === 429 ? 'Login cooldown' : st === 403 ? 'Blocked IP' : 'Invalid password';
-						accessLog?.record({ role: guest ? 'guest' : 'owner', event: eventName, ip: ws.ip, userAgent: ws.userAgent, channel: path === '/api/screenshots' ? 'stream' : 'control', detail });
+						accessLog?.record({
+							role: guest ? 'guest' : 'owner',
+							event: eventName,
+							ip: ws.ip,
+							userAgent: ws.userAgent,
+							channel: path === '/api/screenshots' ? 'stream' : 'control',
+							detail,
+							...(detail === 'Invalid password' && message.type === 'auth' ? { attempt: String(message.password || '') } : {})
+						});
 						send({ type: 'error', error: authResult.error || (st === 429 ? 'Too many authentication attempts' : st === 503 ? 'Bridge unavailable' : 'Password is invalid') });
 						ws.close(st === 403 ? 4403 : 4401, 'Authentication failed');
 						return;

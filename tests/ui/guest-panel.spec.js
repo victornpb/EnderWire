@@ -66,6 +66,9 @@ test('Control Panel manages guest access, password, stream permission, active gu
 		await expect(guestPage.getByRole('alert')).toContainText(/Guest authentication failed/i);
 		await cpNav.getByRole('button', { name: /Security/ }).click();
 		await expect(historyCard.getByRole('log', { name: 'Connection history' })).toContainText('Invalid password');
+		const attemptWrap = historyCard.locator('.history-attempt-wrap').first();
+		await attemptWrap.hover();
+		await expect(attemptWrap.getByRole('tooltip')).toContainText('wrong-guest');
 
 		// Correct password connects; guest gets stream + Control tab by default when allowed
 		await cpNav.getByRole('button', { name: /Guests/ }).click();
@@ -76,6 +79,16 @@ test('Control Panel manages guest access, password, stream permission, active gu
 		await expect(guestCard).toContainText('1 connected');
 		await expect(guestCard.getByRole('list', { name: 'Connected guests' })).toContainText('127.0.0.1');
 		await expect(guestCard.getByRole('list', { name: 'Connected guests' })).toContainText('Watching stream');
+
+		// Connection toaster appears for owner with role + browser/device (never IP)
+		const toastStack = page.getByRole('status', { name: 'Connection notifications' });
+		await expect(toastStack).toBeVisible();
+		await expect(toastStack).toContainText(/(Connected|Started watching).*Guest/i);
+		await expect(toastStack).toContainText('Chrome on Windows PC');
+		await expect(toastStack).not.toContainText('127.0.0.1');
+		await page.waitForTimeout(200);
+		await page.screenshot({ path: '.local/access-toast.png' });
+		await expect(guestPage.getByRole('status', { name: 'Connection notifications' })).toHaveCount(0);
 
 		// Header indicator appears once >1 client is connected (owner + guest = 2)
 		await expect(connIndicator).toBeVisible();
@@ -140,10 +153,16 @@ test('Control Panel manages guest access, password, stream permission, active gu
 		await guestCard.getByLabel('Allow guests to watch stream').uncheck();
 		await expect(guestTabs.getByRole('button', { name: 'Live', exact: true })).toHaveCount(0);
 		await expect(guestCard.getByRole('list', { name: 'Connected guests' })).not.toContainText('Watching stream');
+		await expect(toastStack).toContainText(/Stopped watching.*Guest/i);
+		await toastStack.getByRole('button').first().click();
+		await expect(historyCard).toBeVisible();
+		await cpNav.getByRole('button', { name: /Guests/ }).click();
 
 		// Owner disconnects the guest directly from Control Panel -> header indicator disappears again
 		await guestCard.getByRole('button', { name: 'Disconnect', exact: true }).click();
 		await expect(guestCard).toContainText('No guests currently connected.');
+		await expect(toastStack).toContainText(/Disconnected.*Guest/i);
+		await expect(toastStack).not.toContainText('127.0.0.1');
 		await expect(connIndicator).toHaveCount(0);
 		await cpNav.getByRole('button', { name: /Security/ }).click();
 		await expect(historyCard.getByRole('log', { name: 'Connection history' })).toContainText('Disconnected by owner');
@@ -235,6 +254,86 @@ test('Control Panel IP Protection configures cooldown/auto-block and blocks/unbl
 		await expect(ipCard).toContainText('No IP addresses are currently blocked.');
 		await historyLog.getByRole('button', { name: 'Block IP 198.51.100.42', exact: true }).first().click();
 		await expect(blockedList).toContainText('198.51.100.42');
+
+		// Filter Connection History via popover menu toggles, search box, click-to-lookup IP popover, and Filter IP action
+		let lookupRequests = 0;
+		await page.route('**/api/ip-lookup*', async route => {
+			const url = new URL(route.request().url());
+			if (url.searchParams.get('ip') === '198.51.100.42') {
+				lookupRequests++;
+				await route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({ ip: '198.51.100.42', scope: 'external', country: 'United States', region: 'California', city: 'San Jose', isp: 'Example Telecom', asn: 'AS64500', timezone: 'America/Los_Angeles' })
+				});
+				return;
+			}
+			await route.continue();
+		});
+		const filterBtn = historyCard.getByRole('button', { name: 'Filter connection history', exact: true });
+		const filterMenu = historyCard.getByRole('group', { name: 'Connection history filters', exact: true });
+		const searchInput = historyCard.getByLabel('Search connection history');
+		await filterBtn.click();
+		await expect(filterMenu).toBeVisible();
+		await page.screenshot({ path: '.local/history-filter-menu.png' });
+		await filterMenu.getByLabel('Localhost', { exact: true }).uncheck();
+		await filterMenu.getByLabel('LAN', { exact: true }).uncheck();
+		await expect(historyLog).toContainText('198.51.100.42');
+		await expect(historyLog).not.toContainText('127.0.0.1');
+		await filterMenu.getByLabel('External', { exact: true }).uncheck();
+		await expect(historyCard).toContainText('No matching connection events.');
+		await filterMenu.getByRole('button', { name: 'Reset all toggles', exact: true }).click();
+		await filterBtn.click();
+		await expect(historyLog).toContainText('127.0.0.1');
+
+		// Click IP in Active Connections -> opens IP lookup popover, mark IP as known
+		const activeConnCard = page.locator('#cp-active-connections');
+		const ipLookupDialog = page.getByRole('dialog', { name: 'IP lookup', exact: true });
+		await activeConnCard.getByRole('button', { name: '127.0.0.1', exact: true }).first().click();
+		await expect(ipLookupDialog).toBeVisible();
+		await expect(ipLookupDialog).toContainText('Localhost (loopback)');
+		await ipLookupDialog.getByRole('button', { name: 'Mark known', exact: true }).click();
+		await expect(ipLookupDialog.getByRole('button', { name: 'Unmark known', exact: true })).toBeVisible();
+		await expect(activeConnCard).toContainText('Known');
+		await ipLookupDialog.getByRole('button', { name: 'Close IP lookup', exact: true }).click();
+		await expect(ipLookupDialog).toHaveCount(0);
+
+		// Hide known IPs filter hides 127.0.0.1 and persists across reload in browser storage
+		await filterBtn.click();
+		await filterMenu.getByLabel('Hide known IPs', { exact: true }).check();
+		await expect(historyLog).not.toContainText('127.0.0.1');
+		await expect(historyLog).toContainText('198.51.100.42');
+		await page.reload();
+		await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
+		await cpNav.getByRole('button', { name: /Security/ }).click();
+		await expect(historyLog).not.toContainText('127.0.0.1');
+		await expect(historyLog).toContainText('198.51.100.42');
+		await filterBtn.click();
+		await expect(filterMenu.getByLabel('Hide known IPs', { exact: true })).toBeChecked();
+		await filterMenu.getByLabel('Hide known IPs', { exact: true }).uncheck();
+		await filterBtn.click();
+		await expect(historyLog).toContainText('127.0.0.1');
+		await activeConnCard.getByRole('button', { name: '127.0.0.1', exact: true }).first().click();
+		await ipLookupDialog.getByRole('button', { name: 'Unmark known', exact: true }).click();
+		await ipLookupDialog.getByRole('button', { name: 'Close IP lookup', exact: true }).click();
+
+		// Click external IP in Connection History -> fetches once, caches, and Filter IP filters history
+		await historyLog.getByRole('button', { name: '198.51.100.42', exact: true }).first().click();
+		await expect(ipLookupDialog).toBeVisible();
+		await expect(ipLookupDialog).toContainText('San Jose, California, United States');
+		await expect(ipLookupDialog).toContainText('Example Telecom');
+		await page.screenshot({ path: '.local/control-panel-security.png' });
+		await ipLookupDialog.getByRole('button', { name: 'Filter IP', exact: true }).click();
+		await expect(searchInput).toHaveValue('198.51.100.42');
+		await expect(historyLog).not.toContainText('127.0.0.1');
+		await historyLog.getByRole('button', { name: '198.51.100.42', exact: true }).first().click();
+		expect(lookupRequests).toBe(1);
+		await ipLookupDialog.getByRole('button', { name: 'Clear IP filter', exact: true }).click();
+		await expect(searchInput).toHaveValue('');
+		await searchInput.fill('Spam bot');
+		await expect(historyLog).toContainText('Spam bot');
+		await historyCard.getByRole('button', { name: 'Clear search', exact: true }).click();
+		await expect(searchInput).toHaveValue('');
 
 		await page.setViewportSize({ width: 390, height: 844 });
 		await cpNav.getByRole('button', { name: /General/ }).click();

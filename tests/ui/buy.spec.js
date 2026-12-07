@@ -207,19 +207,21 @@ test('Buy Auction filters live results and clicks the guarded native slot on the
 	await expect(priceHeader).not.toHaveAttribute('aria-sort');
 	await priceButton.click();
 	await minPrice.fill('25000000');
+	await page.keyboard.press('Escape');
 	await expect(priceHeader.locator('.filter-indicator')).toBeVisible();
 	await expect(table.getByRole('rowheader')).toHaveCount(0);
 	await expect(priceHeader).toBeVisible();
 	const pageSummary = page.getByRole('region', { name: 'This page has no listings that match your filters' });
 	await expect(page.getByRole('group', { name: 'Listing filters' }).getByRole('button', { name: 'Clear', exact: true })).toBeVisible();
-	await expect(pageSummary.getByRole('heading', { name: 'Items on this page' })).toBeVisible();
-	await expect(pageSummary.getByRole('list', { name: 'Items on this page' }).getByRole('listitem')).toHaveText([
+	await expect(pageSummary.getByRole('heading', { name: 'Items on page 1' })).toBeVisible();
+	await expect(pageSummary.getByRole('list', { name: 'Items on page 1' }).getByRole('listitem')).toHaveText([
 		/Blue Shulker Box\s*1 listing/, /Deepslate\s*2 listings/, /Shard Axe\s*1 listing/, /Shard Pickaxe\s*1 listing/
 	]);
 	await expect(pageSummary.locator('img')).toHaveCount(4);
 	const tableBounds = await table.boundingBox();
 	const summaryBounds = await pageSummary.boundingBox();
 	expect(summaryBounds.y).toBeGreaterThan(tableBounds.y + tableBounds.height);
+	await page.screenshot({ path: '.local/buy-empty-summary.png' });
 	const nextFromSummary = pageSummary.getByRole('button', { name: 'Next page', exact: true });
 	await nextFromSummary.click();
 	await expect(page.getByRole('status').filter({ hasText: 'Page 2' })).toContainText('0 of 5 match');

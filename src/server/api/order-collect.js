@@ -1,6 +1,7 @@
 import { orderMenus, deliveredOrder, orderPageKey } from '../shared/orders.js';
 import { sameAuctionItem, isAuctionValueLine } from '../shared/auction.js';
 import { expectValue } from '../shared/bridge.js';
+import { delay } from '../shared/async.js';
 
 export async function collectOrders({ target, read, dispatch, waitFor, onProgress, signal, paceAction, paceContainer, returnForSale = false, slotLimit = 0 }) {
 	let collected = 0;
@@ -100,6 +101,16 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 				if (parentTitles && (parentTitles.includes(screen.title) || orderMenus.market.test(screen.title))) return true;
 				throw new Error('Unexpected screen after closing order menu: ' + screen.title);
 			}, undefined, 'Order menu did not close: ' + title)).state;
+			if (state.screen.gameplay && parentTitles) {
+				// The native close can briefly expose gameplay before the server sends the parent menu.
+				await delay(1500, signal);
+				state = await read();
+				const { screen } = state;
+				if (screen.carried.count || (!screen.gameplay &&
+					(!screen.interactive || (!parentTitles.includes(screen.title) && !orderMenus.market.test(screen.title))))) {
+					throw new Error('Unexpected screen after closing order menu: ' + screen.title);
+				}
+			}
 		}
 	}
 	if (!slotsToFill) { await close(initial); return { collected, reason: 'full' }; }

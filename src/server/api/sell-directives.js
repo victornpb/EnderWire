@@ -1,4 +1,4 @@
-import { auctionChat, countAuctionStacks, defaultRelistThreshold, formatAuctionPrice, parsePrice, sameAuctionItem } from '../shared/auction.js';
+import { auctionChat, countAuctionStacks, defaultRelistThreshold, formatAuctionPrice, parsePrice, resolveCollectStackLimit, sameAuctionItem } from '../shared/auction.js';
 import { expectValue } from '../shared/bridge.js';
 import { delay } from '../shared/async.js';
 import { auctionPage } from '../shared/market.js';
@@ -400,7 +400,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			const initialListed = next.listed;
 			const result = await run({
 				remote, target: next.target, price: next.price, signal, timing, listingLimit: batchLimit, runLimit,
-				autoCollect: next.form.autoCollect, collectStackLimit: next.form.collectStackLimit, hotbarMode: settings.hotbarMode,
+				autoCollect: next.form.autoCollect, collectStackLimit: resolveCollectStackLimit(next.form.collectStackLimit, next.slots), hotbarMode: settings.hotbarMode,
 				recoverCarried, initialListed, initialCollected: next.collected, initialSlotsCollected: next.slotsCollected,
 				canList: () => next.enabled && canRefill && freeSlots() > 0 && !refreshRequested() && !payoutRefresh && !(recoverCarried && settings.inspect) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),
 				onListed(state, chatId) {

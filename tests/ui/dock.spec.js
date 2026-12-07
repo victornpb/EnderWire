@@ -22,6 +22,12 @@ test('first launch opens chat and PiP on desktop and keeps both off on mobile', 
 	await expect(page.getByRole('region', { name: 'Docked chat' })).toBeVisible();
 	await expect(page.getByRole('region', { name: 'Game picture-in-picture' })).toBeVisible();
 	await expect(page.getByRole('region', { name: 'Game picture-in-picture' })).toHaveCSS('position', 'absolute');
+
+	const dockInput = page.getByRole('region', { name: 'Docked chat' }).getByLabel('Message or slash command', { exact: true });
+	await dockInput.focus();
+	await expect(dockInput).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(dockInput).not.toBeFocused();
 });
 
 test('chat follows window orientation while the hotbar always stays horizontal and its header is one row', async ({ page }) => {

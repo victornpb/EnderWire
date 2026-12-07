@@ -63,7 +63,8 @@
 						<div class="guest-active-info">
 							<span class="guest-live-dot" aria-hidden="true"></span>
 							<span class="history-role" :class="conn.role">{{ conn.role === 'guest' ? 'Guest' : 'Owner' }}</span>
-							<strong class="guest-ip">{{ conn.ip }}</strong>
+							<button type="button" class="history-ip-btn" :class="{ active: ipPopover.open && ipPopover.ip === conn.ip }" :title="'Inspect ' + conn.ip" @click.stop="openIpPopover($event, conn.ip)">{{ conn.ip }}</button>
+							<span v-if="isKnownIp(conn.ip)" class="ip-known-pill">Known</span>
 							<span v-if="formatAgent(conn.userAgent)" class="guest-agent">{{ formatAgent(conn.userAgent) }}</span>
 							<span v-if="conn.watchingStream" class="guest-stream-badge">Watching stream</span>
 							<span class="guest-since">since {{ formatTime(conn.connectedAt) }}</span>
@@ -100,7 +101,8 @@
 					<div class="guest-active-info">
 						<span class="guest-live-dot" aria-hidden="true"></span>
 						<span class="history-role" :class="conn.role">{{ conn.role === 'guest' ? 'Guest' : 'Owner' }}</span>
-						<strong class="guest-ip">{{ conn.ip }}</strong>
+						<button type="button" class="history-ip-btn" :class="{ active: ipPopover.open && ipPopover.ip === conn.ip }" :title="'Inspect ' + conn.ip" @click.stop="openIpPopover($event, conn.ip)">{{ conn.ip }}</button>
+						<span v-if="isKnownIp(conn.ip)" class="ip-known-pill">Known</span>
 						<span v-if="formatAgent(conn.userAgent)" class="guest-agent">{{ formatAgent(conn.userAgent) }}</span>
 						<span v-if="conn.watchingStream" class="guest-stream-badge">Watching stream</span>
 						<span class="guest-since">since {{ formatTime(conn.connectedAt) }}</span>
@@ -122,24 +124,115 @@
 				<h2>Connection History</h2>
 			</div>
 			<div class="history-header-right">
-				<div class="cp-segmented" role="group" aria-label="Filter connection history">
-					<button type="button" class="cp-seg-btn" :class="{ active: historyFilter === 'all' }" :aria-pressed="historyFilter === 'all'" @click="historyFilter = 'all'">All</button>
-					<button type="button" class="cp-seg-btn" :class="{ active: historyFilter === 'guest' }" :aria-pressed="historyFilter === 'guest'" @click="historyFilter = 'guest'">Guests</button>
-					<button type="button" class="cp-seg-btn" :class="{ active: historyFilter === 'failed' }" :aria-pressed="historyFilter === 'failed'" @click="historyFilter = 'failed'">Failed</button>
-				</div>
 				<span class="cp-card-meta">{{ filteredEntries.length }} events</span>
 			</div>
 		</div>
 		<div class="cp-card-body">
-			<div v-if="!filteredEntries.length" class="guest-empty">No connection events recorded yet.</div>
+			<div class="history-toolbar">
+				<div class="history-search-wrap">
+					<UiIcon name="search" class="history-search-icon" />
+					<input v-model="historySearch" class="history-search-input" type="search" aria-label="Search connection history" placeholder="Search IP, device, or event..." autocomplete="off" spellcheck="false">
+					<button v-if="historySearch" type="button" class="history-search-clear" aria-label="Clear search" title="Clear search" @click="historySearch = ''"><UiIcon name="close" /></button>
+				</div>
+				<button type="button" class="history-filter-trigger" :class="{ active: activeFilterToggleCount > 0 }" popovertarget="history-filter-menu" aria-label="Filter connection history" title="Filter connection history">
+					<UiIcon name="filter" />
+					<span>Filter</span>
+					<span v-if="activeFilterToggleCount > 0" class="history-filter-count">{{ activeFilterToggleCount }}</span>
+				</button>
+				<div id="history-filter-menu" class="history-filter-menu" popover role="group" aria-label="Connection history filters" data-local-keys>
+					<div class="history-filter-section">
+						<div class="history-filter-heading">Role</div>
+						<label class="history-filter-row" for="hf-role-owner">
+							<span>Owner</span>
+							<span class="cp-switch-wrap">
+								<input id="hf-role-owner" v-model="historyFilters.owner" class="cp-toggle-input" type="checkbox">
+								<span class="cp-switch" aria-hidden="true"></span>
+							</span>
+						</label>
+						<label class="history-filter-row" for="hf-role-guest">
+							<span>Guest</span>
+							<span class="cp-switch-wrap">
+								<input id="hf-role-guest" v-model="historyFilters.guest" class="cp-toggle-input" type="checkbox">
+								<span class="cp-switch" aria-hidden="true"></span>
+							</span>
+						</label>
+					</div>
+					<div class="history-filter-section">
+						<div class="history-filter-heading">Events</div>
+						<label class="history-filter-row" for="hf-ev-success">
+							<span>Logins &amp; connections</span>
+							<span class="cp-switch-wrap">
+								<input id="hf-ev-success" v-model="historyFilters.success" class="cp-toggle-input" type="checkbox">
+								<span class="cp-switch" aria-hidden="true"></span>
+							</span>
+						</label>
+						<label class="history-filter-row" for="hf-ev-failed">
+							<span>Failed &amp; blocked</span>
+							<span class="cp-switch-wrap">
+								<input id="hf-ev-failed" v-model="historyFilters.failed" class="cp-toggle-input" type="checkbox">
+								<span class="cp-switch" aria-hidden="true"></span>
+							</span>
+						</label>
+					</div>
+					<div class="history-filter-section">
+						<div class="history-filter-heading">Network</div>
+						<label class="history-filter-row" for="hf-net-localhost">
+							<span>Localhost</span>
+							<span class="cp-switch-wrap">
+								<input id="hf-net-localhost" v-model="historyFilters.localhost" class="cp-toggle-input" type="checkbox">
+								<span class="cp-switch" aria-hidden="true"></span>
+							</span>
+						</label>
+						<label class="history-filter-row" for="hf-net-lan">
+							<span>LAN</span>
+							<span class="cp-switch-wrap">
+								<input id="hf-net-lan" v-model="historyFilters.lan" class="cp-toggle-input" type="checkbox">
+								<span class="cp-switch" aria-hidden="true"></span>
+							</span>
+						</label>
+						<label class="history-filter-row" for="hf-net-external">
+							<span>External</span>
+							<span class="cp-switch-wrap">
+								<input id="hf-net-external" v-model="historyFilters.external" class="cp-toggle-input" type="checkbox">
+								<span class="cp-switch" aria-hidden="true"></span>
+							</span>
+						</label>
+					</div>
+					<div class="history-filter-section">
+						<div class="history-filter-heading">Trust</div>
+						<label class="history-filter-row" for="hf-hide-known">
+							<span>Hide known IPs</span>
+							<span class="cp-switch-wrap">
+								<input id="hf-hide-known" v-model="historyFilters.hideKnown" class="cp-toggle-input" type="checkbox">
+								<span class="cp-switch" aria-hidden="true"></span>
+							</span>
+						</label>
+					</div>
+					<div v-if="activeFilterToggleCount > 0" class="history-filter-footer">
+						<button type="button" class="history-reset-link" @click="resetHistoryToggles">Reset all toggles</button>
+					</div>
+				</div>
+			</div>
+			<div v-if="!filteredEntries.length" class="guest-empty">
+				<template v-if="hasHistoryFilters">
+					No matching connection events.
+					<button type="button" class="history-reset-link" @click="resetHistoryFilters">Clear filters</button>
+				</template>
+				<template v-else>No connection events recorded yet.</template>
+			</div>
 			<div v-else class="history-list" role="log" aria-label="Connection history">
 				<div v-for="entry in filteredEntries" :key="entry.id" class="history-row">
 					<time class="history-time">{{ formatTime(entry.time) }}</time>
 					<span class="history-role" :class="entry.role">{{ entry.role === 'guest' ? 'Guest' : 'Owner' }}</span>
 					<span class="history-badge" :class="badgeClass(entry.event)">{{ eventLabel(entry.event) }}</span>
-					<span class="history-ip">{{ entry.ip }}</span>
+					<button type="button" class="history-ip-btn" :class="{ active: (ipPopover.open && ipPopover.ip === entry.ip) || isFilteringIp(entry.ip) }" :title="'Inspect ' + entry.ip" @click.stop="openIpPopover($event, entry.ip)">{{ entry.ip }}</button>
+					<span v-if="isKnownIp(entry.ip)" class="ip-known-pill">Known</span>
 					<span v-if="formatAgent(entry.userAgent)" class="history-agent" :title="entry.userAgent">{{ formatAgent(entry.userAgent) }}</span>
-					<span v-if="entry.detail" class="history-detail">{{ entry.detail }}</span>
+					<span v-if="entry.detail && typeof entry.attempt === 'string'" class="history-attempt-wrap" tabindex="0">
+						<span class="history-detail history-detail-attempt">{{ entry.detail }}</span>
+						<span class="history-attempt-tip" role="tooltip">Attempted: <code>{{ entry.attempt || '(blank)' }}</code></span>
+					</span>
+					<span v-else-if="entry.detail" class="history-detail">{{ entry.detail }}</span>
 					<span v-if="yourIp && entry.ip === yourIp" class="history-self-tag">You</span>
 					<button v-else-if="canBlockIp(entry.ip) && isBlocked(entry.ip)" type="button" class="history-action-btn is-unblock" :aria-label="'Unblock IP ' + entry.ip" @click="$emit('unblock-ip', entry.ip)">Unblock</button>
 					<button v-else-if="canBlockIp(entry.ip)" type="button" class="history-action-btn is-block" :aria-label="'Block IP ' + entry.ip" @click="$emit('block-ip', entry.ip, { reason: 'Blocked from connection history' })">Block</button>
@@ -252,9 +345,34 @@
 			</div>
 		</div>
 	</div>
+
+	<div v-if="ipPopover.open" class="ip-lookup-popover" role="dialog" aria-label="IP lookup" :style="{ left: ipPopover.x + 'px', top: ipPopover.y + 'px' }" @click.stop>
+		<div class="ip-lookup-head">
+			<strong>{{ ipPopover.ip }}</strong>
+			<div class="ip-lookup-head-right">
+				<span v-if="isKnownIp(ipPopover.ip)" class="ip-known-pill">Known</span>
+				<span class="ip-scope-pill" :class="classifyIp(ipPopover.ip)">{{ scopeLabel(classifyIp(ipPopover.ip)) }}</span>
+				<button type="button" class="ip-lookup-close" aria-label="Close IP lookup" @click="closeIpPopover"><UiIcon name="close" /></button>
+			</div>
+		</div>
+		<p v-if="ipPopover.loading" class="ip-lookup-muted">Looking up IP...</p>
+		<p v-else-if="ipPopover.data?.label" class="ip-lookup-muted">{{ ipPopover.data.label }}</p>
+		<p v-else-if="ipPopover.data?.error" class="ip-lookup-error">{{ ipPopover.data.error }}</p>
+		<dl v-else-if="ipPopover.data" class="ip-lookup-grid">
+			<template v-if="formatLookupLocation(ipPopover.data)"><dt>Location</dt><dd>{{ formatLookupLocation(ipPopover.data) }}</dd></template>
+			<template v-if="ipPopover.data.isp"><dt>ISP</dt><dd>{{ ipPopover.data.isp }}</dd></template>
+			<template v-if="ipPopover.data.asn"><dt>ASN</dt><dd>{{ ipPopover.data.asn }}</dd></template>
+			<template v-if="ipPopover.data.timezone"><dt>Timezone</dt><dd>{{ ipPopover.data.timezone }}</dd></template>
+		</dl>
+		<div class="ip-lookup-actions">
+			<button type="button" class="inv-btn inv-btn-sm" :class="{ 'inv-btn-accent': isKnownIp(ipPopover.ip) }" :disabled="saving" @click="toggleKnownIp(ipPopover.ip)">{{ isKnownIp(ipPopover.ip) ? 'Unmark known' : 'Mark known' }}</button>
+			<button type="button" class="inv-btn inv-btn-sm" @click="filterFromIpPopover">{{ isFilteringIp(ipPopover.ip) ? 'Clear IP filter' : 'Filter IP' }}</button>
+		</div>
+	</div>
 </template>
 <script setup>
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { formatAgent } from '../user-agent.js';
 import UiIcon from './UiIcon.vue';
 
 const props = defineProps({
@@ -264,14 +382,45 @@ const props = defineProps({
 	ipGuard: { type: Object, default: () => ({ blocked: [], cooldowns: [] }) },
 	yourIp: { type: String, default: '' },
 	yourConnId: { type: String, default: '' },
+	historySearch: { type: String, default: '' },
 	saving: Boolean
 });
-const emit = defineEmits(['update', 'disconnect-guest', 'disconnect-all-guests', 'block-ip', 'unblock-ip', 'load-more']);
+const emit = defineEmits(['update', 'disconnect-guest', 'disconnect-all-guests', 'block-ip', 'unblock-ip', 'load-more', 'update:history-search', 'filter-history-ip']);
 
 const passwordDraft = ref(props.settings.guestPassword ?? '');
 const showPassword = ref(false);
 const activeFilter = ref(props.section === 'guests' ? 'guests' : 'all');
-const historyFilter = ref('all');
+const HISTORY_FILTERS_KEY = `${__APP_SLUG_NAME__}:history-filters`;
+const defaultHistoryFilters = {
+	owner: true,
+	guest: true,
+	success: true,
+	failed: true,
+	localhost: true,
+	lan: true,
+	external: true,
+	hideKnown: false
+};
+function loadHistoryFilters() {
+	const next = { ...defaultHistoryFilters };
+	try {
+		const saved = JSON.parse(localStorage.getItem(HISTORY_FILTERS_KEY) || 'null');
+		if (saved && typeof saved === 'object') {
+			for (const key of Object.keys(defaultHistoryFilters)) {
+				if (typeof saved[key] === 'boolean') next[key] = saved[key];
+			}
+		}
+	} catch {}
+	return next;
+}
+const historyFilters = reactive(loadHistoryFilters());
+watch(historyFilters, value => {
+	try { localStorage.setItem(HISTORY_FILTERS_KEY, JSON.stringify({ ...value })); } catch {}
+}, { deep: true });
+const historySearch = computed({
+	get: () => props.historySearch,
+	set: value => emit('update:history-search', value)
+});
 const manualIp = ref('');
 const manualReason = ref('');
 
@@ -318,12 +467,173 @@ const blockedSet = computed(() => new Set(blockedIps.value.map(item => item.ip))
 const activeAll = computed(() => props.access.active || []);
 const activeGuests = computed(() => activeAll.value.filter(item => item.role === 'guest'));
 const filteredActive = computed(() => activeFilter.value === 'guests' ? activeGuests.value : activeAll.value);
+function classifyIp(rawIp) {
+	let ip = String(rawIp || '').trim().toLowerCase();
+	if (!ip || ip === 'unknown') return 'external';
+	if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+	if (ip === '::1' || ip === 'localhost' || /^127\./.test(ip)) return 'localhost';
+	if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) return 'lan';
+	if (/^(fe80:|fc[0-9a-f]{2}:|fd[0-9a-f]{2}:)/i.test(ip)) return 'lan';
+	return 'external';
+}
+const knownIps = computed(() => props.settings.knownIps || []);
+const knownSet = computed(() => new Set(knownIps.value));
+function isKnownIp(ip) {
+	return Boolean(ip && knownSet.value.has(ip));
+}
+function toggleKnownIp(ip) {
+	if (!ip || ip === 'unknown' || props.saving) return;
+	const next = isKnownIp(ip)
+		? knownIps.value.filter(item => item !== ip)
+		: [...knownIps.value, ip];
+	emit('update', { knownIps: next });
+}
+const activeFilterToggleCount = computed(() => Object.keys(defaultHistoryFilters).filter(key => historyFilters[key] !== defaultHistoryFilters[key]).length);
+const hasHistoryFilters = computed(() => activeFilterToggleCount.value > 0 || Boolean(historySearch.value.trim()));
+function resetHistoryToggles() {
+	Object.assign(historyFilters, defaultHistoryFilters);
+}
+function resetHistoryFilters() {
+	resetHistoryToggles();
+	historySearch.value = '';
+}
+function isFilteringIp(ip) {
+	const needle = historySearch.value.trim().toLowerCase();
+	return Boolean(needle && ip && needle === String(ip).toLowerCase());
+}
+function toggleHistoryIpFilter(ip) {
+	if (!ip || ip === 'unknown') return;
+	historySearch.value = isFilteringIp(ip) ? '' : ip;
+}
+const failedEvents = new Set(['login-failed', 'login-blocked', 'ws-failed', 'revoked', 'ip-blocked']);
 const filteredEntries = computed(() => {
-	const items = [...(props.access.entries || [])].reverse();
-	if (historyFilter.value === 'guest') return items.filter(item => item.role === 'guest');
-	if (historyFilter.value === 'failed') return items.filter(item => ['login-failed', 'login-blocked', 'ws-failed', 'revoked', 'ip-blocked'].includes(item.event));
+	let items = [...(props.access.entries || [])].reverse();
+	items = items.filter(item => {
+		const roleOk = item.role === 'guest' ? historyFilters.guest : historyFilters.owner;
+		const isFailed = failedEvents.has(item.event);
+		const eventOk = isFailed ? historyFilters.failed : historyFilters.success;
+		const net = classifyIp(item.ip);
+		const netOk = Boolean(historyFilters[net]);
+		const knownOk = !historyFilters.hideKnown || !isKnownIp(item.ip);
+		return roleOk && eventOk && netOk && knownOk;
+	});
+	const query = historySearch.value.trim().toLowerCase();
+	if (query) {
+		items = items.filter(item => {
+			const hay = [item.ip, isKnownIp(item.ip) ? 'known' : '', item.role, eventLabel(item.event), formatAgent(item.userAgent), item.userAgent, item.detail]
+				.filter(Boolean)
+				.join(' ')
+				.toLowerCase();
+			return hay.includes(query);
+		});
+	}
 	return items;
 });
+
+const IP_CACHE_KEY = 'enderwire:ip-lookup-cache';
+const IP_CACHE_TTL_MS = 30 * 60 * 1000;
+const ipLookupCache = new Map();
+try {
+	const saved = JSON.parse(sessionStorage.getItem(IP_CACHE_KEY) || 'null');
+	if (saved && typeof saved === 'object') {
+		const now = Date.now();
+		for (const [k, v] of Object.entries(saved)) {
+			if (v && v.expires > now && v.data) ipLookupCache.set(k, v);
+		}
+	}
+} catch {}
+function persistIpCache() {
+	try {
+		const obj = {};
+		for (const [k, v] of ipLookupCache.entries()) obj[k] = v;
+		sessionStorage.setItem(IP_CACHE_KEY, JSON.stringify(obj));
+	} catch {}
+}
+const ipPopover = reactive({ open: false, ip: '', x: 0, y: 0, loading: false, data: null });
+function closeIpPopover() {
+	ipPopover.open = false;
+}
+function onDocClick() {
+	if (ipPopover.open) ipPopover.open = false;
+}
+function onDocKey(event) {
+	if (event.key === 'Escape' && ipPopover.open) ipPopover.open = false;
+}
+onMounted(() => {
+	window.addEventListener('click', onDocClick);
+	window.addEventListener('keydown', onDocKey);
+});
+onUnmounted(() => {
+	window.removeEventListener('click', onDocClick);
+	window.removeEventListener('keydown', onDocKey);
+});
+function scopeLabel(scope) {
+	if (scope === 'localhost') return 'Localhost';
+	if (scope === 'lan') return 'LAN';
+	return 'External';
+}
+function formatLookupLocation(data) {
+	if (!data) return '';
+	return [data.city, data.region, data.country].filter(Boolean).join(', ');
+}
+async function fetchIpLookup(ip) {
+	const cached = ipLookupCache.get(ip);
+	if (cached && cached.expires > Date.now()) return cached.data;
+	try {
+		const res = await fetch('/api/ip-lookup?ip=' + encodeURIComponent(ip));
+		const body = await res.json();
+		if (!res.ok) throw new Error(body.error || `Lookup failed (${res.status})`);
+		if (!body.error) {
+			if (ipLookupCache.size >= 200) ipLookupCache.delete(ipLookupCache.keys().next().value);
+			ipLookupCache.set(ip, { data: body, expires: Date.now() + IP_CACHE_TTL_MS });
+			persistIpCache();
+		}
+		return body;
+	} catch (error) {
+		return { ip, scope: classifyIp(ip), error: error.message || 'Lookup failed' };
+	}
+}
+function positionIpPopover(el) {
+	if (!el?.getBoundingClientRect) return;
+	const rect = el.getBoundingClientRect();
+	ipPopover.x = Math.max(8, Math.min(rect.left, window.innerWidth - 268));
+	const below = rect.bottom + 6;
+	ipPopover.y = below + 160 > window.innerHeight ? Math.max(8, rect.top - 155) : below;
+}
+async function openIpPopover(event, ip) {
+	if (!ip || ip === 'unknown') return;
+	if (ipPopover.open && ipPopover.ip === ip) {
+		ipPopover.open = false;
+		return;
+	}
+	positionIpPopover(event.currentTarget);
+	ipPopover.ip = ip;
+	ipPopover.open = true;
+	const cached = ipLookupCache.get(ip);
+	if (cached && cached.expires > Date.now()) {
+		ipPopover.loading = false;
+		ipPopover.data = cached.data;
+		return;
+	}
+	ipPopover.loading = true;
+	ipPopover.data = null;
+	const data = await fetchIpLookup(ip);
+	if (ipPopover.open && ipPopover.ip === ip) {
+		ipPopover.loading = false;
+		ipPopover.data = data;
+	}
+}
+function filterFromIpPopover() {
+	const ip = ipPopover.ip;
+	if (!ip) return;
+	const next = isFilteringIp(ip) ? '' : ip;
+	ipPopover.open = false;
+	if (props.section === 'guests') {
+		emit('filter-history-ip', next);
+	} else {
+		historySearch.value = next;
+	}
+}
 
 function isBlocked(ip) {
 	return Boolean(ip && blockedSet.value.has(ip));
@@ -385,25 +695,6 @@ function badgeClass(event) {
 	if (event === 'login-failed' || event === 'login-blocked' || event === 'ws-failed' || event === 'ip-blocked') return 'is-error';
 	if (event === 'revoked') return 'is-warn';
 	return 'is-muted';
-}
-
-function formatAgent(ua) {
-	if (!ua) return '';
-	let browser = '';
-	if (/Edg\//i.test(ua)) browser = 'Edge';
-	else if (/OPR\//i.test(ua)) browser = 'Opera';
-	else if (/Firefox\//i.test(ua)) browser = 'Firefox';
-	else if (/CriOS|Chrome\//i.test(ua)) browser = 'Chrome';
-	else if (/Safari\//i.test(ua)) browser = 'Safari';
-	else if (/node|undici/i.test(ua)) browser = 'API';
-	let os = '';
-	if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
-	else if (/Android/i.test(ua)) os = 'Android';
-	else if (/Windows/i.test(ua)) os = 'Windows';
-	else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
-	else if (/Linux/i.test(ua)) os = 'Linux';
-	if (browser && os) return `${browser} · ${os}`;
-	return browser || os || ua.slice(0, 28);
 }
 
 function formatTime(value) {
@@ -755,6 +1046,283 @@ function formatTime(value) {
 	gap: 8px;
 	flex-wrap: wrap;
 }
+.history-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-bottom: 10px;
+}
+.history-search-wrap {
+	position: relative;
+	flex: 1 1 200px;
+	min-width: 160px;
+	display: flex;
+	align-items: center;
+}
+.history-search-icon {
+	position: absolute;
+	left: 9px;
+	width: 13px;
+	height: 13px;
+	color: var(--muted);
+	pointer-events: none;
+}
+.history-search-input {
+	width: 100%;
+	min-height: 28px;
+	height: 28px;
+	padding: 2px 26px 2px 28px;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #0c0c0c;
+	color: var(--white);
+	font-size: 11.5px;
+}
+.history-search-input:focus { border-color: var(--accent-dim); outline: none; }
+.history-search-input::-webkit-search-cancel-button { display: none; }
+.history-search-clear {
+	position: absolute;
+	right: 4px;
+	display: inline-grid;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: 0;
+	border-radius: 2px;
+	background: transparent;
+	color: var(--muted);
+}
+.history-search-clear :deep(svg) { width: 12px; height: 12px; }
+.history-search-clear:hover { color: var(--white); background: var(--market-hover); }
+.history-filter-trigger {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	min-height: 28px;
+	padding: 0 10px;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #121212;
+	color: var(--text);
+	font-size: 11.5px;
+	anchor-name: --history-filter-trigger;
+}
+.history-filter-trigger :deep(svg) { width: 13px; height: 13px; color: var(--muted); }
+.history-filter-trigger:hover { background: #1c1c1c; border-color: var(--muted); color: var(--white); }
+.history-filter-trigger.active {
+	border-color: color-mix(in srgb, var(--accent-dim) 60%, transparent);
+	color: var(--accent);
+}
+.history-filter-trigger.active :deep(svg) { color: var(--accent); }
+.history-filter-count {
+	display: inline-grid;
+	place-items: center;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 4px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--accent) 20%, #1a1a10);
+	color: var(--accent);
+	font-size: 10px;
+	font-variant-numeric: tabular-nums;
+}
+.history-filter-menu {
+	display: block;
+	margin: 0;
+	padding: 0;
+	width: min(244px, calc(100vw - 16px));
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: #151515;
+	color: var(--text);
+	box-shadow: var(--pip-shadow);
+	font-size: 12px;
+	overflow: hidden;
+}
+.history-filter-menu:not(:popover-open) { display: none; }
+@supports (top: anchor(bottom)) {
+	.history-filter-menu:popover-open {
+		position-anchor: --history-filter-trigger;
+		inset: auto;
+		top: anchor(bottom);
+		right: anchor(right);
+		margin-top: 6px;
+		position-try-fallbacks: flip-block, flip-inline;
+	}
+}
+.history-filter-section {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 9px 12px;
+}
+.history-filter-section + .history-filter-section {
+	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.history-filter-heading {
+	color: var(--muted);
+	font-size: 10px;
+	letter-spacing: .06em;
+	text-transform: uppercase;
+}
+.history-filter-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	font-size: 12px;
+	color: var(--text);
+	cursor: pointer;
+}
+.history-filter-footer {
+	padding: 7px 12px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+	background: #111111;
+}
+.history-reset-link {
+	margin-left: 6px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--accent);
+	font-size: 11.5px;
+	text-decoration: underline;
+}
+.history-filter-footer .history-reset-link { margin-left: 0; }
+.history-attempt-wrap {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+.history-detail-attempt {
+	text-decoration: underline dotted color-mix(in srgb, var(--error) 65%, transparent);
+	text-underline-offset: 3px;
+	cursor: help;
+}
+.history-attempt-tip {
+	position: absolute;
+	left: 0;
+	bottom: calc(100% + 6px);
+	max-width: min(280px, 70vw);
+	padding: 5px 8px;
+	border: 1px solid color-mix(in srgb, var(--error) 45%, var(--line));
+	border-radius: 3px;
+	background: #141414;
+	box-shadow: 0 6px 16px rgb(0 0 0 / 75%);
+	color: var(--text);
+	font-size: 11px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	pointer-events: none;
+	opacity: 0;
+	visibility: hidden;
+	z-index: 20;
+}
+.history-attempt-tip code { color: var(--error); font-family: var(--mono, ui-monospace, monospace); }
+.history-attempt-wrap:hover .history-attempt-tip,
+.history-attempt-wrap:focus-visible .history-attempt-tip {
+	opacity: 1;
+	visibility: visible;
+}
+.ip-lookup-popover {
+	position: fixed;
+	z-index: 50;
+	width: 260px;
+	max-width: calc(100vw - 16px);
+	padding: 9px 11px;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 45%, var(--line));
+	border-radius: 4px;
+	background: #141414;
+	box-shadow: 0 10px 26px rgb(0 0 0 / 75%);
+	color: var(--text);
+	font-size: 11.5px;
+}
+.ip-lookup-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding-bottom: 6px;
+	margin-bottom: 6px;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.ip-lookup-head-right {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.ip-lookup-close {
+	display: inline-grid;
+	place-items: center;
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: 0;
+	border-radius: 2px;
+	background: transparent;
+	color: var(--muted);
+}
+.ip-lookup-close :deep(svg) { width: 12px; height: 12px; }
+.ip-lookup-close:hover { color: var(--white); background: var(--market-hover); }
+.ip-lookup-actions {
+	display: flex;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 8px;
+	padding-top: 7px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+}
+.ip-known-pill {
+	padding: 0 5px;
+	border-radius: 2px;
+	font-size: 9.5px;
+	text-transform: uppercase;
+	letter-spacing: .04em;
+	background: color-mix(in srgb, var(--online) 12%, #141414);
+	border: 1px solid color-mix(in srgb, var(--online) 35%, transparent);
+	color: var(--online);
+}
+.ip-lookup-head strong {
+	font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 11.5px;
+	font-weight: normal;
+	color: var(--white);
+}
+.ip-scope-pill {
+	padding: 0 5px;
+	border-radius: 2px;
+	font-size: 10px;
+	text-transform: uppercase;
+	letter-spacing: .04em;
+	background: #222222;
+	color: var(--muted);
+}
+.ip-scope-pill.external {
+	background: color-mix(in srgb, var(--accent) 14%, #181812);
+	color: var(--accent);
+}
+.ip-scope-pill.localhost {
+	background: color-mix(in srgb, var(--online) 12%, #141414);
+	color: var(--online);
+}
+.ip-lookup-muted { margin: 0; color: var(--muted); font-size: 11px; }
+.ip-lookup-error { margin: 0; color: var(--error); font-size: 11px; }
+.ip-lookup-grid {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 3px 10px;
+	margin: 0;
+	font-size: 11px;
+}
+.ip-lookup-grid dt { color: var(--muted); }
+.ip-lookup-grid dd { margin: 0; color: var(--white); overflow-wrap: anywhere; }
 .history-list {
 	max-height: 300px;
 	overflow-y: auto;
@@ -821,10 +1389,25 @@ function formatTime(value) {
 	background: #1a1a1a;
 	border-color: color-mix(in srgb, var(--line) 75%, transparent);
 }
-.history-ip {
+.history-ip-btn {
 	font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
 	font-size: 11px;
+	padding: 0 4px;
+	border: 1px solid transparent;
+	border-radius: 2px;
+	background: transparent;
 	color: var(--white);
+	cursor: pointer;
+}
+.history-ip-btn:hover {
+	background: #1b1b1b;
+	border-color: color-mix(in srgb, var(--line) 80%, transparent);
+	color: var(--accent);
+}
+.history-ip-btn.active {
+	background: color-mix(in srgb, var(--accent) 16%, #181818);
+	border-color: color-mix(in srgb, var(--accent-dim) 60%, transparent);
+	color: var(--accent);
 }
 .history-agent {
 	font-size: 11px;

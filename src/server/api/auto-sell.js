@@ -72,6 +72,12 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 	}
 	function game(state) { if (!state.screen.gameplay || state.screen.carried.count) throw new Error('Auto sell stopped: close menus and place the carried stack'); }
 	function inventory(state) { if (!state.screen.interactive || !state.screen.inventory || state.screen.carried.count) throw new Error('Auto sell stopped: player inventory or carried stack changed'); }
+	function isSellParent(screen) {
+		if (!screen.interactive || screen.carried.count) return false;
+		if ([orderMenus.edit, orderMenus.own].includes(screen.title) || orderMenus.market.test(screen.title)) return true;
+		return (screen.title === 'Auction House' || auctionPage(screen) !== null)
+			&& screen.slots.some(item => !item.playerInventory && item.itemId === 'minecraft:chest' && item.name === 'Your Items');
+	}
 	async function waitFor(predicate, timeoutMs = timing.responseTimeoutMs, timeoutMessage = 'Auction listing confirmation timed out. Check the game before restarting; no command was retried.') {
 		const deadline = Math.min(timeoutMs === null ? Infinity : Date.now() + timeoutMs, runDeadline);
 		while (true) {
@@ -237,10 +243,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 					({ state } = await waitFor(next => next.screen.carried.count || next.screen.interactive, timing.responseTimeoutMs, 'Player inventory did not open before the timeout.'));
 					const { screen } = state;
 					if (screen.interactive && screen.inventory && !screen.carried.count) break;
-					const ordersParent = [orderMenus.edit, orderMenus.own].includes(screen.title) || orderMenus.market.test(screen.title);
-					const auctionParent = (screen.title === 'Auction House' || auctionPage(screen) !== null)
-						&& screen.slots.some(item => !item.playerInventory && item.itemId === 'minecraft:chest' && item.name === 'Your Items');
-					if (attempt || !screen.interactive || screen.carried.count || (!ordersParent && !auctionParent)) inventory(state);
+					if (attempt || !isSellParent(screen)) inventory(state);
 					await dispatch('close-screen', { expect: [expectValue(['screen', 'generation'], screen.generation), expectValue(['screen', 'title'], screen.title), expectValue(['screen', 'carried', 'count'], 0)] });
 					({ state } = await waitFor(next => next.screen.gameplay && !next.screen.carried.count, timing.responseTimeoutMs, 'Gameplay did not resume after closing the reopened menu.'));
 				}
@@ -282,12 +285,15 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 					} catch (error) {
 						if (error.message !== 'Close the current screen before selecting a hotbar slot') throw error;
 						const { state: reopened } = await waitFor(next => !next.screen.gameplay, timing.responseTimeoutMs, error.message);
-						const screen = reopened.screen;
-						if (!screen.interactive || screen.carried.count || (screen.title !== 'Auction House' && auctionPage(screen) === null)
-							|| !screen.slots.some(item => !item.playerInventory && item.itemId === 'minecraft:chest' && item.name === 'Your Items')) throw error;
-						progress('closing', slot);
-						await dispatch('close-screen', { expect: [expectValue(['screen', 'generation'], screen.generation), expectValue(['screen', 'title'], screen.title), expectValue(['screen', 'carried', 'count'], 0)] });
-						await waitFor(next => next.screen.gameplay && !next.screen.carried.count, timing.responseTimeoutMs, 'Could not close the reopened Auction House.');
+						let { screen } = reopened;
+						for (let closed = 0; !screen.gameplay; closed++) {
+							if (closed === 3 || !isSellParent(screen)) throw error;
+							progress('closing', slot);
+							await dispatch('close-screen', { expect: [expectValue(['screen', 'generation'], screen.generation), expectValue(['screen', 'title'], screen.title), expectValue(['screen', 'carried', 'count'], 0)] });
+							const { state: updated } = await waitFor(next => next.screen.gameplay || next.screen.generation !== screen.generation, timing.responseTimeoutMs, 'Could not close the reopened menu.');
+							screen = updated.screen;
+						}
+						if (screen.carried.count) throw error;
 						progress('selecting', slot);
 						await dispatch('select-hotbar', { slot });
 					}

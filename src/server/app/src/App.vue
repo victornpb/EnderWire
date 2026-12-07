@@ -439,10 +439,10 @@
 								<SellTimingSettings v-if="!ui.guest" :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
 							</div>
 							<div v-else-if="activeCpSection === 'guests' && !ui.guest" class="cp-group">
-								<GuestAccessPanel section="guests" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" />
+								<GuestAccessPanel section="guests" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.cpHistorySearch" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.cpHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
 							</div>
 							<div v-else-if="activeCpSection === 'security' && !ui.guest" class="cp-group">
-								<GuestAccessPanel section="security" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" />
+								<GuestAccessPanel section="security" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.cpHistorySearch" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.cpHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
 							</div>
 							<footer class="cp-footer">
 								<span>{{ appName }} v{{ appVersion }}</span>
@@ -521,7 +521,21 @@
 				</footer>
 			</template>
 		</dialog>
-		<div class="body-overlay"><div v-if="ui.state.screen?.carried.count && boardView" class="cursor-strip" role="status"><img v-if="icons[ui.state.screen.carried.iconKey]" :src="icons[ui.state.screen.carried.iconKey]" alt=""><strong>On cursor: {{ ui.state.screen.carried.name }} x{{ ui.state.screen.carried.count }}</strong><button class="inv-btn inv-btn-sm" type="button" :disabled="!canHoldInput" @click="closeMenu">Cancel / close (Esc)</button></div></div>
+		<div class="body-overlay">
+			<div v-if="ui.state.screen?.carried.count && boardView" class="cursor-strip" role="status"><img v-if="icons[ui.state.screen.carried.iconKey]" :src="icons[ui.state.screen.carried.iconKey]" alt=""><strong>On cursor: {{ ui.state.screen.carried.name }} x{{ ui.state.screen.carried.count }}</strong><button class="inv-btn inv-btn-sm" type="button" :disabled="!canHoldInput" @click="closeMenu">Cancel / close (Esc)</button></div>
+			<div v-if="!ui.guest && ui.accessToasts.length" class="access-toast-stack" aria-label="Connection notifications" role="status" aria-live="polite" @pointerenter="setAccessToastHover(true)" @pointerleave="setAccessToastHover(false)">
+				<button v-for="toast in ui.accessToasts" :key="toast.id" type="button" class="access-toast" :class="toast.tone" title="View connection history" @click="openConnectionToast">
+					<span class="access-toast-icon" aria-hidden="true"><UiIcon :name="toast.icon" /></span>
+					<div class="access-toast-body">
+						<div class="access-toast-head">
+							<strong class="access-toast-action">{{ toast.action }}</strong>
+							<span class="access-toast-role" :class="toast.role">{{ toast.role === 'guest' ? 'Guest' : 'Owner' }}</span>
+						</div>
+						<span v-if="toast.agent" class="access-toast-agent">{{ toast.agent }}</span>
+					</div>
+				</button>
+			</div>
+		</div>
 	</main>
 </template>
 
@@ -540,6 +554,7 @@ import LiveView from './components/LiveView.vue';
 import ServerConnectView from './components/ServerConnectView.vue';
 import TooltipLines from './components/TooltipLines.vue';
 import { isDonutSmp } from '../../shared/donutsmp.js';
+import { formatIdentity } from './user-agent.js';
 import BuyView from './components/BuyView.vue';
 import { auctionEnchantments, auctionPage, auctionSearchText } from '../../shared/market.js';
 import { expectValue } from '../../shared/bridge.js';
@@ -588,7 +603,7 @@ try { savedPipFloating = localStorage.getItem(pipDockKey) === 'true'; } catch { 
 try { if (localStorage.getItem(autoSwitchContainerKey) === 'false') savedAutoSwitchContainer = false; } catch { }
 try { savedAutoSwitchAuctionBuy = localStorage.getItem(autoSwitchAuctionBuyKey) === 'true'; } catch { }
 try { if (localStorage.getItem(buyConfirmModeKey) === 'dialog') savedBuyConfirmMode = 'dialog'; } catch { }
-const ui = reactive({ password: '', showPassword: false, guest: false, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', cpSection: 'general', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 } }, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+const ui = reactive({ password: '', showPassword: false, guest: false, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', cpSection: 'general', cpHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -711,6 +726,7 @@ function applySettings(value) {
 	if (Object.hasOwn(value, 'guestStreamEnabled')) ui.globalSettings.guestStreamEnabled = value.guestStreamEnabled !== false;
 	if (Object.hasOwn(value, 'guestPassword')) ui.globalSettings.guestPassword = typeof value.guestPassword === 'string' ? value.guestPassword : '';
 	if (value.ipProtection && typeof value.ipProtection === 'object') Object.assign(ui.globalSettings.ipProtection, value.ipProtection);
+	if (Array.isArray(value.knownIps)) ui.globalSettings.knownIps = value.knownIps.slice();
 	if (!autoSellAvailable.value && ui.donutTab === 'sell') {
 		if (ui.tab === 'donutsmp') openDonutTab('buy', true);
 		else ui.donutTab = 'buy';
@@ -725,6 +741,25 @@ function applyIpGuard(value) {
 	ui.ipGuard.cooldowns = Array.isArray(value.cooldowns) ? value.cooldowns : [];
 	if (typeof value.yourIp === 'string') ui.yourIp = value.yourIp;
 }
+let accessToastSeq = 0;
+let prevAccessById = new Map();
+let accessInitialized = false;
+let accessToastHovered = false;
+function setAccessToastHover(hovered) {
+	accessToastHovered = hovered;
+	if (!hovered) {
+		const floor = Date.now() + 2000;
+		ui.accessToasts = ui.accessToasts.map(toast => ({ ...toast, expires: Math.max(toast.expires, floor) }));
+	}
+}
+function pushAccessToast(conn, action, tone, icon) {
+	const now = Date.now();
+	const role = conn?.role === 'guest' ? 'guest' : 'owner';
+	const agent = formatIdentity(conn?.userAgent);
+	ui.accessToasts = [...ui.accessToasts, { id: ++accessToastSeq, role, action, agent, tone, icon, expires: now + 4500 }]
+		.filter(item => accessToastHovered || item.expires > now)
+		.slice(-3);
+}
 function applyAccess(value) {
 	if (!value || typeof value !== 'object') return;
 	if (value.summary && typeof value.summary === 'object') {
@@ -736,7 +771,30 @@ function applyAccess(value) {
 	}
 	if (ui.guest) return;
 	if (typeof value.yourConnId === 'string') ui.yourConnId = value.yourConnId;
-	ui.access.active = Array.isArray(value.active) ? value.active : [];
+	const nextActive = Array.isArray(value.active) ? value.active : [];
+	const nextMap = new Map(nextActive.map(conn => [conn.id, conn]));
+	if (!accessInitialized) {
+		accessInitialized = true;
+	} else {
+		for (const conn of nextActive) {
+			if (conn.id === ui.yourConnId) continue;
+			const prev = prevAccessById.get(conn.id);
+			if (!prev) {
+				pushAccessToast(conn, conn.watchingStream ? 'Connected & watching' : 'Connected', 'is-online', conn.watchingStream ? 'eye' : 'users');
+			} else if (!prev.watchingStream && conn.watchingStream) {
+				pushAccessToast(conn, 'Started watching', 'is-watch', 'eye');
+			} else if (prev.watchingStream && !conn.watchingStream) {
+				pushAccessToast(conn, 'Stopped watching', 'is-watch-off', 'eye-off');
+			}
+		}
+		for (const [id, prev] of prevAccessById.entries()) {
+			if (id !== ui.yourConnId && !nextMap.has(id)) {
+				pushAccessToast(prev, 'Disconnected', 'is-offline', 'users');
+			}
+		}
+	}
+	prevAccessById = nextMap;
+	ui.access.active = nextActive;
 	const incoming = Array.isArray(value.entries) ? value.entries : [];
 	if (!ui.access.olderLoaded || !ui.access.entries.length || !incoming.length) {
 		ui.access.entries = incoming;
@@ -772,7 +830,7 @@ async function loadOlderAccess() {
 }
 async function saveGlobalSettings(patch) {
 	if (ui.guest || !ui.remote || !patch || typeof patch !== 'object') return;
-	const previous = { autoSellEnabled: ui.autoSellEnabled, ...ui.globalSettings, ipProtection: { ...ui.globalSettings.ipProtection } };
+	const previous = { autoSellEnabled: ui.autoSellEnabled, ...ui.globalSettings, ipProtection: { ...ui.globalSettings.ipProtection }, knownIps: [...ui.globalSettings.knownIps] };
 	ui.settingsSaving = true;
 	applySettings(patch);
 	try {
@@ -1737,6 +1795,13 @@ function openControlPanel(section = 'general') {
 	ui.cpSection = section;
 	changeTab('control-panel');
 }
+function filterHistoryIp(ip) {
+	ui.cpHistorySearch = ip || '';
+	openControlPanel('security');
+	void nextTick(() => {
+		document.getElementById('cp-connection-history')?.scrollIntoView({ block: 'nearest' });
+	});
+}
 function closePopover(id) {
 	const el = document.getElementById(id);
 	if (el?.matches?.(':popover-open')) el.hidePopover();
@@ -1745,6 +1810,14 @@ function openConnections() {
 	closePopover('more-menu');
 	closePopover('app-menu');
 	openControlPanel('security');
+}
+function openConnectionToast() {
+	ui.accessToasts = [];
+	accessToastHovered = false;
+	openConnections();
+	void nextTick(() => {
+		document.getElementById('cp-connection-history')?.scrollIntoView({ block: 'nearest' });
+	});
 }
 async function openGuests() {
 	closePopover('more-menu');
@@ -1870,7 +1943,7 @@ async function disconnect() {
 	try {
 		const response = await fetch('/api/session', { method: 'DELETE' });
 		if (!response.ok) throw new Error('Could not clear the saved session');
-		ui.remote.close(); ui.chatOverlay = []; ui.autoSellEnabled = false; ui.yourIp = ''; ui.yourConnId = ''; ui.ipGuard = { blocked: [], cooldowns: [] }; ui.globalSettings = { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 } }; ui.access = { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }; ui.journal = { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }; chatSession = undefined; ui.remote = null; ui.state = {}; ui.selected = null; ui.notice = ''; ui.error = ''; ui.loginError = '';
+		ui.remote.close(); ui.chatOverlay = []; ui.accessToasts = []; prevAccessById = new Map(); accessInitialized = false; accessToastHovered = false; ui.autoSellEnabled = false; ui.yourIp = ''; ui.yourConnId = ''; ui.ipGuard = { blocked: [], cooldowns: [] }; ui.globalSettings = { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }; ui.access = { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }; ui.journal = { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }; chatSession = undefined; ui.remote = null; ui.state = {}; ui.selected = null; ui.notice = ''; ui.error = ''; ui.loginError = '';
 	} catch (error) { ui.error = error.message; }
 }
 async function act(action, fields = {}) {
@@ -2048,7 +2121,11 @@ onMounted(async () => {
 	window.visualViewport?.addEventListener('resize', resizeViewport);
 	document.addEventListener('focusout', handleFocusOut);
 	window.addEventListener('popstate', restoreTab);
-	chatTimer = setInterval(() => { ui.chatOverlay = ui.chatOverlay.filter(message => message.expires > Date.now()); }, 500);
+	chatTimer = setInterval(() => {
+		const now = Date.now();
+		ui.chatOverlay = ui.chatOverlay.filter(message => message.expires > now);
+		if (!accessToastHovered) ui.accessToasts = ui.accessToasts.filter(toast => toast.expires > now);
+	}, 500);
 	window.addEventListener('pointermove', movePointer); window.addEventListener('pointerup', endGesture); window.addEventListener('pointercancel', cancelGesture); window.addEventListener('blur', cancelGesture); window.addEventListener('keydown', containerKey);
 	ui.connecting = true;
 	try {
@@ -3442,6 +3519,103 @@ img { image-rendering: pixelated; }
 .message-bar { display: flex; align-items: center; justify-content: space-between; padding: var(--gap-sm); background: var(--input); border: 1px solid var(--line); margin-bottom: var(--gap-sm); font-size: var(--control-label-size); }
 .chat-overlay { position: fixed; z-index: var(--status-layer); right: var(--gap-sm); top: calc(var(--gap-sm) + env(safe-area-inset-top)); max-height: var(--chat-toast-height); overflow: hidden; width: min(var(--chat-overlay-width), calc(100vw - 2 * var(--gap-sm))); display: flex; flex-direction: column; align-items: stretch; gap: var(--gap-xs); pointer-events: none; }
 .chat-toast { max-width: 100%; border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); border-radius: 3px; padding: 5px 10px; background: #141414eb; box-shadow: 0 4px 14px rgb(0 0 0 / 45%); color: var(--text); font: var(--chat-overlay-font); text-shadow: var(--count-shadow); overflow-wrap: anywhere; white-space: pre-wrap; animation: chat-arrive .15s ease-out; }
+.access-toast-stack {
+	position: absolute;
+	right: var(--gap-sm);
+	top: 88px;
+	width: min(292px, calc(100% - 2 * var(--gap-sm)));
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 6px;
+	pointer-events: none;
+}
+.access-toast {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	padding: 9px 12px;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 4px;
+	background: #141414;
+	box-shadow: 0 8px 22px rgb(0 0 0 / 70%);
+	color: var(--text);
+	text-align: left;
+	cursor: pointer;
+	pointer-events: auto;
+	animation: chat-arrive .15s ease-out;
+}
+.access-toast:hover {
+	border-color: var(--accent-dim);
+	background: #1a1a1a;
+}
+.access-toast-icon {
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	border-radius: 4px;
+	background: #1c1c1c;
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	color: var(--muted);
+	flex: none;
+}
+.access-toast-icon :deep(svg) { width: 14px; height: 14px; }
+.access-toast.is-online .access-toast-icon { color: var(--online); background: color-mix(in srgb, var(--online) 10%, #161616); border-color: color-mix(in srgb, var(--online) 35%, transparent); }
+.access-toast.is-watch .access-toast-icon { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, #161616); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.access-toast.is-offline .access-toast-icon { color: var(--error); background: color-mix(in srgb, var(--error) 10%, #161616); border-color: color-mix(in srgb, var(--error) 35%, transparent); }
+.access-toast-body {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.access-toast-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-width: 0;
+}
+.access-toast-role {
+	padding: 1px 5px;
+	border-radius: 2px;
+	font-size: 9.5px;
+	line-height: 1.2;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+	background: #202020;
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	color: var(--white);
+	flex: none;
+}
+.access-toast-role.guest {
+	background: #252212;
+	border-color: color-mix(in srgb, var(--accent-dim) 55%, transparent);
+	color: var(--accent);
+}
+.access-toast-action {
+	font-weight: normal;
+	font-size: 12px;
+	line-height: 1.25;
+	color: var(--white);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.access-toast.is-online .access-toast-action { color: var(--online); }
+.access-toast.is-watch .access-toast-action { color: var(--accent); }
+.access-toast.is-offline .access-toast-action { color: var(--error); }
+.access-toast-agent {
+	font-size: 11px;
+	line-height: 1.25;
+	color: var(--muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 @keyframes chat-arrive { from { opacity: 0; transform: translateY(calc(-1 * var(--gap-sm))); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .chat-toast { animation: none; } }
 .carried-cursor { position: fixed; z-index: var(--tooltip-layer); width: var(--cursor-size); height: var(--cursor-size); pointer-events: none; } .carried-cursor img { width: 100%; height: 100%; } .carried-cursor span { position: absolute; bottom: 0; right: 0; font: var(--font-count); text-shadow: var(--count-shadow); }

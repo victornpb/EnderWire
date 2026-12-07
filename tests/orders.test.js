@@ -143,6 +143,22 @@ test('collection stops with a full inventory without overwriting items', async (
 	assert.ok(game.state.inventory.filter(item => item.index < 36).every(item => item.itemId === 'minecraft:pickaxe'));
 });
 
+test('empty order collection closes a parent that reopens after gameplay appears', async () => {
+	const game = setup(0);
+	const action = game.remote.action;
+	game.remote.action = async (state, name, fields) => {
+		const result = await action(state, name, fields);
+		if (name === 'close-screen' && state.screen.title === 'Orders -> Your Orders') {
+			setTimeout(() => { game.menu('Orders (Page 1)'); game.publish(); }, 1000);
+		}
+		return result;
+	};
+	const result = await runAutoSell({ remote: game.remote, target, price: 1, mode: 'collect', sleep: game.sleep });
+	assert.equal(result.collected, 0);
+	assert.ok(game.calls.some(call => call.action === 'close-screen' && call.title === 'Orders (Page 1)'));
+	assert.equal(game.state.screen.gameplay, true);
+});
+
 test('collection retries a cursor-guard rejection after filling the hotbar', async () => {
 	const game = setup(640);
 	const action = game.remote.action;

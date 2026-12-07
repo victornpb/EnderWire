@@ -35,6 +35,7 @@ function handleKeydown(event) {
 	if (event.altKey || event.ctrlKey || event.metaKey) return;
 	if (event.key === 'ArrowUp') { event.preventDefault(); stepHistory(-1); }
 	else if (event.key === 'ArrowDown') { event.preventDefault(); stepHistory(1); }
+	else if (event.key === 'Escape') { event.preventDefault(); event.target?.blur?.(); }
 }
 const size = computed(() => props.dock[props.position]);
 const orientation = computed(() => props.position === 'right' ? 'vertical' : 'horizontal');

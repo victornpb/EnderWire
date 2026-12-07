@@ -333,7 +333,7 @@
 					<div class="cp-layout">
 						<aside class="cp-rail">
 							<nav class="cp-nav" aria-label="Control Panel sections">
-								<button v-for="item in cpNavItems" :key="item.id" type="button" class="cp-nav-item" :class="{ active: activeCpSection === item.id }" :aria-current="activeCpSection === item.id ? 'page' : undefined" @click="ui.cpSection = item.id">
+								<button v-for="item in cpNavItems" :key="item.id" type="button" class="cp-nav-item" :class="{ active: activeCpSection === item.id }" :aria-current="activeCpSection === item.id ? 'page' : undefined" @click="openControlPanel(item.id)">
 									<UiIcon :name="item.icon" />
 									<span class="cp-nav-text">
 										<span class="cp-nav-label">{{ item.label }}</span>
@@ -1399,6 +1399,11 @@ function readTabRoute() {
 		}
 		return null;
 	}
+	if (tab === 'control-panel') {
+		if (segments.length === 1) return { tab: 'control-panel', cpSection: 'general' };
+		if (segments.length === 2 && cpSections.has(segments[1])) return { tab: 'control-panel', cpSection: segments[1] };
+		return null;
+	}
 	if (segments.length === 1 && tab === 'control') return { tab: 'live' };
 	if (segments.length === 1 && tabs.some(view => view.id === tab)) return { tab };
 	return null;
@@ -1418,7 +1423,11 @@ function restoreTab() {
 		changeTab('donutsmp', { donutTab: 'buy', automatic: true });
 		return;
 	}
-	changeTab(route?.tab ?? 'inventory', { donutTab: route?.donutTab, fromHistory: true });
+	if (route?.tab === 'control-panel' && (route.cpSection === 'guests' || route.cpSection === 'security') && ui.guest) {
+		changeTab('control-panel', { cpSection: 'general', automatic: true });
+		return;
+	}
+	changeTab(route?.tab ?? 'inventory', { donutTab: route?.donutTab, cpSection: route?.cpSection, fromHistory: true });
 	if (route?.tab === 'donutsmp' && route?.donutTab === 'market') applyMarketRoute(route);
 	if (route?.tab === 'donutsmp' && route?.donutTab === 'buy') {
 		const search = route.params ? route.params.toString() : '';
@@ -1426,12 +1435,16 @@ function restoreTab() {
 		ui.buyRoute = { query: route.buyQuery || '', search, version: ui.buyRoute.version + 1 };
 	}
 }
-function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory = false } = {}) {
+function changeTab(tab, { donutTab = ui.donutTab, cpSection = ui.cpSection, automatic = false, fromHistory = false } = {}) {
 	// The first game snapshot and job updates must leave explicit URLs available for restoration after login.
 	if (automatic && !ui.remote && readTabRoute()) return;
 	if (tab === 'live' && !canWatchStream.value) tab = 'inventory';
 	if (tab === 'donutsmp' && !onDonutSmp.value) tab = 'inventory';
 	if (tab === 'donutsmp' && donutTab === 'sell' && !autoSellAvailable.value) donutTab = 'buy';
+	if (tab === 'control-panel') {
+		if (!cpSections.has(cpSection)) cpSection = 'general';
+		if ((cpSection === 'guests' || cpSection === 'security') && ui.guest) cpSection = 'general';
+	}
 	if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab;
 	if (tab === 'live' && ui.tab !== 'live') {
 		ui.controlChatOpen = false;
@@ -1445,6 +1458,7 @@ function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory
 	ui.gesture = null;
 	ui.tab = tab;
 	ui.donutTab = donutTab;
+	ui.cpSection = cpSection;
 	ui.selected = null;
 	ui.confirmDrop = false;
 	ui.confirmResetPrefs = false;
@@ -1459,7 +1473,11 @@ function changeTab(tab, { donutTab = ui.donutTab, automatic = false, fromHistory
 			? buyUrlForState()
 			: (() => {
 				const next = new URL(location.href);
-				next.pathname = tab === 'donutsmp' ? `/donutsmp/${donutTab}` : `/${tab}`;
+				next.pathname = tab === 'donutsmp'
+					? `/donutsmp/${donutTab}`
+					: tab === 'control-panel'
+						? (cpSection === 'general' ? '/control-panel' : `/control-panel/${cpSection}`)
+						: `/${tab}`;
 				next.search = '';
 				return next;
 			})();
@@ -1790,10 +1808,10 @@ const cpNavItems = computed(() => {
 	}
 	return items;
 });
+const cpSections = new Set(['general', 'automation', 'guests', 'security']);
 const activeCpSection = computed(() => cpNavItems.value.some(item => item.id === ui.cpSection) ? ui.cpSection : 'general');
 function openControlPanel(section = 'general') {
-	ui.cpSection = section;
-	changeTab('control-panel');
+	changeTab('control-panel', { cpSection: section });
 }
 function filterHistoryIp(ip) {
 	ui.cpHistorySearch = ip || '';

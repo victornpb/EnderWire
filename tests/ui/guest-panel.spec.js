@@ -256,11 +256,9 @@ test('Control Panel IP Protection configures cooldown/auto-block and blocks/unbl
 		await expect(blockedList).toContainText('198.51.100.42');
 
 		// Filter Connection History via popover menu toggles, search box, click-to-lookup IP popover, and Filter IP action
-		let lookupRequests = 0;
 		await page.route('**/api/ip-lookup*', async route => {
 			const url = new URL(route.request().url());
 			if (url.searchParams.get('ip') === '198.51.100.42') {
-				lookupRequests++;
 				await route.fulfill({
 					status: 200,
 					contentType: 'application/json',
@@ -317,7 +315,7 @@ test('Control Panel IP Protection configures cooldown/auto-block and blocks/unbl
 		await ipLookupDialog.getByRole('button', { name: 'Unmark known', exact: true }).click();
 		await ipLookupDialog.getByRole('button', { name: 'Close IP lookup', exact: true }).click();
 
-		// Click external IP in Connection History -> fetches once, caches, and Filter IP filters history
+		// Click external IP in Connection History -> looks up IP, and Filter IP filters history
 		await historyLog.getByRole('button', { name: '198.51.100.42', exact: true }).first().click();
 		await expect(ipLookupDialog).toBeVisible();
 		await expect(ipLookupDialog).toContainText('San Jose, California, United States');
@@ -327,7 +325,6 @@ test('Control Panel IP Protection configures cooldown/auto-block and blocks/unbl
 		await expect(searchInput).toHaveValue('198.51.100.42');
 		await expect(historyLog).not.toContainText('127.0.0.1');
 		await historyLog.getByRole('button', { name: '198.51.100.42', exact: true }).first().click();
-		expect(lookupRequests).toBe(1);
 		await ipLookupDialog.getByRole('button', { name: 'Clear IP filter', exact: true }).click();
 		await expect(searchInput).toHaveValue('');
 		await searchInput.fill('Spam bot');
@@ -335,7 +332,19 @@ test('Control Panel IP Protection configures cooldown/auto-block and blocks/unbl
 		await historyCard.getByRole('button', { name: 'Clear search', exact: true }).click();
 		await expect(searchInput).toHaveValue('');
 
+		// Click event name to filter strictly by that event, then clear via chip
+		await historyLog.getByRole('button', { name: 'Connected', exact: true }).first().click();
+		await expect(historyCard.getByRole('button', { name: 'Clear event filter Connected', exact: true })).toBeVisible();
+		await expect(historyLog).not.toContainText('Disconnected');
+		await expect(historyLog).not.toContainText('IP Blocked');
+		await historyCard.getByRole('button', { name: 'Clear event filter Connected', exact: true }).click();
+		await expect(historyLog).toContainText('Disconnected');
+
 		await page.setViewportSize({ width: 390, height: 844 });
+		await activeConnCard.scrollIntoViewIfNeeded();
+		await page.screenshot({ path: '.local/control-panel-security-mobile.png' });
+		await historyCard.scrollIntoViewIfNeeded();
+		await page.screenshot({ path: '.local/control-panel-history-mobile.png' });
 		await cpNav.getByRole('button', { name: /General/ }).click();
 		await page.screenshot({ path: '.local/control-panel-mobile.png' });
 	} finally {

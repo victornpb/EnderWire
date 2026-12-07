@@ -60,19 +60,23 @@
 				<p v-if="!filteredActive.length" class="guest-empty">{{ activeFilter === 'guests' ? 'No guests currently connected.' : 'No active connections.' }}</p>
 				<ul v-else class="guest-active-list" :aria-label="activeFilter === 'guests' ? 'Connected guests' : 'Active connections'">
 					<li v-for="conn in filteredActive" :key="conn.id" class="guest-active-row">
-						<div class="guest-active-info">
-							<span class="guest-live-dot" aria-hidden="true"></span>
-							<span class="history-role" :class="conn.role">{{ conn.role === 'guest' ? 'Guest' : 'Owner' }}</span>
-							<button type="button" class="history-ip-btn" :class="{ active: ipPopover.open && ipPopover.ip === conn.ip }" :title="'Inspect ' + conn.ip" @click.stop="openIpPopover($event, conn.ip)">{{ conn.ip }}</button>
-							<span v-if="isKnownIp(conn.ip)" class="ip-known-pill">Known</span>
-							<span v-if="formatAgent(conn.userAgent)" class="guest-agent">{{ formatAgent(conn.userAgent) }}</span>
-							<span v-if="conn.watchingStream" class="guest-stream-badge">Watching stream</span>
-							<span class="guest-since">since {{ formatTime(conn.connectedAt) }}</span>
+						<div class="guest-active-top">
+							<div class="guest-active-primary">
+								<span class="guest-live-dot" aria-hidden="true"></span>
+								<button type="button" class="history-ip-btn" :class="{ active: ipPopover.open && ipPopover.ip === conn.ip }" :title="'Inspect ' + conn.ip" @click.stop="openIpPopover($event, conn.ip)">{{ conn.ip }}</button>
+								<span v-if="isKnownIp(conn.ip)" class="ip-known-pill">Known</span>
+							</div>
+							<div class="guest-row-actions">
+								<span v-if="yourConnId && conn.id === yourConnId" class="history-self-tag">You</span>
+								<button v-if="canBlockIp(conn.ip) && !isBlocked(conn.ip)" type="button" class="inv-btn inv-btn-sm" :aria-label="'Block IP ' + conn.ip" @click="$emit('block-ip', conn.ip, { reason: 'Blocked from active connections' })">Block IP</button>
+								<button v-if="conn.role === 'guest'" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-guest', conn.sessionId)">Disconnect</button>
+							</div>
 						</div>
-						<div class="guest-row-actions">
-							<span v-if="yourConnId && conn.id === yourConnId" class="history-self-tag">You</span>
-							<button v-if="canBlockIp(conn.ip) && !isBlocked(conn.ip)" type="button" class="inv-btn inv-btn-sm" :aria-label="'Block IP ' + conn.ip" @click="$emit('block-ip', conn.ip, { reason: 'Blocked from active connections' })">Block IP</button>
-							<button v-if="conn.role === 'guest'" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-guest', conn.sessionId)">Disconnect</button>
+						<div class="guest-active-meta">
+							<span class="history-role-text" :class="conn.role">{{ conn.role === 'guest' ? 'Guest' : 'Owner' }}</span>
+							<span v-if="formatAgent(conn.userAgent)" class="guest-agent">{{ formatAgent(conn.userAgent) }}</span>
+							<span class="guest-since">since {{ formatTime(conn.connectedAt) }}</span>
+							<span v-if="conn.watchingStream" class="guest-stream-badge">Watching stream</span>
 						</div>
 					</li>
 				</ul>
@@ -98,19 +102,23 @@
 			<p v-if="!filteredActive.length" class="guest-empty">{{ activeFilter === 'guests' ? 'No guests currently connected.' : 'No active connections.' }}</p>
 			<ul v-else class="guest-active-list" :aria-label="activeFilter === 'guests' ? 'Connected guests' : 'Active connections'">
 				<li v-for="conn in filteredActive" :key="conn.id" class="guest-active-row">
-					<div class="guest-active-info">
-						<span class="guest-live-dot" aria-hidden="true"></span>
-						<span class="history-role" :class="conn.role">{{ conn.role === 'guest' ? 'Guest' : 'Owner' }}</span>
-						<button type="button" class="history-ip-btn" :class="{ active: ipPopover.open && ipPopover.ip === conn.ip }" :title="'Inspect ' + conn.ip" @click.stop="openIpPopover($event, conn.ip)">{{ conn.ip }}</button>
-						<span v-if="isKnownIp(conn.ip)" class="ip-known-pill">Known</span>
-						<span v-if="formatAgent(conn.userAgent)" class="guest-agent">{{ formatAgent(conn.userAgent) }}</span>
-						<span v-if="conn.watchingStream" class="guest-stream-badge">Watching stream</span>
-						<span class="guest-since">since {{ formatTime(conn.connectedAt) }}</span>
+					<div class="guest-active-top">
+						<div class="guest-active-primary">
+							<span class="guest-live-dot" aria-hidden="true"></span>
+							<button type="button" class="history-ip-btn" :class="{ active: ipPopover.open && ipPopover.ip === conn.ip }" :title="'Inspect ' + conn.ip" @click.stop="openIpPopover($event, conn.ip)">{{ conn.ip }}</button>
+							<span v-if="isKnownIp(conn.ip)" class="ip-known-pill">Known</span>
+						</div>
+						<div class="guest-row-actions">
+							<span v-if="yourConnId && conn.id === yourConnId" class="history-self-tag">You</span>
+							<button v-if="canBlockIp(conn.ip) && !isBlocked(conn.ip)" type="button" class="inv-btn inv-btn-sm" :aria-label="'Block IP ' + conn.ip" @click="$emit('block-ip', conn.ip, { reason: 'Blocked from active connections' })">Block IP</button>
+							<button v-if="conn.role === 'guest'" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-guest', conn.sessionId)">Disconnect</button>
+						</div>
 					</div>
-					<div class="guest-row-actions">
-						<span v-if="yourConnId && conn.id === yourConnId" class="history-self-tag">You</span>
-						<button v-if="canBlockIp(conn.ip) && !isBlocked(conn.ip)" type="button" class="inv-btn inv-btn-sm" :aria-label="'Block IP ' + conn.ip" @click="$emit('block-ip', conn.ip, { reason: 'Blocked from active connections' })">Block IP</button>
-						<button v-if="conn.role === 'guest'" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-guest', conn.sessionId)">Disconnect</button>
+					<div class="guest-active-meta">
+						<span class="history-role-text" :class="conn.role">{{ conn.role === 'guest' ? 'Guest' : 'Owner' }}</span>
+						<span v-if="formatAgent(conn.userAgent)" class="guest-agent">{{ formatAgent(conn.userAgent) }}</span>
+						<span class="guest-since">since {{ formatTime(conn.connectedAt) }}</span>
+						<span v-if="conn.watchingStream" class="guest-stream-badge">Watching stream</span>
 					</div>
 				</li>
 			</ul>
@@ -131,7 +139,7 @@
 			<div class="history-toolbar">
 				<div class="history-search-wrap">
 					<UiIcon name="search" class="history-search-icon" />
-					<input v-model="historySearch" class="history-search-input" type="search" aria-label="Search connection history" placeholder="Search IP, device, or event..." autocomplete="off" spellcheck="false">
+					<input v-model="historySearch" class="history-search-input" type="search" aria-label="Search connection history" placeholder="Search IP, device, event..." autocomplete="off" spellcheck="false">
 					<button v-if="historySearch" type="button" class="history-search-clear" aria-label="Clear search" title="Clear search" @click="historySearch = ''"><UiIcon name="close" /></button>
 				</div>
 				<button type="button" class="history-filter-trigger" :class="{ active: activeFilterToggleCount > 0 }" popovertarget="history-filter-menu" aria-label="Filter connection history" title="Filter connection history">
@@ -213,6 +221,12 @@
 					</div>
 				</div>
 			</div>
+			<div v-if="historyFilters.event" class="history-active-chips">
+				<button type="button" class="history-filter-chip" :aria-label="'Clear event filter ' + eventLabel(historyFilters.event)" @click="historyFilters.event = ''">
+					<span>Event: <strong class="history-chip-val" :class="badgeClass(historyFilters.event)">{{ eventLabel(historyFilters.event) }}</strong></span>
+					<UiIcon name="close" />
+				</button>
+			</div>
 			<div v-if="!filteredEntries.length" class="guest-empty">
 				<template v-if="hasHistoryFilters">
 					No matching connection events.
@@ -222,20 +236,28 @@
 			</div>
 			<div v-else class="history-list" role="log" aria-label="Connection history">
 				<div v-for="entry in filteredEntries" :key="entry.id" class="history-row">
-					<time class="history-time">{{ formatTime(entry.time) }}</time>
-					<span class="history-role" :class="entry.role">{{ entry.role === 'guest' ? 'Guest' : 'Owner' }}</span>
-					<span class="history-badge" :class="badgeClass(entry.event)">{{ eventLabel(entry.event) }}</span>
-					<button type="button" class="history-ip-btn" :class="{ active: (ipPopover.open && ipPopover.ip === entry.ip) || isFilteringIp(entry.ip) }" :title="'Inspect ' + entry.ip" @click.stop="openIpPopover($event, entry.ip)">{{ entry.ip }}</button>
-					<span v-if="isKnownIp(entry.ip)" class="ip-known-pill">Known</span>
-					<span v-if="formatAgent(entry.userAgent)" class="history-agent" :title="entry.userAgent">{{ formatAgent(entry.userAgent) }}</span>
-					<span v-if="entry.detail && typeof entry.attempt === 'string'" class="history-attempt-wrap" tabindex="0">
-						<span class="history-detail history-detail-attempt">{{ entry.detail }}</span>
-						<span class="history-attempt-tip" role="tooltip">Attempted: <code>{{ entry.attempt || '(blank)' }}</code></span>
-					</span>
-					<span v-else-if="entry.detail" class="history-detail">{{ entry.detail }}</span>
-					<span v-if="yourIp && entry.ip === yourIp" class="history-self-tag">You</span>
-					<button v-else-if="canBlockIp(entry.ip) && isBlocked(entry.ip)" type="button" class="history-action-btn is-unblock" :aria-label="'Unblock IP ' + entry.ip" @click="$emit('unblock-ip', entry.ip)">Unblock</button>
-					<button v-else-if="canBlockIp(entry.ip)" type="button" class="history-action-btn is-block" :aria-label="'Block IP ' + entry.ip" @click="$emit('block-ip', entry.ip, { reason: 'Blocked from connection history' })">Block</button>
+					<div class="history-row-head">
+						<div class="history-row-left">
+							<time class="history-time">{{ formatTime(entry.time) }}</time>
+							<button type="button" class="history-ip-btn" :class="{ active: (ipPopover.open && ipPopover.ip === entry.ip) || isFilteringIp(entry.ip) }" :title="'Inspect ' + entry.ip" @click.stop="openIpPopover($event, entry.ip)">{{ entry.ip }}</button>
+							<span v-if="isKnownIp(entry.ip)" class="ip-known-pill">Known</span>
+						</div>
+						<div class="history-row-right">
+							<span v-if="yourIp && entry.ip === yourIp" class="history-self-tag">You</span>
+							<button v-else-if="canBlockIp(entry.ip) && isBlocked(entry.ip)" type="button" class="history-action-btn is-unblock" :aria-label="'Unblock IP ' + entry.ip" @click="$emit('unblock-ip', entry.ip)">Unblock</button>
+							<button v-else-if="canBlockIp(entry.ip)" type="button" class="history-action-btn is-block" :aria-label="'Block IP ' + entry.ip" @click="$emit('block-ip', entry.ip, { reason: 'Blocked from connection history' })">Block</button>
+						</div>
+					</div>
+					<div class="history-row-body">
+						<button type="button" class="history-event" :class="[badgeClass(entry.event), { active: historyFilters.event === entry.event }]" :aria-pressed="historyFilters.event === entry.event" :title="historyFilters.event === entry.event ? 'Clear event filter' : 'Filter by ' + eventLabel(entry.event)" @click="toggleHistoryEventFilter(entry.event)">{{ eventLabel(entry.event) }}</button>
+						<span class="history-role-text" :class="entry.role">{{ entry.role === 'guest' ? 'Guest' : 'Owner' }}</span>
+						<span v-if="formatAgent(entry.userAgent)" class="history-agent" :title="entry.userAgent">{{ formatAgent(entry.userAgent) }}</span>
+						<span v-if="entry.detail && typeof entry.attempt === 'string'" class="history-attempt-wrap" tabindex="0">
+							<span class="history-detail history-detail-attempt">{{ entry.detail }}</span>
+							<span class="history-attempt-tip" role="tooltip">Attempted: <code>{{ entry.attempt || '(blank)' }}</code></span>
+						</span>
+						<span v-else-if="entry.detail" class="history-detail">{{ entry.detail }}</span>
+					</div>
 				</div>
 			</div>
 			<div v-if="access.hasMore" class="history-footer">
@@ -399,7 +421,8 @@ const defaultHistoryFilters = {
 	localhost: true,
 	lan: true,
 	external: true,
-	hideKnown: false
+	hideKnown: false,
+	event: ''
 };
 function loadHistoryFilters() {
 	const next = { ...defaultHistoryFilters };
@@ -407,7 +430,11 @@ function loadHistoryFilters() {
 		const saved = JSON.parse(localStorage.getItem(HISTORY_FILTERS_KEY) || 'null');
 		if (saved && typeof saved === 'object') {
 			for (const key of Object.keys(defaultHistoryFilters)) {
-				if (typeof saved[key] === 'boolean') next[key] = saved[key];
+				if (key === 'event') {
+					if (typeof saved.event === 'string') next.event = saved.event;
+				} else if (typeof saved[key] === 'boolean') {
+					next[key] = saved[key];
+				}
 			}
 		}
 	} catch {}
@@ -488,14 +515,21 @@ function toggleKnownIp(ip) {
 		: [...knownIps.value, ip];
 	emit('update', { knownIps: next });
 }
-const activeFilterToggleCount = computed(() => Object.keys(defaultHistoryFilters).filter(key => historyFilters[key] !== defaultHistoryFilters[key]).length);
-const hasHistoryFilters = computed(() => activeFilterToggleCount.value > 0 || Boolean(historySearch.value.trim()));
+const activeFilterToggleCount = computed(() => Object.keys(defaultHistoryFilters).filter(key => key !== 'event' && historyFilters[key] !== defaultHistoryFilters[key]).length);
+const hasHistoryFilters = computed(() => activeFilterToggleCount.value > 0 || Boolean(historySearch.value.trim()) || Boolean(historyFilters.event));
 function resetHistoryToggles() {
-	Object.assign(historyFilters, defaultHistoryFilters);
+	for (const key of Object.keys(defaultHistoryFilters)) {
+		if (key !== 'event') historyFilters[key] = defaultHistoryFilters[key];
+	}
 }
 function resetHistoryFilters() {
 	resetHistoryToggles();
+	historyFilters.event = '';
 	historySearch.value = '';
+}
+function toggleHistoryEventFilter(event) {
+	if (!event) return;
+	historyFilters.event = historyFilters.event === event ? '' : event;
 }
 function isFilteringIp(ip) {
 	const needle = historySearch.value.trim().toLowerCase();
@@ -515,7 +549,8 @@ const filteredEntries = computed(() => {
 		const net = classifyIp(item.ip);
 		const netOk = Boolean(historyFilters[net]);
 		const knownOk = !historyFilters.hideKnown || !isKnownIp(item.ip);
-		return roleOk && eventOk && netOk && knownOk;
+		const exactEventOk = !historyFilters.event || item.event === historyFilters.event;
+		return roleOk && eventOk && netOk && knownOk && exactEventOk;
 	});
 	const query = historySearch.value.trim().toLowerCase();
 	if (query) {
@@ -530,25 +565,6 @@ const filteredEntries = computed(() => {
 	return items;
 });
 
-const IP_CACHE_KEY = 'enderwire:ip-lookup-cache';
-const IP_CACHE_TTL_MS = 30 * 60 * 1000;
-const ipLookupCache = new Map();
-try {
-	const saved = JSON.parse(sessionStorage.getItem(IP_CACHE_KEY) || 'null');
-	if (saved && typeof saved === 'object') {
-		const now = Date.now();
-		for (const [k, v] of Object.entries(saved)) {
-			if (v && v.expires > now && v.data) ipLookupCache.set(k, v);
-		}
-	}
-} catch {}
-function persistIpCache() {
-	try {
-		const obj = {};
-		for (const [k, v] of ipLookupCache.entries()) obj[k] = v;
-		sessionStorage.setItem(IP_CACHE_KEY, JSON.stringify(obj));
-	} catch {}
-}
 const ipPopover = reactive({ open: false, ip: '', x: 0, y: 0, loading: false, data: null });
 function closeIpPopover() {
 	ipPopover.open = false;
@@ -577,17 +593,10 @@ function formatLookupLocation(data) {
 	return [data.city, data.region, data.country].filter(Boolean).join(', ');
 }
 async function fetchIpLookup(ip) {
-	const cached = ipLookupCache.get(ip);
-	if (cached && cached.expires > Date.now()) return cached.data;
 	try {
 		const res = await fetch('/api/ip-lookup?ip=' + encodeURIComponent(ip));
 		const body = await res.json();
 		if (!res.ok) throw new Error(body.error || `Lookup failed (${res.status})`);
-		if (!body.error) {
-			if (ipLookupCache.size >= 200) ipLookupCache.delete(ipLookupCache.keys().next().value);
-			ipLookupCache.set(ip, { data: body, expires: Date.now() + IP_CACHE_TTL_MS });
-			persistIpCache();
-		}
 		return body;
 	} catch (error) {
 		return { ip, scope: classifyIp(ip), error: error.message || 'Lookup failed' };
@@ -609,12 +618,6 @@ async function openIpPopover(event, ip) {
 	positionIpPopover(event.currentTarget);
 	ipPopover.ip = ip;
 	ipPopover.open = true;
-	const cached = ipLookupCache.get(ip);
-	if (cached && cached.expires > Date.now()) {
-		ipPopover.loading = false;
-		ipPopover.data = cached.data;
-		return;
-	}
 	ipPopover.loading = true;
 	ipPopover.data = null;
 	const data = await fetchIpLookup(ip);
@@ -1004,14 +1007,44 @@ function formatTime(value) {
 }
 .guest-active-row {
 	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 10px;
-	flex-wrap: wrap;
-	padding: 8px 10px;
+	flex-direction: column;
+	gap: 5px;
+	padding: 9px 11px;
 	border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
 	border-radius: 4px;
 	background: #101010;
+}
+.guest-active-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.guest-active-primary {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+.guest-active-meta {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 3px 8px;
+	padding-left: 12px;
+	min-width: 0;
+}
+.history-role-text {
+	font-size: 11px;
+	color: var(--text);
+}
+.history-role-text.guest {
+	color: var(--accent);
+}
+.meta-sep {
+	color: color-mix(in srgb, var(--muted) 65%, transparent);
+	font-size: 11px;
 }
 .guest-active-info {
 	display: flex;
@@ -1334,13 +1367,40 @@ function formatTime(value) {
 }
 .history-row {
 	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 5px 8px;
-	padding: 7px 10px;
+	flex-direction: column;
+	gap: 4px;
+	padding: 8px 11px;
 	border-bottom: 1px solid color-mix(in srgb, var(--line) 38%, transparent);
 	font-size: 11.5px;
 	line-height: 1.35;
+}
+.history-row-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	width: 100%;
+}
+.history-row-left {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+.history-row-right {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+}
+.history-row-body {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 3px 8px;
+	width: 100%;
+	min-width: 0;
 }
 .history-row:hover { background: rgb(255 255 255 / 2.2%); }
 .history-row:last-child { border-bottom: 0; }
@@ -1363,6 +1423,54 @@ function formatTime(value) {
 	background: color-mix(in srgb, var(--accent) 14%, #1d1d14);
 	color: var(--accent);
 }
+.history-event {
+	padding: 0 3px;
+	margin-left: -3px;
+	border: 1px solid transparent;
+	border-radius: 2px;
+	background: transparent;
+	font-size: 11px;
+	font-weight: 500;
+	cursor: pointer;
+}
+.history-event:hover {
+	background: #1b1b1b;
+	border-color: color-mix(in srgb, var(--line) 80%, transparent);
+}
+.history-event.active {
+	background: color-mix(in srgb, var(--accent) 14%, #181818);
+	border-color: color-mix(in srgb, var(--accent-dim) 55%, transparent);
+}
+.history-event.is-ok { color: var(--online); }
+.history-event.is-error { color: var(--error); }
+.history-event.is-warn { color: var(--accent); }
+.history-event.is-muted { color: var(--muted); }
+.history-active-chips {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: -2px 0 8px;
+}
+.history-filter-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 2px 7px;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 55%, transparent);
+	border-radius: 3px;
+	background: #161616;
+	color: var(--muted);
+	font-size: 11px;
+	cursor: pointer;
+}
+.history-filter-chip:hover { border-color: var(--accent); color: var(--white); }
+.history-filter-chip :deep(svg) { width: 11px; height: 11px; }
+.history-chip-val { font-weight: 500; }
+.history-chip-val.is-ok { color: var(--online); }
+.history-chip-val.is-error { color: var(--error); }
+.history-chip-val.is-warn { color: var(--accent); }
+.history-chip-val.is-muted { color: var(--text); }
 .history-badge {
 	padding: 0 6px;
 	border-radius: 999px;
@@ -1533,5 +1641,10 @@ function formatTime(value) {
 .history-action-btn.is-unblock:hover {
 	border-color: var(--accent-dim);
 	color: var(--accent);
+}
+@media (max-width: 640px) {
+	.history-search-wrap {
+		min-width: 0;
+	}
 }
 </style>

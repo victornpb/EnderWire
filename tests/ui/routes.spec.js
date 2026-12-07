@@ -115,3 +115,54 @@ test('Market item view labels Buy in Auction and smart-selects /stack vs /item f
 	await expect(page.getByRole('button', { name: /Buy in Auction/ })).toBeVisible();
 	await expect(basisGroup.getByRole('button', { name: 'Item', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
+
+test('Control Panel sections route via URL and fall back for guests', async ({ page, browser, request }) => {
+	await request.post('/__fixture', { data: { state: fixture(), settings: { guestEnabled: true, guestPassword: '' } } });
+	await page.goto('/control-panel/security');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+
+	const cpNav = page.getByRole('navigation', { name: 'Control Panel sections' });
+	await expect(page).toHaveURL('/control-panel/security');
+	await expect(cpNav.getByRole('button', { name: /Security/ })).toHaveAttribute('aria-current', 'page');
+	await expect(page.locator('#cp-connection-history')).toBeVisible();
+
+	for (const [label, path] of [
+		[/Guests/, '/control-panel/guests'],
+		[/Automation/, '/control-panel/automation'],
+		[/General/, '/control-panel']
+	]) {
+		const btn = cpNav.getByRole('button', { name: label });
+		await btn.click();
+		await expect(page).toHaveURL(path);
+		await page.reload();
+		await expect(page).toHaveURL(path);
+		await expect(btn).toHaveAttribute('aria-current', 'page');
+	}
+
+	await cpNav.getByRole('button', { name: /Security/ }).click();
+	await expect(page).toHaveURL('/control-panel/security');
+	await page.goBack();
+	await expect(page).toHaveURL('/control-panel');
+	await expect(cpNav.getByRole('button', { name: /General/ })).toHaveAttribute('aria-current', 'page');
+	await page.goForward();
+	await expect(page).toHaveURL('/control-panel/security');
+	await expect(cpNav.getByRole('button', { name: /Security/ })).toHaveAttribute('aria-current', 'page');
+
+	// /control-panel/general resolves to General
+	await page.goto('/control-panel/general');
+	await expect(cpNav.getByRole('button', { name: /General/ })).toHaveAttribute('aria-current', 'page');
+
+	// Guest visiting owner-only /control-panel/security falls back to /control-panel
+	const guestContext = await browser.newContext();
+	const guestPage = await guestContext.newPage();
+	try {
+		await guestPage.goto('/control-panel/security');
+		await guestPage.getByRole('button', { name: 'Guest', exact: true }).click();
+		await guestPage.getByRole('button', { name: 'Connect to your client' }).click();
+		await expect(guestPage).toHaveURL('/control-panel');
+		await expect(guestPage.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /General/ })).toHaveAttribute('aria-current', 'page');
+	} finally {
+		await guestContext.close();
+	}
+});

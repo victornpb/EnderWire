@@ -458,3 +458,47 @@ test('auto sell splits a 64-stack into two 32 listings with two combining clicks
 	assert.equal(pickup.length, 2); assert.equal(pickup[0].clicks[0].button, 1);
 	assert.equal(game.state.screen.carried.count, 0);
 });
+
+test('combining survives cosmetic value lore shifting a later tooltip line on the carried stack', async () => {
+	const bottle = { stackKey: 'bottle', maxStackSize: 64, itemId: 'minecraft:ominous_bottle', name: 'Ominous Bottle', count: 1, fingerprint: 'bottle-1', iconKey: 'bottle', tooltip: ['Ominous Bottle', 'Bad Omen 3 (01:40:00)'] };
+	const game = simulation([], context => {
+		Object.assign(context.state.inventory[context.slot], { count: 0, fingerprint: 'empty' });
+		context.chat('You listed 1 Ominous Bottle for $ 35K (+$ 700 tax)');
+	});
+	Object.assign(game.state.inventory[0], bottle, { count: 64, fingerprint: 'bottle-64' });
+	for (let index = 1; index < 9; index++) Object.assign(game.state.inventory[index], stack, { index });
+	const action = game.remote.action;
+	let shifted = false;
+	game.remote.action = async (snapshot, name, fields) => {
+		if (name === 'container-input' && game.state.screen.carried.count && !shifted) {
+			shifted = true;
+			game.state.screen.carried.tooltip = ['Ominous Bottle', 'Bad Omen 3 (01:40:00)'];
+			throw new Error('Precondition failed: ["screen","carried","tooltip",2]');
+		}
+		const result = await action(snapshot, name, fields);
+		if (name === 'container-input' && game.state.screen.carried.count && !shifted) {
+			game.state.screen.carried.tooltip = ['Ominous Bottle', '~$ 2.2M', 'Bad Omen 3 (01:40:00)'];
+		}
+		return result;
+	};
+	const result = await runAutoSell({ remote: game.remote, target: bottle, price: 45000, listingLimit: 1, sleep: game.sleep });
+	assert.equal(shifted, true);
+	assert.equal(result.listed, 1);
+	assert.equal(game.state.screen.carried.count, 0);
+});
+
+test('combining still rejects when a tooltip precondition fails due to an actual item change', async () => {
+	const bottle = { stackKey: 'bottle', maxStackSize: 64, itemId: 'minecraft:ominous_bottle', name: 'Ominous Bottle', count: 1, fingerprint: 'bottle-1', iconKey: 'bottle', tooltip: ['Ominous Bottle', 'Bad Omen 3 (01:40:00)'] };
+	const game = simulation([]);
+	Object.assign(game.state.inventory[0], bottle, { count: 64, fingerprint: 'bottle-64' });
+	for (let index = 1; index < 9; index++) Object.assign(game.state.inventory[index], stack, { index });
+	const action = game.remote.action;
+	game.remote.action = async (snapshot, name, fields) => {
+		if (name === 'container-input' && game.state.screen.carried.count) {
+			game.state.screen.carried.tooltip = ['Ominous Bottle', 'Bad Omen 5 (01:40:00)'];
+			throw new Error('Precondition failed: ["screen","carried","tooltip",1]');
+		}
+		return action(snapshot, name, fields);
+	};
+	await assert.rejects(runAutoSell({ remote: game.remote, target: bottle, price: 45000, listingLimit: 1, sleep: game.sleep }), /Items changed before an inventory click/);
+});

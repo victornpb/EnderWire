@@ -11,7 +11,7 @@ import { fixture } from './fixture.js';
 const selection = { itemId: 'minecraft:deepslate', name: 'Deepslate', tooltip: ['Deepslate'] };
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function waitFor(predicate) { const end = Date.now() + 12000; while (!predicate()) { if (Date.now() > end) throw new Error('Timed out waiting for Node auto sell'); await pause(10); } }
-async function setup(t, { sellPreferences, sellImmediately = false, recordMarket = false, delayEnable = false, unlockedFirstPage = false, returnToAuction = false, personalPrice = '$ 45K (+$ 900 tax)', personalCapacity = 2, existingListing = true } = {}) {
+async function setup(t, { sellPreferences, sellImmediately = false, recordMarket = false, delayEnable = false, delayCarriedReturn = 0, unlockedFirstPage = false, returnToAuction = false, personalPrice = '$ 45K (+$ 900 tax)', personalCapacity = 2, existingListing = true } = {}) {
 	const state = fixture(); state.enabled = true; state.sequence = 0;
 	Object.assign(state.screen, { interactive: false, gameplay: true, inventory: true });
 	Object.assign(state.inventory[9], { itemId: 'minecraft:deepslate', stackKey: 'deepslate64', maxStackSize: 64, tooltip: ['Deepslate'], name: 'Deepslate', count: 64, fingerprint: 'deepslate64' });
@@ -59,7 +59,21 @@ async function setup(t, { sellPreferences, sellImmediately = false, recordMarket
 				if (body.action === 'close-screen') {
 					const reopen = state.screen.title === personalTitle && returnToAuction;
 					if (reopen === true) auctionHome();
-					else {
+					else if (state.screen.carried.count && delayCarriedReturn) {
+						const returning = { ...state.screen.carried };
+						setTimeout(() => {
+							const slot = state.inventory.findIndex(item => !item.count && item.index < 36);
+							state.inventory[slot] = { ...returning, index: slot, ...(slot < 9 ? { hotbarIndex: slot } : {}) };
+							state.screen.carried = { count: 0, itemId: 'minecraft:air', name: '', tooltip: [], fingerprint: 'cursor-empty' };
+							Object.assign(state.screen, { title: 'Game', interactive: false, gameplay: true, slots: playerSlots });
+							publish();
+						}, delayCarriedReturn);
+					} else {
+						if (state.screen.carried.count) {
+							const slot = state.inventory.findIndex(item => !item.count && item.index < 36);
+							state.inventory[slot] = { ...state.screen.carried, index: slot, ...(slot < 9 ? { hotbarIndex: slot } : {}) };
+							state.screen.carried = { count: 0, itemId: 'minecraft:air', name: '', tooltip: [], fingerprint: 'cursor-empty' };
+						}
 						Object.assign(state.screen, { title: 'Game', interactive: false, gameplay: true, slots: playerSlots });
 						if (reopen) setTimeout(() => { auctionHome(); publish(); }, reopen);
 					}
@@ -607,4 +621,31 @@ test('Your Items ignores tooltip prices and sends the price from the directive',
 	assert.equal(status().auction.items[0].price, null);
 	assert.equal(status().directiveStatus.anvil.listed, 1);
 	assert.equal(game.calls.find(call => call.body?.text?.startsWith('ah sell')).body.text, 'ah sell 1k');
+});
+
+test('resuming managed directives waits for a carried stack to return before inspecting Your Items', async t => {
+	const game = await setup(t, { existingListing: false, delayCarriedReturn: 30 });
+	const config = configureDirectives(game, { deepslate: 1, anvils: 1, total: 2, inspect: true });
+	game.setFull(true);
+	const started = await game.server.sell.start({ ...config, id: randomUUID() });
+	await waitFor(() => game.server.sell.snapshot().phase === 'full');
+	await game.server.dispatch('stop', {});
+	await game.server.sell.settled();
+
+	// Leave the anvil stack carried on the cursor in an open inventory before resuming.
+	game.setFull(false);
+	const carriedAnvil = { ...game.state.inventory[20] };
+	delete carriedAnvil.index;
+	Object.assign(game.state.inventory[20], { count: 0, itemId: 'minecraft:air', name: '', tooltip: [], fingerprint: 'empty' });
+	Object.assign(game.state.screen, { title: 'Inventory', interactive: true, gameplay: false, inventory: true, generation: game.state.screen.generation + 1, carried: carriedAnvil });
+	game.publish();
+
+	await game.server.sell.resume({ id: randomUUID(), jobId: started.id });
+	await game.server.sell.settled();
+	const status = game.server.sell.snapshot();
+	assert.equal(status.phase, 'complete');
+	assert.equal(status.error, '');
+	assert.equal(status.listed, 2);
+	assert.equal(status.directiveStatus.anvil.listed, 1);
+	assert.equal(game.state.screen.carried.count, 0);
 });

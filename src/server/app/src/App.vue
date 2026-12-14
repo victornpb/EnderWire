@@ -225,7 +225,7 @@
 						</nav>
 					</div>
 					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :route="ui.buyRoute" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" @sync-route="syncBuyUrl" @open-market="openBuyItemInMarket" />
-					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" @refresh-auction="refreshSellAuction" @skip-cooldown="skipSellCooldown" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-control-panel="openControlPanel('automation')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
+					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" :can-skip-cooldown="canSkipSellCooldown" @refresh-auction="refreshSellAuction" @skip-cooldown="skipSellCooldown" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-control-panel="openControlPanel('automation')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :view="ui.market.view" :capture="ui.market.run.capture" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :last-item="ui.market.lastItem" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @close="closeMarketItem" @open-buy="openMarketItemInBuy" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
@@ -1337,6 +1337,7 @@ const canTypeChat = computed(() => Boolean(!ui.guest && ui.state.connected && ui
 const canAct = computed(() => Boolean(canTypeChat.value && !ui.busy && !ui.desktopBusy));
 const canRefreshSellAuction = computed(() => typeof ui.sell.refreshingAuction === 'boolean'
 	&& (canAct.value || Boolean(ui.sell.running && !ui.guest && ui.state.enabled && !ui.offline && ui.sell.session === ui.state.session)));
+const canSkipSellCooldown = computed(() => Boolean(ui.sell.running && ui.sell.countdown?.kind === 'purchase' && !ui.guest && ui.state.enabled && !ui.offline && ui.sell.session === ui.state.session));
 const canLaunchSell = computed(() => Boolean(!ui.guest && ui.state.connected && !ui.offline && !ui.busy && !ui.desktopBusy && !isRunning.value));
 const interactionBlock = computed(() => {
 	if (ui.offline || !ui.state.connected) return 'disconnected';
@@ -1939,7 +1940,7 @@ async function refreshSellAuction() {
 	catch (error) { ui.error = error.message; }
 }
 async function skipSellCooldown() {
-	if (!canAct.value || !ui.sell.running || ui.sell.countdown?.kind !== 'purchase') return;
+	if (!canSkipSellCooldown.value) return;
 	ui.error = '';
 	try { applySell(await ui.remote.skipSellCooldown(ui.sell.id)); }
 	catch (error) { ui.error = error.message; }

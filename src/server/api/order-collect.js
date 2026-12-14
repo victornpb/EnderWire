@@ -178,11 +178,14 @@ export async function collectOrders({ target, read, dispatch, waitFor, onProgres
 			const slot = state.screen.slots.find(item => item.playerInventory && item.inventoryIndex === destination.index);
 			if (!slot || state.inventory[destination.index].count) throw new Error('The destination inventory slot is no longer empty');
 			progress('orders-storing');
-			const cursor = state.screen.carried;
-			const expect = [expectValue(['screen', 'generation'], state.screen.generation), expectValue(['screen', 'title'], orderMenus.collect), expectValue(['inventory', destination.index, 'count'], 0), expectValue(['screen', 'carried', 'count'], cursor.count), expectValue(['screen', 'carried', 'itemId'], cursor.itemId), expectValue(['screen', 'carried', 'name'], cursor.name)];
-			for (let index = 0; index < cursor.tooltip.length; index++) if (!isAuctionValueLine(cursor.tooltip[index])) expect.push(expectValue(['screen', 'carried', 'tooltip', index], cursor.tooltip[index]));
-			const placement = { expect, clicks: [{ slot: slot.slot, input: 'PICKUP', button: 0 }] };
 			const { sequence, screen: { generation } } = state;
+			const placement = fresh => {
+				const cursor = fresh.screen.carried;
+				if (!fresh.screen.interactive || fresh.screen.generation !== generation || fresh.screen.title !== orderMenus.collect || cursor.count !== source.count || !sameAuctionItem(cursor, source) || fresh.inventory[destination.index].count) throw new Error('The carried order stack changed before placement');
+				const expect = [expectValue(['screen', 'generation'], generation), expectValue(['screen', 'title'], orderMenus.collect), expectValue(['inventory', destination.index, 'count'], 0), expectValue(['screen', 'carried', 'count'], cursor.count), expectValue(['screen', 'carried', 'itemId'], cursor.itemId), expectValue(['screen', 'carried', 'name'], cursor.name)];
+				for (let index = 0; index < cursor.tooltip.length; index++) if (!isAuctionValueLine(cursor.tooltip[index])) expect.push(expectValue(['screen', 'carried', 'tooltip', index], cursor.tooltip[index]));
+				return { expect, clicks: [{ slot: slot.slot, input: 'PICKUP', button: 0 }] };
+			};
 			const pickedSourceFingerprint = state.screen.slots[source.slot]?.fingerprint;
 			try {
 				await dispatch('container-input', placement);

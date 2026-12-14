@@ -99,11 +99,23 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 			});
 		}
 	}
+	const tooltipPrecondition = /^Precondition failed: \[.*,"tooltip",\d+\]$/;
 	async function dispatch(action, fields = {}, timingKind) {
 		const kind = timingKind || (action === 'open-inventory' ? 'container' : ['close-screen'].includes(action) ? 'close' : ['pause-game', 'resume-game'].includes(action) ? 'container' : action === 'select-hotbar' ? 'hotbar' : action === 'command' ? 'command' : 'action');
 		if (action !== 'open-inventory') await waitDelay(kind, duration(kind));
-		const state = await read();
-		const response = await remote.action(state, action, fields, signal);
+		let response;
+		for (let attempt = 0; ; attempt++) {
+			const state = await read();
+			const payload = typeof fields === 'function' ? fields(state) : fields;
+			try {
+				response = await remote.action(state, action, payload, signal);
+				break;
+			} catch (error) {
+				if (attempt >= 2 || typeof fields !== 'function' || !tooltipPrecondition.test(error.message)) throw error;
+				// Cosmetic value lore can insert or remove a line and shift later tooltip indices before the action runs.
+				await sleep(Math.min(250, timing.responseTimeoutMs), signal);
+			}
+		}
 		if (response.state) onState(response.state);
 		if (kind === 'container') await waitDelay(kind, duration(kind));
 		if (!timingKind && action === 'command') await waitDelay('listing', duration('listing'));
@@ -124,9 +136,16 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		if (!state.screen.interactive || !state.screen.inventory || !slot) throw new Error('The player menu changed before an inventory click');
 		const generation = state.screen.generation;
 		const indices = [...new Set([index, ...expected.inventory.map(item => item.index)])];
-		await dispatch('container-input', {
-			expect: [expectValue(['screen', 'generation'], generation), expectValue(['screen', 'inventory'], true), expectValue(['screen', 'interactive'], true), ...itemGuards(['screen', 'carried'], state.screen.carried), ...indices.flatMap(index => itemGuards(['inventory', index], state.inventory[index]))],
-			clicks: [{ slot: slot.slot, input, button }]
+		const beforeCarried = structuredClone(state.screen.carried);
+		const beforeInventory = new Map(indices.map(slotIndex => [slotIndex, structuredClone(state.inventory[slotIndex])]));
+		await dispatch('container-input', fresh => {
+			const currentSlot = fresh.screen.slots.find(item => item.playerInventory && item.inventoryIndex === index);
+			if (!fresh.screen.interactive || !fresh.screen.inventory || fresh.screen.generation !== generation || !currentSlot) throw new Error('The player menu changed before an inventory click');
+			if (!observedItem(fresh.screen.carried, beforeCarried) || indices.some(slotIndex => !observedItem(fresh.inventory[slotIndex], beforeInventory.get(slotIndex)))) throw new Error('Items changed before an inventory click');
+			return {
+				expect: [expectValue(['screen', 'generation'], generation), expectValue(['screen', 'inventory'], true), expectValue(['screen', 'interactive'], true), ...itemGuards(['screen', 'carried'], fresh.screen.carried), ...indices.flatMap(slotIndex => itemGuards(['inventory', slotIndex], fresh.inventory[slotIndex]))],
+				clicks: [{ slot: currentSlot.slot, input, button }]
+			};
 		});
 		const updated = await waitFor(next => {
 			if (!next.screen.interactive || !next.screen.inventory || next.screen.generation !== generation) throw new Error('The player menu changed while waiting for an inventory update');
@@ -214,10 +233,15 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		if (state.screen.carried.count) {
 			if (!recoverCarried || !state.screen.interactive || (mode === 'collect' ? state.screen.carried.itemId !== target.itemId : !sameAuctionItem(state.screen.carried, target))) throw new Error('Place the carried stack before starting auto sell');
 			const recovered = state.screen.title === orderMenus.collect ? state.screen.carried.count : 0;
-			await dispatch('close-screen', { expect: [expectValue(['screen', 'generation'], state.screen.generation), ...itemGuards(['screen', 'carried'], state.screen.carried)] });
+			const generation = state.screen.generation;
+			const beforeCarried = structuredClone(state.screen.carried);
+			await dispatch('close-screen', fresh => {
+				if (!fresh.screen.interactive || fresh.screen.generation !== generation || fresh.screen.carried.count !== beforeCarried.count || (mode === 'collect' ? fresh.screen.carried.itemId !== beforeCarried.itemId : !sameAuctionItem(fresh.screen.carried, beforeCarried))) throw new Error('Auto sell stopped: carried stack changed before recovery');
+				return { expect: [expectValue(['screen', 'generation'], generation), ...itemGuards(['screen', 'carried'], fresh.screen.carried)] };
+			});
 			collected += recovered; collectedBefore = collected;
 			if (recovered) slotsCollectedBefore = ++slotsCollected;
-			state = await read();
+			({ state } = await waitFor(next => !next.screen.carried.count && (next.screen.gameplay || next.screen.generation !== generation), timing.responseTimeoutMs, 'Carried stack did not return before the timeout.'));
 		}
 		if (mode === 'collect') { await collect(); progress('complete'); return { listed, collected }; }
 		progress('preparing');
@@ -306,7 +330,12 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 					const serial = fullSerial;
 					const afterChat = chatCursor;
 					progress('listing', slot);
-					await dispatch('command', { text: 'ah sell ' + formatAuctionPrice(price), expect: [expectValue(['screen', 'gameplay'], true), expectValue(['screen', 'carried', 'count'], 0), expectValue(['player', 'selectedSlot'], slot), ...itemGuards(['inventory', slot], state.inventory[slot])] });
+					await dispatch('command', fresh => {
+						game(fresh);
+						if (fresh.player.selectedSlot !== slot) throw new Error('Held slot changed; no sell command was sent');
+						if (!matchesAuctionStack(fresh.inventory[slot], target)) throw new Error('Held stack changed; no sell command was sent');
+						return { text: 'ah sell ' + formatAuctionPrice(price), expect: [expectValue(['screen', 'gameplay'], true), expectValue(['screen', 'carried', 'count'], 0), expectValue(['player', 'selectedSlot'], slot), ...itemGuards(['inventory', slot], fresh.inventory[slot])] };
+					});
 					progress('awaiting', slot);
 					const outcome = await waitFor(next => {
 						game(next);

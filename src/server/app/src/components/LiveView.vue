@@ -149,7 +149,10 @@
 				<p v-if="ui.preview && ui.captureError" class="preview-message error" role="alert">{{ ui.captureError }}</p>
 				<p v-else-if="ui.captured" class="preview-message world-hint">Left click to mine, right click to use, Esc to release.</p>
 				<div v-else-if="controlBlock && !isEditingLayout" class="control-feedback" :class="{ 'is-error': controlBlock.error }" role="status" aria-label="Control status">
-					<span class="feedback-text"><span class="feedback-dot" aria-hidden="true"></span>{{ controlBlock.message }}</span>
+					<div class="feedback-copy">
+						<span class="feedback-title">{{ controlBlock.title }}</span>
+						<span v-if="controlBlock.detail" class="feedback-detail">{{ controlBlock.detail }}</span>
+					</div>
 					<button v-if="controlBlock.action === 'stop'" class="ctrl-btn ctrl-btn-sm ctrl-btn-danger" type="button" @click="emit('stop')">Stop</button>
 					<button v-else-if="controlBlock.action === 'enable'" class="ctrl-btn ctrl-btn-sm ctrl-btn-positive" type="button" :disabled="busy" @click="emit('enable')">Enable controls</button>
 					<button v-else-if="controlBlock.action === 'resume'" class="ctrl-btn ctrl-btn-sm ctrl-btn-positive" type="button" :disabled="busy" @click="emit('resume-game')">Resume game</button>
@@ -495,14 +498,14 @@ const canControl = computed(() => props.active && props.enabled && !isEditingLay
 const controlBlock = computed(() => {
 	if (props.state.protocolVersion < 6) return null;
 	if (props.guest) {
-		if (props.offline || !props.state.connected) return { error: true, message: 'Client is offline.' };
+		if (props.offline || !props.state.connected) return { error: true, title: 'Client is offline' };
 		return null;
 	}
-	if (props.offline || !props.state.connected) return { error: true, message: 'Controls unavailable: reconnect to the client first.' };
-	if (props.activeTask) return { error: true, action: 'stop', message: `Controls unavailable while ${props.activeTask} is running.` };
-	if (!props.state.enabled) return { action: 'enable', message: 'Controls are disabled. Enable controls to move and interact.' };
-	if (props.state.paused) return { action: 'resume', message: 'Game is paused. Resume the game to move and interact.' };
-	if (!menuOpen.value && props.state.screen?.gameplay !== true) return { message: 'Close the current menu to move and interact.' };
+	if (props.offline || !props.state.connected) return { error: true, title: 'Controls unavailable', detail: 'Reconnect to the client first.' };
+	if (props.activeTask) return { error: true, action: 'stop', title: `${props.activeTask} is running`, detail: 'Controls unavailable until stopped.' };
+	if (!props.state.enabled) return { action: 'enable', title: 'Controls disabled', detail: 'Enable controls to move and interact.' };
+	if (props.state.paused) return { action: 'resume', title: 'Game is paused', detail: 'Resume the game to move and interact.' };
+	if (!menuOpen.value && props.state.screen?.gameplay !== true) return { title: 'Menu open', detail: 'Close the current menu to move and interact.' };
 	return null;
 });
 const menuDisabledHint = computed(() => {
@@ -1321,12 +1324,11 @@ onUnmounted(() => {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	flex-wrap: wrap;
-	gap: 8px;
+	gap: 10px;
 	width: fit-content;
 	max-width: calc(100% - 20px);
 	min-height: 30px;
-	padding: 3px 10px;
+	padding: 6px 10px;
 	border: 1px solid color-mix(in srgb, var(--accent-dim) 55%, var(--line));
 	border-radius: 4px;
 	background: #151515eb;
@@ -1340,14 +1342,10 @@ onUnmounted(() => {
 	color: var(--error);
 	border-color: color-mix(in srgb, var(--error) 45%, var(--line));
 }
-.feedback-text { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
-.feedback-dot {
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: currentColor;
-	flex: none;
-}
+.control-feedback .ctrl-btn { flex: none; white-space: nowrap; }
+.feedback-copy { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.feedback-title { font-weight: 600; }
+.feedback-detail { font-size: 11px; color: color-mix(in srgb, currentColor 78%, var(--muted)); }
 .ctrl-mode-tag {
 	padding: 0 5px;
 	border-radius: 2px;
@@ -2256,7 +2254,12 @@ onUnmounted(() => {
 .portrait-view .preview-target .target-line strong {
 	max-width: none;
 }
-.portrait-view .control-feedback { inset: auto 10px 8px; }
+.portrait-view .control-feedback {
+	position: static;
+	width: 100%;
+	max-width: none;
+	box-shadow: none;
+}
 .portrait-touch .input-pane { min-block-size: var(--touch-portrait-deck-min); align-content: end; padding-block-end: var(--gap); }
 .portrait-touch:not(.custom-touch) .move-stick { width: min(100%, var(--touch-portrait-stick-size)); }
 .landscape-touch .menu-shortcuts { --menu-shortcut-height: var(--landscape-menu-key-height); }

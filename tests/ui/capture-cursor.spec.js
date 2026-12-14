@@ -75,7 +75,8 @@ test('control status hint explains when Auto Sell is running instead of saying t
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	const banner = page.getByRole('status', { name: 'Control status', exact: true });
-	await expect(banner).toContainText('Controls unavailable while Auto Sell is running.');
+	await expect(banner).toContainText('Auto Sell is running');
+	await expect(banner).toContainText('Controls unavailable until stopped.');
 	await expect(banner.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Capture cursor' })).toHaveCount(0);
 	await expect(page.getByText(/Resume the game/i)).toHaveCount(0);

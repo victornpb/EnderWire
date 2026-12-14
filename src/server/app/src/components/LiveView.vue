@@ -9,13 +9,11 @@
 		<div ref="touch-stage" class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-touch': touchMode, 'touch-margins': touchMode && !portraitTouch && activeTouchMargin > 0, 'with-panel': !menuOpen && ui.controls === 'panel', 'with-menu': menuOpen, 'custom-touch': touchMode && touchLayout, 'editing-touch': isEditingLayout, 'portrait-view': compact && orientation === 'portrait', 'portrait-touch': portraitTouch, 'landscape-touch': mobileMenu && orientation === 'landscape' }" :style="stageStyle" @pointerdown="startStageLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
 			<section v-if="state.protocolVersion >= 6" class="preview-pane" aria-label="Game view">
 				<div class="preview-osd">
-					<div v-if="hasTopReadouts" class="preview-readouts">
-						<output v-if="ui.preview && !pip && ui.showFps" class="world-readout" aria-label="Displayed preview FPS" aria-live="off">{{ ui.displayedFps }} FPS</output>
-						<output v-if="ui.preview && !pip && ui.showBitrate" class="world-readout" aria-label="Average preview bitrate" aria-live="off">
-							<span v-if="ui.bitrateKbps >= 1000">{{ bitrateMbps }} Mbps</span>
-							<span v-else>{{ ui.bitrateKbps }} kbps</span>
-						</output>
-						<button v-if="state.player && !guest && ui.showCoords" type="button" class="world-readout coordinates" aria-label="Cycle coordinate visibility" :aria-description="coordinateLabels[ui.coords]" @pointerdown.stop @click="toggleCoords" data-local-keys>
+					<button v-if="!isEditingLayout" ref="control-menu-trigger" class="control-menu-trigger" type="button" popovertarget="control-settings-menu" aria-label="Control settings" title="Control settings" @pointerdown.stop data-local-keys>
+						<UiIcon name="sliders" />
+					</button>
+					<div v-if="hasLeftReadouts" class="preview-readouts preview-readouts-left">
+						<button type="button" class="world-readout coordinates" aria-label="Cycle coordinate visibility" :aria-description="coordinateLabels[ui.coords]" @pointerdown.stop @click="toggleCoords" data-local-keys>
 							<UiIcon name="world" /><span class="readout-label">{{ ui.coords === 'all' ? 'XYZ' : 'Y' }}</span>
 							<strong v-if="ui.coords === 'all'">{{ Math.floor(state.player.x) }} / {{ Math.floor(state.player.y) }} / {{ Math.floor(state.player.z) }}</strong>
 							<strong v-else>{{ Math.floor(state.player.y) }}</strong>
@@ -28,9 +26,13 @@
 							<strong v-else>Air</strong>
 						</div>
 					</div>
-					<button v-if="!isEditingLayout" ref="control-menu-trigger" class="control-menu-trigger" type="button" popovertarget="control-settings-menu" aria-label="Control settings" title="Control settings" @pointerdown.stop data-local-keys>
-						<UiIcon name="sliders" />
-					</button>
+					<div v-if="hasRightReadouts" class="preview-readouts preview-readouts-right">
+						<output v-if="ui.preview && !pip && ui.showFps" class="world-readout" aria-label="Displayed preview FPS" aria-live="off">{{ ui.displayedFps }} FPS</output>
+						<output v-if="ui.preview && !pip && ui.showBitrate" class="world-readout" aria-label="Average preview bitrate" aria-live="off">
+							<span v-if="ui.bitrateKbps >= 1000">{{ bitrateMbps }} Mbps</span>
+							<span v-else>{{ ui.bitrateKbps }} kbps</span>
+						</output>
+					</div>
 				</div>
 				<div ref="game-view" class="game-view" :class="{ controllable: canControl, captured: ui.captured, 'screen-off': !ui.preview }">
 					<div v-if="isEditingLayout" class="layout-edit-bar" role="group" aria-label="Edit touch layout" @pointerdown.stop>
@@ -42,7 +44,7 @@
 							<button class="ctrl-btn ctrl-btn-accent" type="button" :disabled="layout.saving" @click="saveTouchLayout"><span v-if="layout.saving">Saving...</span><span v-else>Save</span></button>
 						</div>
 					</div>
-					<img v-if="ui.preview && !pip && ui.frame?.session === state.session && ui.frame?.image" :src="ui.frame.image" alt="Live Minecraft game view" draggable="false" @load="countFrame">
+					<img v-if="ui.preview && !pip && ui.frame?.session === state.session && ui.frame?.image" :src="ui.frame.image" :class="{ smooth: ui.scaling !== 'nearest' }" alt="Live Minecraft game view" draggable="false" @load="countFrame">
 					<div v-else-if="pip" class="preview-placeholder">Picture-in-picture is open</div>
 					<div v-else-if="ui.preview" class="preview-placeholder">Waiting for game view...</div>
 					<div v-if="menuReady" class="menu-hit-area" tabindex="0" aria-label="Minecraft menu preview" data-local-keys @pointerdown="focusMenuPreview" @keydown="forwardKey($event, $event.repeat ? -1 : 1, true)" @keyup="forwardKey($event, 0, true)" @blur="input.release" @pointermove="menu.move($event, true)" @pointerup="menu.end" @pointercancel="menu.end" @lostpointercapture="menu.end" @wheel.prevent="menu.scroll($event, true)">
@@ -76,17 +78,18 @@
 										</button>
 										<button type="button" :disabled="!ui.preview" :aria-pressed="previewDraft.preset === 'custom'" @click="selectPreviewPreset(null)">
 											<strong>Custom</strong>
-											<span class="preset-details">Set frame rate, resolution, and quality</span>
+											<span class="preset-details">Set frame rate, resolution, quality, and scaling</span>
 										</button>
 									</div>
 								</div>
 							</div>
-							<template v-if="!selectedPreset">
+							<details class="advanced-streaming" :open="advancedStreamingOpen" @toggle="advancedStreamingOpen = $event.target.open">
+								<summary>Advanced</summary>
 								<div class="custom-quality-fields">
 									<PreviewQualityFields :draft="previewDraft" label="Preview" :disabled="!ui.preview" />
+									<button class="ctrl-btn ctrl-btn-accent" type="submit" :disabled="!ui.preview" aria-label="Apply preview settings">Apply</button>
 								</div>
-								<button class="ctrl-btn ctrl-btn-accent" type="submit" :disabled="!ui.preview" aria-label="Apply preview settings">Apply</button>
-							</template>
+							</details>
 						</form>
 					</div>
 					<div class="control-menu-section">
@@ -272,7 +275,7 @@ const streamPresets = [
 	{ id: 'smooth-low', label: 'Smooth motion on low bandwidth', width: 480, fps: 30, quality: 65, mbps: 4 },
 	{ id: 'balanced-low', label: 'Smooth motion with more detail', width: 640, fps: 30, quality: 50, mbps: 7 },
 	{ id: 'balanced', label: 'Balanced motion and sharpness', ...defaultPreviewSettings, mbps: 12 },
-	{ id: 'wide', label: 'Wide view at moderate speed', width: 1280, fps: 20, quality: 30, mbps: 12 },
+	{ id: 'wide', label: 'Wide view at moderate speed', width: 1280, fps: 30, quality: 30, mbps: 18 },
 	{ id: 'full-width', label: 'Full width for slower motion', width: 1920, fps: 10, quality: 15, mbps: 12 },
 	{ id: 'detail', label: 'Full width for fine detail', width: 1920, fps: 5, quality: 75, mbps: 15 }
 ];
@@ -327,7 +330,7 @@ try {
 } catch { }
 const ui = reactive({ held: [], menuKeyboard: false, menuShift: false, preview: true, controls: controlMode, lookSensitivity, ...savedPreview, displayedFps: 0, bitrateKbps: 0, showFps, showBitrate, showCoords, showTarget, coords, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
 const pipKey = `${__APP_SLUG_NAME__}:pip-settings`;
-const defaultPipSettings = { width: 480, fps: 5, quality: 20 };
+const defaultPipSettings = { width: 480, fps: 5, quality: 20, scaling: defaultPreviewSettings.scaling };
 const pipSettings = reactive({ ...defaultPipSettings });
 try {
 	const saved = JSON.parse(localStorage.getItem(pipKey));
@@ -340,12 +343,13 @@ const streaming = computed(() => props.state.protocolVersion >= 6 && (props.pip 
 const streamSettings = computed(() => {
 	if (!streaming.value) return null;
 	if (props.pip) return { ...pipSettings };
-	return { fps: ui.fps, width: ui.width, quality: ui.quality };
+	return { fps: ui.fps, width: ui.width, quality: ui.quality, scaling: ui.scaling };
 });
 const bitrateMbps = computed(() => Math.round(ui.bitrateKbps / 1000));
-const savedPreset = streamPresets.find(({ fps, width, quality }) => fps === savedPreview.fps && width === savedPreview.width && quality === savedPreview.quality);
+const savedPreset = streamPresets.find(({ fps, width, quality }) => fps === savedPreview.fps && width === savedPreview.width && quality === savedPreview.quality && savedPreview.scaling === defaultPreviewSettings.scaling);
 const previewDraft = reactive({ ...savedPreview, preset: savedMode === 'custom' ? savedMode : savedPreset?.id ?? 'custom' });
 const selectedPreset = computed(() => streamPresets.find(preset => preset.id === previewDraft.preset));
+const advancedStreamingOpen = ref(!selectedPreset.value);
 const menuOpen = computed(() => !props.guest && props.active && props.state.protocolVersion >= 6 && props.state.screen?.gameplay === false);
 const mouseButtons = [{ id: 1, label: 'LMB' }, { id: 3, label: 'MMB' }, { id: 2, label: 'RMB' }];
 const menuSupported = computed(() => props.state.capabilities?.menuPointer === true);
@@ -521,10 +525,8 @@ let decoding = false;
 let pendingFrame;
 let capturedElement;
 
-const hasTopReadouts = computed(() =>
-	(ui.preview && !props.pip && (ui.showFps || ui.showBitrate))
-	|| (Boolean(props.state.player) && !props.guest && ui.showCoords)
-);
+const hasLeftReadouts = computed(() => Boolean(props.state.player) && !props.guest && ui.showCoords);
+const hasRightReadouts = computed(() => ui.preview && !props.pip && (ui.showFps || ui.showBitrate));
 function hasCapture() { return Boolean(gameView.value && document.pointerLockElement === gameView.value); }
 function openStreaming() {
 	controlMenuTrigger.value?.focus();
@@ -929,12 +931,16 @@ function selectPreviewPreset(preset) {
 	if (preset) {
 		Object.assign(previewDraft, validatePreviewSettings(preset));
 		configurePreview();
+	} else {
+		advancedStreamingOpen.value = true;
 	}
 	qualityOptions.value.hidePopover();
 	qualityTrigger.value.focus();
 }
 function configurePreview() {
 	const settings = validatePreviewSettings(previewDraft);
+	const match = streamPresets.find(({ fps, width, quality }) => fps === settings.fps && width === settings.width && quality === settings.quality && settings.scaling === defaultPreviewSettings.scaling);
+	previewDraft.preset = match?.id ?? 'custom';
 	Object.assign(ui, settings);
 	try { localStorage.setItem(previewKey, JSON.stringify({ ...settings, preset: previewDraft.preset })); } catch { }
 }
@@ -1409,11 +1415,11 @@ onUnmounted(() => {
 }
 .world-hint { font-size: 12px; overflow-wrap: anywhere; }
 
-/* Unified Top-Right Control Settings Trigger & Menu */
+/* Unified Top-Left Control Settings Trigger & Menu */
 .control-menu-trigger {
 	position: absolute;
 	top: 8px;
-	right: 8px;
+	left: 8px;
 	z-index: 4;
 	display: inline-flex;
 	align-items: center;
@@ -1458,7 +1464,7 @@ onUnmounted(() => {
 		position-anchor: --control-settings-menu;
 		inset: auto;
 		top: anchor(bottom);
-		right: anchor(right);
+		left: anchor(left);
 		margin-top: 6px;
 		max-height: min(84dvh, calc(100dvh - 70px));
 		position-try-fallbacks: flip-inline, flip-block;
@@ -1467,7 +1473,7 @@ onUnmounted(() => {
 @media (max-width: 760px), (max-height: 540px) {
 	.control-menu {
 		position: fixed;
-		inset: 8px 8px auto auto;
+		inset: 8px auto auto 8px;
 		margin: 0;
 		inline-size: min(320px, calc(100vw - 16px));
 		max-height: calc(100dvh - 16px);
@@ -1688,6 +1694,30 @@ onUnmounted(() => {
 	border-left-color: var(--accent);
 }
 .preset-options-list button[aria-pressed="true"] strong { color: var(--accent); }
+.advanced-streaming {
+	display: grid;
+	gap: 8px;
+}
+.advanced-streaming summary {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	color: var(--muted);
+	font-size: 11.5px;
+	cursor: pointer;
+	user-select: none;
+	list-style: none;
+}
+.advanced-streaming summary::-webkit-details-marker { display: none; }
+.advanced-streaming summary::before {
+	content: '';
+	width: 11px;
+	height: 11px;
+	background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23999' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 3 3 3-3 3'/%3E%3C/svg%3E") no-repeat center / 11px 11px;
+	transition: transform .12s ease;
+}
+.advanced-streaming[open] summary::before { transform: rotate(90deg); }
+.advanced-streaming summary:hover { color: var(--white); }
 .custom-quality-fields {
 	display: grid;
 	gap: 8px;
@@ -1835,9 +1865,13 @@ onUnmounted(() => {
 .game-view.controllable { cursor: crosshair; }
 .game-view.captured { cursor: none; border-color: var(--accent-dim); }
 .game-view img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.game-view img.smooth { image-rendering: auto; }
 .preview-placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); font-size: 13px; }
 .preview-osd { display: contents; }
-.preview-readouts { position: absolute; inset-block-start: 8px; inset-inline-start: 8px; max-width: calc(50% - 60px); gap: 4px; z-index: 3; pointer-events: none; }
+.preview-readouts { position: absolute; inset-block-start: 8px; gap: 4px; z-index: 3; pointer-events: none; }
+.preview-readouts-left { inset-inline-start: 44px; max-width: calc(50% - 96px); }
+.preview-osd:not(:has(.control-menu-trigger)) .preview-readouts-left { inset-inline-start: 8px; max-width: calc(50% - 60px); }
+.preview-readouts-right { inset-inline-end: 8px; justify-content: flex-end; max-width: calc(50% - 60px); }
 .preview-target { position: absolute; inset-block-start: 8px; inset-inline-start: 50%; transform: translateX(-50%); max-width: calc(100% - 140px); z-index: 3; pointer-events: none; }
 .preview-message {
 	position: absolute;
@@ -2166,13 +2200,12 @@ onUnmounted(() => {
 }
 .portrait-view .preview-osd {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
+	grid-template-columns: auto minmax(0, 1fr) auto;
 	align-items: center;
 	gap: 4px 6px;
 	min-height: 30px;
 }
 .portrait-view .preview-readouts {
-	grid-column: 1;
 	grid-row: 1;
 	position: static;
 	transform: none;
@@ -2180,6 +2213,13 @@ onUnmounted(() => {
 	overflow: hidden;
 	min-height: 30px;
 	max-width: none;
+}
+.portrait-view .preview-readouts-left {
+	grid-column: 2;
+}
+.portrait-view .preview-readouts-right {
+	grid-column: 3;
+	justify-self: end;
 }
 .portrait-view .preview-readouts .coordinates {
 	min-width: 0;
@@ -2190,7 +2230,7 @@ onUnmounted(() => {
 	text-overflow: ellipsis;
 }
 .portrait-view .control-menu-trigger {
-	grid-column: 2;
+	grid-column: 1;
 	grid-row: 1;
 	position: static;
 	transform: none;
@@ -2207,7 +2247,7 @@ onUnmounted(() => {
 	height: 24px;
 }
 .portrait-view .preview-osd:not(:has(.preview-readouts)) .preview-target {
-	grid-column: 1;
+	grid-column: 2 / -1;
 	grid-row: 1;
 }
 .portrait-view .preview-target .target-line {

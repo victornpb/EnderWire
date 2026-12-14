@@ -745,7 +745,8 @@ public final class RemoteClient implements ClientModInitializer {
 				byte[] bytes = exchange.getRequestBody().readNBytes(1025);
 				if (bytes.length > 1024) throw new IllegalArgumentException("Preview configuration too large");
 				var request = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
-				preview.configure(integer(request, "fps", 1, 60), integer(request, "width", 320, 1920), integer(request, "quality", 1, 100));
+				var scaling = request.has("scaling") && !request.get("scaling").isJsonNull() ? GamePreview.Scaling.parse(string(request, "scaling")) : GamePreview.Scaling.BILINEAR;
+				preview.configure(integer(request, "fps", 1, 60), integer(request, "width", 320, 1920), integer(request, "quality", 1, 100), scaling);
 				reply(exchange, 200, success());
 				return;
 			}

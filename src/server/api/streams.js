@@ -1,3 +1,5 @@
+import { previewScalingModes } from '../shared/preview.js';
+
 export function createStreams({ bridge, stream }) {
 	const channels = new Map();
 	function channel(path) {
@@ -13,13 +15,15 @@ export function createStreams({ bridge, stream }) {
 			if (path !== '/frames' || !listeners.size) return;
 			const settings = [...listeners.values()];
 			// All viewers share a single encoder. Frame pacing is applied per socket.
+			const scalingRank = Math.max(...settings.map(value => Math.max(0, previewScalingModes.indexOf(value.scaling))));
 			desired = {
 				fps: Math.max(...settings.map(value => value.fps)),
 				width: Math.max(...settings.map(value => value.width)),
-				quality: Math.max(...settings.map(value => value.quality))
+				quality: Math.max(...settings.map(value => value.quality)),
+				scaling: previewScalingModes[scalingRank]
 			};
 			if (!configuring) configuring = (async () => {
-				while (listeners.size && (applied?.fps !== desired.fps || applied.width !== desired.width || applied.quality !== desired.quality)) {
+				while (listeners.size && (applied?.fps !== desired.fps || applied.width !== desired.width || applied.quality !== desired.quality || applied.scaling !== desired.scaling)) {
 					const options = desired;
 					const result = await bridge('/preview', 'POST', options);
 					if (result.status >= 400) throw new Error('Preview configuration failed');

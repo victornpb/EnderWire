@@ -1,4 +1,5 @@
 import { defaultPreviewSettings, validatePreviewSettings } from '../../shared/preview.js';
+import { BRIDGE_OFFLINE_MESSAGE } from '../../shared/bridge.js';
 import { createRequestId } from './request-id.js';
 import { decodeFrame } from './frame.js';
 
@@ -17,7 +18,7 @@ export function createLiveTransport({ baseUrl, password, onState, onIpGuard = ()
 	let resolveReady;
 	let rejectReady;
 	const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
-	const deadline = setTimeout(() => { rejectReady(new Error('Bridge disconnected. Make sure the mod is loaded and running in Minecraft, then run /enderwire status in chat.')); }, 6000);
+	const deadline = setTimeout(() => { rejectReady(new Error(BRIDGE_OFFLINE_MESSAGE)); }, 6000);
 	function connect() {
 		if (closed) return;
 		const snapshots = new Map();
@@ -82,7 +83,7 @@ export function createLiveTransport({ baseUrl, password, onState, onIpGuard = ()
 			for (const entry of pending.values()) { entry.cleanup(); entry.reject(new Error('Connection lost; action outcome may be unknown. Review state before continuing.')); }
 			pending.clear();
 			if (closed) return;
-			onStatus(false, 'Connection lost. Reconnecting...');
+			onStatus(false, 'Gateway connection lost — reconnecting... Possible causes: Minecraft closed or crashed, or the gateway stopped. Restart Minecraft or run /enderwire start in chat.');
 			if (event.code === 4401 || event.code === 4403) { closed = true; clearTimeout(deadline); rejectReady(new Error(event.code === 4403 ? 'Access from this IP address is blocked.' : 'Password is invalid')); return; }
 			retry = setTimeout(connect, 1000);
 		});

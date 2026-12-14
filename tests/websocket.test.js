@@ -161,26 +161,26 @@ test('screenshot packets stay binary and viewers share the highest requested enc
 	const context = await setup(t);
 	const remote = createRemote({ baseUrl: context.baseUrl, password: 'foobar' }); t.after(() => remote.close());
 	await remote.connect();
-	const first = remote.frames({ fps: 2, onFrame: () => {} }); t.after(() => first.close());
+	const first = remote.frames({ fps: 2, scaling: 'nearest', onFrame: () => {} }); t.after(() => first.close());
 	await waitFor(() => context.subscriptions.has('/frames'));
 	const socket = new WebSocket(context.baseUrl.replace('http:', 'ws:') + '/api/screenshots'); t.after(() => socket.close());
-	await once(socket, 'open'); socket.send(JSON.stringify({ type: 'auth', password: 'foobar', fps: 30, width: 1277, quality: 1 }));
+	await once(socket, 'open'); socket.send(JSON.stringify({ type: 'auth', password: 'foobar', fps: 30, width: 1277, quality: 1, scaling: 'bilinear' }));
 	await waitFor(() => context.calls.at(-1)?.body.fps === 30);
 	const received = new Promise(resolve => socket.on('message', (packet, binary) => { if (binary) resolve(packet); }));
 	const packet = framePacket(); context.push('/frames', packet);
 	assert.deepEqual(await received, packet);
-	first.configure({ fps: 47, width: 641, quality: 100 });
+	first.configure({ fps: 47, width: 641, quality: 100, scaling: 'area' });
 	await waitFor(() => context.calls.at(-1)?.body.fps === 47);
-	assert.deepEqual(context.calls.at(-1).body, { fps: 47, width: 1277, quality: 100 });
+	assert.deepEqual(context.calls.at(-1).body, { fps: 47, width: 1277, quality: 100, scaling: 'area' });
 	first.close();
 	await waitFor(() => context.calls.at(-1)?.body.quality === 1);
-	assert.deepEqual(context.calls.at(-1).body, { fps: 30, width: 1277, quality: 1 });
+	assert.deepEqual(context.calls.at(-1).body, { fps: 30, width: 1277, quality: 1, scaling: 'bilinear' });
 	assert.equal(context.starts.filter(path => path === '/frames').length, 1);
 });
 
 test('invalid preview settings never open a preview stream', async t => {
 	const context = await setup(t);
-	for (const invalid of [{ fps: 1.5 }, { width: 1921 }, { quality: '35' }, { quality: 0 }, { quality: 101 }]) {
+	for (const invalid of [{ fps: 1.5 }, { width: 1921 }, { quality: '35' }, { quality: 0 }, { quality: 101 }, { scaling: 'lanczos' }]) {
 		const socket = new WebSocket(context.baseUrl.replace('http:', 'ws:') + '/api/screenshots');
 		await once(socket, 'open');
 		const closed = once(socket, 'close');

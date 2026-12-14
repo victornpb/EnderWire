@@ -67,3 +67,35 @@ test('new chat appears as a translucent click-through toast at the top', async (
 	await page.screenshot({ path: '.local/chat-toast.png', fullPage: true });
 	await expect(overlay.locator('.chat-toast')).toHaveCount(0, { timeout: 10000 });
 });
+
+test('streaming scaling mode switches image-rendering and persists', async ({ page, request }) => {
+	const state = fixture();
+	Object.assign(state.screen, { interactive: false, gameplay: true });
+	await request.post('/__fixture', { data: { state } });
+	await page.goto('/');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
+	const view = page.getByAltText('Live Minecraft game view');
+	await expect(view).toBeVisible();
+	await expect(view).toHaveCSS('image-rendering', 'auto');
+
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	await page.locator('.advanced-streaming summary').click();
+	const scalingSelect = page.getByRole('combobox', { name: 'Preview scaling', exact: true });
+	await expect(scalingSelect).toHaveValue('bilinear');
+
+	await scalingSelect.selectOption('nearest');
+	await page.getByRole('button', { name: 'Apply preview settings', exact: true }).click();
+	await expect(view).toHaveCSS('image-rendering', 'pixelated');
+
+	await scalingSelect.selectOption('area');
+	await page.getByRole('button', { name: 'Apply preview settings', exact: true }).click();
+	await expect(view).toHaveCSS('image-rendering', 'auto');
+
+	await page.reload();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
+	await expect(page.getByAltText('Live Minecraft game view')).toHaveCSS('image-rendering', 'auto');
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	await expect(page.getByRole('combobox', { name: 'Preview scaling', exact: true })).toHaveValue('area');
+});

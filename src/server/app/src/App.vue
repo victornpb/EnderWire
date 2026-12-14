@@ -213,6 +213,7 @@
 			<button class="immersive-btn" type="button" aria-label="Exit fullscreen" title="Show navigation bar" @click="toggleLandscapeFullscreen"><UiIcon name="collapse" /></button>
 			<button class="immersive-btn" :class="{ 'has-alert': ui.offline || !ui.state.connected }" type="button" popovertarget="more-menu" aria-label="Menu" :title="ui.offline ? ui.connectionError : !ui.state.connected ? 'Player offline' : 'Session and game settings'"><UiIcon name="menu" /><span v-if="ui.offline || !ui.state.connected" class="menu-alert-dot" aria-hidden="true"></span></button>
 		</div>
+		<div v-if="ui.offline && ui.connectionError" class="message-bar error" role="alert">{{ ui.connectionError }}</div>
 		<div v-if="ui.journal.error" class="message-bar error" role="alert">{{ ui.journal.error }}</div>
 		<div v-if="ui.error" class="message-bar error" role="alert"><span>{{ ui.error }}</span><button class="text-button" @click="ui.error = ''">Dismiss</button></div>
 		<div v-if="ui.state.protocolVersion < 7" class="message-bar">Update the mod to show the full player HUD and crafting slots.</div>

@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { createHash, randomBytes } from 'node:crypto';
 import { validatePreviewSettings } from '../shared/preview.js';
+import { BRIDGE_OFFLINE_MESSAGE, BRIDGE_UNAVAILABLE_MESSAGE } from '../shared/bridge.js';
 import { createUpdates } from './socket-updates.js';
 
 const stateRefreshMs = 60_000;
@@ -112,7 +113,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 				}
 			}
 			function currentState(data) {
-				if (latestState?.session === data.session && data.sequence < latestState.sequence) return latestState;
+				if (latestState && latestState.session === data.session && data.sequence < latestState.sequence) return latestState;
 				latestState = data;
 				return data;
 			}
@@ -144,7 +145,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 							detail,
 							...(detail === 'Invalid password' && message.type === 'auth' ? { attempt: String(message.password || '') } : {})
 						});
-						send({ type: 'error', error: authResult.error || (st === 429 ? 'Too many authentication attempts' : st === 503 ? 'Bridge unavailable' : 'Password is invalid') });
+						send({ type: 'error', error: authResult.error || (st === 429 ? 'Too many authentication attempts' : st === 503 ? BRIDGE_UNAVAILABLE_MESSAGE : 'Password is invalid') });
 						ws.close(st === 403 ? 4403 : 4401, 'Authentication failed');
 						return;
 					}
@@ -187,7 +188,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 						syncStreamStatus();
 					}
 					subscription = channel(path === '/api/control' ? '/events' : '/frames').subscribe(value => {
-						if (!value) { stateOffline = true; send({ type: 'offline', error: 'Bridge disconnected. Make sure the mod is loaded and running in Minecraft, then run /enderwire status in chat.' }); return; }
+						if (!value) { stateOffline = true; send({ type: 'offline', error: BRIDGE_OFFLINE_MESSAGE }); return; }
 						if (path === '/api/control') publish('state', currentState(value));
 						else sendFrame(value);
 					}, preview);
@@ -239,7 +240,7 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 					}
 					if (guest && message.method === 'settings' && redactSettings) body = redactSettings(body);
 					send({ type: 'response', id: message.id, status: result.status, body, stateUpdate });
-				} catch (error) { send({ type: 'response', id: message.id, status: error.status || 503, body: { error: error.publicMessage || 'Bridge unavailable. Load the mod and check minecraftDir in config.json when running from source.' } }); }
+				} catch (error) { send({ type: 'response', id: message.id, status: error.status || 503, body: { error: error.publicMessage || BRIDGE_UNAVAILABLE_MESSAGE } }); }
 				finally { pending--; }
 			});
 			ws.on('close', () => {

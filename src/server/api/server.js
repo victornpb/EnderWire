@@ -1,4 +1,5 @@
 import { isDonutSmp } from '../shared/donutsmp.js';
+import { BRIDGE_UNAVAILABLE_MESSAGE } from '../shared/bridge.js';
 import { createServer } from 'node:http';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
@@ -662,7 +663,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 			response.writeHead(200, { 'Content-Type': `${mime[extname(file)] || 'application/octet-stream'}; charset=utf-8` });
 			response.end(request.method === 'HEAD' ? undefined : content);
 		} catch (error) {
-			if (!response.headersSent) json(error.status || 503, { error: error.publicMessage || 'Bridge unavailable. Confirm EnderWire is loaded in Minecraft.' });
+			if (!response.headersSent) json(error.status || 503, { error: error.publicMessage || BRIDGE_UNAVAILABLE_MESSAGE });
 			else response.end();
 		}
 	});

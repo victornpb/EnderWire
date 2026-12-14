@@ -3,7 +3,7 @@
 		:style="[{ '--pip-ratio': box.ratio }, !docked && { left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', aspectRatio: box.ratio }]"
 		@pointerdown="start($event)" @pointermove="move" @pointerup="end" @pointercancel="end" @lostpointercapture="end">
 		<div class="pip-viewport">
-			<img v-if="image" :src="image" alt="Live Minecraft game view" draggable="false" @load="fitImage">
+			<img v-if="image" :src="image" :class="{ smooth: quality.scaling !== 'nearest' }" alt="Live Minecraft game view" draggable="false" @load="fitImage">
 			<div v-else class="waiting">
 				<span class="waiting-icon" aria-hidden="true"><UiIcon name="pip" /></span>
 				<span class="waiting-text">Waiting for game view...</span>
@@ -489,6 +489,7 @@ onUnmounted(() => {
 	height: 100%;
 	object-fit: contain;
 }
+.pip-viewport img.smooth { image-rendering: auto; }
 .waiting {
 	display: flex;
 	flex-direction: column;

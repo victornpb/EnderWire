@@ -1,5 +1,12 @@
 <template>
 	<label class="quality-row">
+		<span>Resolution</span>
+		<select v-model.number="draft.width" :disabled="disabled" :aria-label="label + ' width'">
+			<option v-if="!widthPresets.includes(draft.width)" :value="draft.width">{{ draft.width }} px wide</option>
+			<option v-for="width in widthPresets" :key="width" :value="width">{{ width }} px wide</option>
+		</select>
+	</label>
+	<label class="quality-row">
 		<span>Frame rate</span>
 		<select v-model.number="draft.fps" :disabled="disabled" :aria-label="label + ' FPS'">
 			<option v-if="!rates.includes(draft.fps)" :value="draft.fps">{{ draft.fps }} FPS</option>
@@ -7,10 +14,11 @@
 		</select>
 	</label>
 	<label class="quality-row">
-		<span>Resolution</span>
-		<select v-model.number="draft.width" :disabled="disabled" :aria-label="label + ' width'">
-			<option v-if="!widthPresets.includes(draft.width)" :value="draft.width">{{ draft.width }} px wide</option>
-			<option v-for="width in widthPresets" :key="width" :value="width">{{ width }} px wide</option>
+		<span>Scaling</span>
+		<select v-model="draft.scaling" :disabled="disabled" :aria-label="label + ' scaling'">
+			<option value="bilinear">Smooth (Bilinear)</option>
+			<option value="area">Soft (Area)</option>
+			<option value="nearest">Pixelated (Nearest)</option>
 		</select>
 	</label>
 	<label class="quality-row">

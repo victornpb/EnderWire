@@ -53,6 +53,9 @@ import java.util.zip.ZipInputStream;
 public final class GatewayRuntime implements AutoCloseable {
 	private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final HttpClient HTTP = HttpClient.newHttpClient();
+	private static final int MAX_AUTO_RETRIES = 3;
+	private static final long RETRY_DELAY_MS = 3_000L;
+	private static final long STABLE_UPTIME_MS = 30_000L;
 	private final String version;
 	private final String modId;
 	private final int bridgePort;
@@ -66,10 +69,11 @@ public final class GatewayRuntime implements AutoCloseable {
 	private Path runtimeDirectory;
 	private Path configPath;
 	private JsonObject config;
-	private Process process;
+	private volatile Process process;
 	private volatile boolean prepared;
 	private volatile boolean closing;
 	private int automaticStartAttempts;
+	private volatile long startedAtMs;
 
 	public GatewayRuntime(String version, String modId, int bridgePort, String bridgeToken, Runnable ensureBridge, Runnable disconnectBridge, Logger logger) {
 		this.version = version;
@@ -105,18 +109,22 @@ public final class GatewayRuntime implements AutoCloseable {
 	}
 
 	private void startAutomatically() {
+		if (closing || !shouldAutoStart("gatewayAutoStart")) return;
+		if (process != null && process.isAlive()) return;
 		try {
 			if (startInternal(true)) return;
 		} catch (Exception error) {
 			logger.warn("Automatic gateway start attempt {} failed", automaticStartAttempts + 1, error);
 		}
-		if (closing || !shouldAutoStart("gatewayAutoStart") || automaticStartAttempts >= 2) {
-			noticeWarn("Auto-start failed. Run /enderwire start.");
+		if (closing || !shouldAutoStart("gatewayAutoStart") || automaticStartAttempts >= MAX_AUTO_RETRIES) {
+			noticeError("Gateway auto-start failed after " + MAX_AUTO_RETRIES + " attempts. Run /enderwire start to retry.");
 			return;
 		}
 		automaticStartAttempts++;
+		int attempt = automaticStartAttempts;
+		noticeWarn("Gateway failed to start. Retrying in " + (RETRY_DELAY_MS / 1000) + "s (" + attempt + "/" + MAX_AUTO_RETRIES + ")...");
 		worker.execute(() -> {
-			try { Thread.sleep(1500); }
+			try { Thread.sleep(RETRY_DELAY_MS); }
 			catch (InterruptedException error) { Thread.currentThread().interrupt(); return; }
 			startAutomatically();
 		});
@@ -344,6 +352,7 @@ public final class GatewayRuntime implements AutoCloseable {
 		builder.environment().put("ENDERWIRE_MINECRAFT_NOTICES", "1");
 		process = builder.start();
 		Process started = process;
+		startedAtMs = System.currentTimeMillis();
 		Thread.ofVirtual().start(() -> pumpOutput(started));
 		Thread.ofVirtual().start(() -> {
 			try {
@@ -354,21 +363,37 @@ public final class GatewayRuntime implements AutoCloseable {
 				if (started.isAlive()) noticeWarn("Gateway is starting slowly on port " + config.get("port").getAsInt() + ". Check /enderwire status.");
 			} catch (InterruptedException error) { Thread.currentThread().interrupt(); }
 		});
-		started.onExit().thenAccept(finished -> {
-		if (!closing && finished.exitValue() != 0) {
-			noticeError("Gateway exited (code " + finished.exitValue() + "). See " + modsDirectory.getFileName() + "/enderwire/userdata/logs/");
-			if (shouldAutoStart("gatewayAutoStart") && automaticStartAttempts < 2) {
-				automaticStartAttempts++;
-				worker.execute(() -> {
-					try { Thread.sleep(1500); }
-					catch (InterruptedException error) { Thread.currentThread().interrupt(); return; }
-					startAutomatically();
-				});
-			}
-		}
-		});
+		Thread.ofVirtual().start(() -> watchExit(started));
 		logger.info("Started EnderWire gateway process for {}", version);
 		return true;
+	}
+
+	private void watchExit(Process started) {
+		int exitCode;
+		try { exitCode = started.waitFor(); }
+		catch (InterruptedException error) { Thread.currentThread().interrupt(); return; }
+		worker.execute(() -> handleUnexpectedExit(started, exitCode));
+	}
+
+	private void handleUnexpectedExit(Process finished, int exitCode) {
+		if (closing || process != finished) return;
+		process = null;
+		long uptimeMs = System.currentTimeMillis() - startedAtMs;
+		if (uptimeMs >= STABLE_UPTIME_MS) automaticStartAttempts = 0;
+		logger.warn("EnderWire gateway disconnected unexpectedly (exit code {}, uptime {}ms)", exitCode, uptimeMs);
+		if (shouldAutoStart("gatewayAutoStart") && automaticStartAttempts < MAX_AUTO_RETRIES) {
+			automaticStartAttempts++;
+			int attempt = automaticStartAttempts;
+			noticeError("Gateway disconnected (exit code " + exitCode + "). Retrying in " + (RETRY_DELAY_MS / 1000) + "s (" + attempt + "/" + MAX_AUTO_RETRIES + ")...");
+			worker.execute(() -> {
+				try { Thread.sleep(RETRY_DELAY_MS); }
+				catch (InterruptedException error) { Thread.currentThread().interrupt(); return; }
+				startAutomatically();
+			});
+		} else {
+			String suffix = shouldAutoStart("gatewayAutoStart") ? " after " + MAX_AUTO_RETRIES + " retries" : "";
+			noticeError("Gateway disconnected (exit code " + exitCode + ")" + suffix + ". Run /enderwire start to restart, or check " + modsDirectory.getFileName() + "/enderwire/userdata/logs/.");
+		}
 	}
 
 	private void pumpOutput(Process started) {
@@ -485,6 +510,7 @@ public final class GatewayRuntime implements AutoCloseable {
 					noticeOk("Bridge started.");
 					return;
 				}
+				automaticStartAttempts = 0;
 				if (startInternal(true) && prepared) {
 					setAutoStart("gatewayAutoStart", true);
 					setAutoStart("bridgeAutoStart", true);

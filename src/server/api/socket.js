@@ -159,10 +159,10 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 						catch (error) { ws.close(4400, error.message); return; }
 					}
 					authenticated = true; ws.authenticated = true; clearTimeout(timeout);
-					if (path === '/api/control' && process.env.ENDERWIRE_MINECRAFT_NOTICES === '1') console.log('ENDERWIRE_BROWSER_CONNECTED');
+					if (path === '/api/control' && process.env.ENDERWIRE_MINECRAFT_NOTICES === '1') console.log(`ENDERWIRE_BROWSER_CONNECTED:${guest ? 'guest' : 'owner'}`);
 					send({ type: 'ready' });
 					if (path === '/api/control') {
-						onConnection(`${guest ? 'EnderWire: guest' : 'EnderWire: owner'} connected.`);
+						if (process.env.ENDERWIRE_MINECRAFT_NOTICES !== '1') onConnection(`[EnderWire] ${guest ? 'Guest' : 'Owner'} connected.`);
 						accessLog?.setActive(ws.connId, { role: guest ? 'guest' : 'owner', ip: ws.ip, userAgent: ws.userAgent, connectedAt: Date.now(), watchingStream: false, sessionId: guest ? ws.sessionId : '' });
 						accessLog?.record({ role: guest ? 'guest' : 'owner', event: 'connected', ip: ws.ip, userAgent: ws.userAgent, channel: 'control', sessionTag: sessionTag(ws.sessionId) });
 						syncStreamStatus();
@@ -243,11 +243,11 @@ export function attachSockets(server, { authenticate, hasSession, guestSession, 
 				finally { pending--; }
 			});
 			ws.on('close', () => {
-				if (authenticated && path === '/api/control' && process.env.ENDERWIRE_MINECRAFT_NOTICES === '1') console.log('ENDERWIRE_BROWSER_DISCONNECTED');
+				if (authenticated && path === '/api/control' && process.env.ENDERWIRE_MINECRAFT_NOTICES === '1') console.log(`ENDERWIRE_BROWSER_DISCONNECTED:${guest ? 'guest' : 'owner'}`);
 				clearTimeout(timeout); clearInterval(heartbeat);
 				subscription?.close(); unsubscribeIpGuard?.(); unsubscribeAccess?.(); unsubscribeSettings?.(); unsubscribeJournal?.(); unsubscribeSell?.(); unsubscribeOrders?.(); unsubscribeMarket?.();
 				if (authenticated && path === '/api/control') {
-					onConnection(`${guest ? 'EnderWire: guest' : 'EnderWire: owner'} disconnected.`);
+					if (process.env.ENDERWIRE_MINECRAFT_NOTICES !== '1') onConnection(`[EnderWire] ${guest ? 'Guest' : 'Owner'} disconnected.`);
 					accessLog?.setActive(ws.connId, null);
 					accessLog?.record({ role: guest ? 'guest' : 'owner', event: 'disconnected', ip: ws.ip, userAgent: ws.userAgent, channel: 'control', detail: ws.closeDetail || '', sessionTag: sessionTag(ws.sessionId) });
 				} else if (authenticated && path === '/api/screenshots') {

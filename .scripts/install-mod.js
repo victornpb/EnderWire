@@ -93,8 +93,31 @@ function isDirectory(path) {
 }
 
 function directories(path) {
-	try { return readdirSync(path, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => join(path, entry.name)); }
+	try {
+		return readdirSync(path, { withFileTypes: true })
+			.map(entry => join(path, entry.name))
+			.filter(directory => isDirectory(directory));
+	}
 	catch { return []; }
+}
+
+function nestedDirectories(path) {
+	const result = [];
+	const pending = [path];
+	const visited = new Set();
+	while (pending.length) {
+		const current = pending.pop();
+		let actual;
+		try { actual = realpathSync(current); }
+		catch { continue; }
+		if (visited.has(actual)) continue;
+		visited.add(actual);
+		for (const directory of directories(current)) {
+			result.push(directory);
+			pending.push(directory);
+		}
+	}
+	return result;
 }
 
 function modJars(path) {
@@ -126,6 +149,7 @@ function scanModsFolders() {
 		join(appData, 'PolyMC', 'instances'), join(appData, 'ATLauncher', 'instances'),
 		join(appData, 'gdlauncher_next', 'instances'), join(appData, 'com.modrinth.theseus', 'profiles'),
 		join(appData, 'ModrinthApp', 'profiles'), join(appData, 'CurseForge', 'Minecraft', 'Instances'),
+		join(appData, '.dawn', 'profiles'),
 		join(home, 'curseforge', 'minecraft', 'Instances'),
 		join(appSupport, 'PrismLauncher', 'instances'), join(appSupport, 'MultiMC', 'instances'),
 		join(appSupport, 'PolyMC', 'instances'), join(appSupport, 'com.modrinth.theseus', 'profiles'),
@@ -138,7 +162,7 @@ function scanModsFolders() {
 	const candidates = new Map();
 	function add(path) {
 		if (!isDirectory(path)) return;
-		const nested = directories(path).filter(folder => modJars(folder).length > 0);
+		const nested = nestedDirectories(path).filter(folder => modJars(folder).length > 0);
 		for (const folder of [path, ...nested]) {
 			try {
 				const actual = realpathSync(folder);
@@ -150,22 +174,21 @@ function scanModsFolders() {
 	if (process.env.MC_MODS_DIR) add(process.env.MC_MODS_DIR);
 	for (const instancesRoot of instanceRoots.filter(Boolean)) {
 		for (const instance of directories(instancesRoot)) {
-			for (const gameRoot of [instance, join(instance, '.minecraft'), join(instance, 'minecraft'), join(instance, 'overrides')]) add(join(gameRoot, 'mods'));
+			for (const gameRoot of [instance, join(instance, '.minecraft'), join(instance, 'minecraft'), join(instance, 'overrides'), join(instance, 'private-game-content')]) add(join(gameRoot, 'mods'));
 		}
 	}
 	try {
 		const config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'));
 		if (typeof config.minecraftDir === 'string' && config.minecraftDir) add(join(config.minecraftDir, 'mods'));
 	} catch { }
-	return [...candidates.values()].sort((left, right) => left.path.localeCompare(right.path));
+	return [...candidates.values()].sort((left, right) => right.jars - left.jars || left.path.localeCompare(right.path));
 }
 
 async function main() {
-	const releaseFiles = readdirSync(release).filter(name => name.endsWith('.jar') || name.endsWith('.zip'));
+	const releaseFiles = readdirSync(release).filter(name => name.endsWith('.jar'));
 	const slug = metadata.name.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
 	const platform = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
 	const modPattern = new RegExp(`^${slug}-(?:v|bridge-)(\\d+(?:\\.\\d+){1,3}(?:[-+][\\w.-]+)?)-${platform}\\.jar$`, 'i');
-	const serverPattern = new RegExp(`^${slug}-server-(\\d+(?:\\.\\d+){1,3}(?:[-+][\\w.-]+)?)-${platform}\\.zip$`, 'i');
 	function versionParts(name, pattern) { return pattern.exec(name)?.[1].split(/[.+-]/).map(part => /^\d+$/.test(part) ? Number(part) : part.toLowerCase()) || null; }
 	function compareVersions(left, right) {
 		for (let index = 0; index < Math.max(left.length, right.length); index++) {
@@ -185,12 +208,11 @@ async function main() {
 		return matches[0] || null;
 	}
 	const mod = newest(modPattern);
-	const server = newest(serverPattern);
-	if (!mod || !server || compareVersions(mod.version, server.version) !== 0) {
-		throw new Error('Could not find matching mod and server releases. Run npm run build first.');
+	if (!mod) {
+		throw new Error('Could not find a matching mod release. Run npm run build first.');
 	}
-	const artifacts = [mod, server].map(({ name }) => ({ name, source: join(release, name) }));
-	console.log(`Latest matching release: ${mod.name} and ${server.name}`);
+	const artifacts = [{ name: mod.name, source: join(release, mod.name) }];
+	console.log(`Latest matching release: ${mod.name}`);
 
 	const choices = scanModsFolders();
 	const destination = await chooseDestination(choices);
@@ -235,7 +257,7 @@ async function main() {
 		throw new Error(`Install failed. Close Minecraft if an existing mod JAR is in use. ${error.message}`);
 	}
 
-	console.log(`Installed ${mod.name} and ${server.name} to ${destination}.`);
+	console.log(`Installed ${mod.name} to ${destination}.`);
 	if (existing.size) console.log(`Previous files are backed up in ${backupDirectory}.`);
 	if (await confirm('Set up the gateway config now?', true)) await setupConfig(destination);
 	console.log('Restart Minecraft to load the installed mod and settings.');

@@ -1,4 +1,4 @@
-name: Create release
+name: Make a Release from HEAD (Post Github Release, Build Artifacts, Attach files to release)
 
 on:
   workflow_dispatch:

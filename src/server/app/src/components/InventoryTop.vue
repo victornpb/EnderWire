@@ -14,7 +14,7 @@ const props = defineProps({ items: { type: Array, required: true }, icons: { typ
 defineEmits(['select', 'activate', 'secondary', 'gesture']);
 const frame = { x: 0, y: 0, width: 176, height: 82 };
 const ghosts = { head: 'helmet', chest: 'chestplate', legs: 'leggings', feet: 'boots', offhand: 'shield' };
-const slots = computed(() => props.items.map(item => ({ ...item, emptyIcon: ghosts[item.role] ? `/game/sprites/container/slot/${ghosts[item.role]}.png` : undefined })));
+const slots = computed(() => props.items.map(item => ({ ...item, emptyIcon: ghosts[item.role] ? `${import.meta.env.BASE_URL || '/'}game/sprites/container/slot/${ghosts[item.role]}.png` : undefined })));
 </script>
 <style scoped>
 .inventory-top { position: relative; width: 100%; }

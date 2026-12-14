@@ -10,7 +10,7 @@
 import { computed } from 'vue';
 import HudMeter from './HudMeter.vue';
 const props = defineProps({ player: { type: Object, required: true } });
-const sprites = '/game/sprites/hud/';
+const sprites = `${import.meta.env.BASE_URL || '/'}game/sprites/hud/`;
 const heartType = computed(() => {
 	if (props.player.freezing) return 'frozen_';
 	if (props.player.effects?.some(effect => effect.id === 'minecraft:wither')) return 'withered_';

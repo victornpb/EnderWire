@@ -11,7 +11,7 @@
 					<div class="offhand-frame">
 						<div class="offhand" role="img" :aria-label="offhandLabel" tabindex="0" @pointermove="hoverOffhand" @pointerleave="ui.offhand = false" @focus="focusOffhand" @blur="ui.offhand = false">
 							<img v-if="offhand?.count && icons[offhand.iconKey]" :src="icons[offhand.iconKey]" alt="">
-							<img v-else class="empty" src="/game/sprites/container/slot/shield.png" alt="">
+							<img v-else class="empty" :src="`${baseUrl}game/sprites/container/slot/shield.png`" alt="">
 							<span v-if="offhand?.count > 1" class="count">{{ offhand.count }}</span>
 						</div>
 					</div>
@@ -63,6 +63,7 @@
 </template>
 <script setup>
 import { computed, reactive } from 'vue';
+const baseUrl = import.meta.env.BASE_URL || '/';
 import HotbarControl from './HotbarControl.vue';
 import PlayerVitals from './PlayerVitals.vue';
 import PlayerStatus from './PlayerStatus.vue';

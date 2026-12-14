@@ -407,7 +407,16 @@ public final class GatewayRuntime implements AutoCloseable {
 					case "ENDERWIRE_BROWSER_DISCONNECTED:owner" -> notice("Owner disconnected.");
 					case "ENDERWIRE_BROWSER_DISCONNECTED:guest" -> notice("Guest disconnected.");
 					case "ENDERWIRE_BROWSER_DISCONNECTED" -> notice("Client disconnected.");
-					default -> logger.info("Gateway: {}", line);
+					default -> {
+						if (line.startsWith("ENDERWIRE_P2P_READY:")) {
+							String shareUrl = line.substring("ENDERWIRE_P2P_READY:".length()).trim();
+							if (!shareUrl.isEmpty()) {
+								notice(prefix().append(Component.literal("P2P ready: ").withStyle(ChatFormatting.GREEN)).append(link(shareUrl)));
+							}
+						} else {
+							logger.info("Gateway: {}", line);
+						}
+					}
 				}
 			}
 		} catch (IOException error) { if (!closing) logger.warn("Gateway output stream closed", error); }
@@ -581,6 +590,54 @@ public final class GatewayRuntime implements AutoCloseable {
 		catch (Exception error) { noticeError("Could not update guest settings: " + error.getMessage()); }
 	}
 
+	private void showP2pStatus() {
+		try {
+			var body = JsonParser.parseString(gatewayRequest("GET", "/api/p2p", null)).getAsJsonObject();
+			boolean enabled = body.has("enabled") && body.get("enabled").getAsBoolean();
+			if (!enabled) {
+				notice("P2P remote access is disabled. Run /enderwire p2p enable.");
+				return;
+			}
+			String state = body.has("state") ? body.get("state").getAsString() : "connecting";
+			int connected = body.has("trackersConnected") ? body.get("trackersConnected").getAsInt() : 0;
+			int total = body.has("trackersTotal") ? body.get("trackersTotal").getAsInt() : 0;
+			int peers = body.has("peers") ? body.get("peers").getAsInt() : 0;
+			String shareUrl = body.has("shareUrl") ? body.get("shareUrl").getAsString() : "";
+			MutableComponent message = prefix()
+				.append(Component.literal("P2P " + state + " (" + connected + "/" + total + " trackers, " + peers + " peers)").withStyle(state.equals("ready") ? ChatFormatting.GREEN : ChatFormatting.YELLOW));
+			if (!shareUrl.isEmpty()) {
+				message.append(Component.literal(" ").withStyle(ChatFormatting.GRAY)).append(link(shareUrl));
+			}
+			notice(message);
+		} catch (Exception error) { noticeError("Could not read P2P status: " + error.getMessage()); }
+	}
+
+	private void setP2pEnabled(boolean enabled) {
+		try {
+			var patch = new JsonObject();
+			patch.addProperty("p2pEnabled", enabled);
+			gatewayRequest("POST", "/api/settings", JSON.toJson(patch));
+			if (!enabled) {
+				noticeOk("P2P remote access disabled.");
+				return;
+			}
+			noticeOk("P2P remote access enabled.");
+			showP2pStatus();
+		} catch (Exception error) { noticeError("Could not update P2P setting: " + error.getMessage()); }
+	}
+
+	private void rotateP2pRoom() {
+		try {
+			var body = JsonParser.parseString(gatewayRequest("POST", "/api/p2p/rotate", "{}")).getAsJsonObject();
+			String shareUrl = body.has("shareUrl") ? body.get("shareUrl").getAsString() : "";
+			if (!shareUrl.isEmpty()) {
+				notice(prefix().append(Component.literal("Rotated P2P room: ").withStyle(ChatFormatting.GREEN)).append(link(shareUrl)));
+			} else {
+				noticeOk("Rotated P2P room code.");
+			}
+		} catch (Exception error) { noticeError("Could not rotate P2P room: " + error.getMessage()); }
+	}
+
 	private void reloadConfig() {
 		try {
 			synchronized (this) {
@@ -638,7 +695,7 @@ public final class GatewayRuntime implements AutoCloseable {
 	private void registerCommands() {
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(ClientCommands.literal("enderwire")
 			.executes(context -> { context.getSource().sendFeedback(statusComponent()); return 1; })
-			.then(ClientCommands.literal("help").executes(context -> { context.getSource().sendFeedback(msg("Commands: start|stop [both|bridge|gateway], status, setup, connections, port <port>, host local|lan, password <pw>, guest enable|disable|password|clear, reload, disconnect, update, clear-cache, clear-logs, reset-userdata, version", ChatFormatting.GRAY)); return 1; }))
+			.then(ClientCommands.literal("help").executes(context -> { context.getSource().sendFeedback(msg("Commands: start|stop [both|bridge|gateway], status, setup, connections, port <port>, host local|lan, password <pw>, guest enable|disable|password|clear, p2p enable|disable|status|rotate, reload, disconnect, update, clear-cache, clear-logs, reset-userdata, version", ChatFormatting.GRAY)); return 1; }))
 			.then(ClientCommands.literal("version").executes(context -> { context.getSource().sendFeedback(msg("v" + version + " (bridge API v1)", ChatFormatting.GRAY)); return 1; }))
 			.then(ClientCommands.literal("connections").executes(context -> { worker.execute(this::showConnections); return 1; }))
 			.then(ClientCommands.literal("reload").executes(context -> { worker.execute(this::reloadConfig); return 1; }))
@@ -652,6 +709,12 @@ public final class GatewayRuntime implements AutoCloseable {
 					if (value.length() > 200) { context.getSource().sendFeedback(msg("Guest password must be at most 200 characters.", ChatFormatting.RED)); return 0; }
 					worker.execute(() -> { var patch = new JsonObject(); patch.addProperty("guestPassword", value); updateGuestSettings(patch); }); return 1;
 				}))))
+			.then(ClientCommands.literal("p2p")
+				.executes(context -> { worker.execute(this::showP2pStatus); return 1; })
+				.then(ClientCommands.literal("status").executes(context -> { worker.execute(this::showP2pStatus); return 1; }))
+				.then(ClientCommands.literal("enable").executes(context -> { worker.execute(() -> setP2pEnabled(true)); return 1; }))
+				.then(ClientCommands.literal("disable").executes(context -> { worker.execute(() -> setP2pEnabled(false)); return 1; }))
+				.then(ClientCommands.literal("rotate").executes(context -> { worker.execute(this::rotateP2pRoom); return 1; })))
 			.then(ClientCommands.literal("update").executes(context -> maintenance("update")))
 			.then(ClientCommands.literal("clear-cache").executes(context -> maintenance("cache")))
 			.then(ClientCommands.literal("clear-logs").executes(context -> maintenance("logs")))

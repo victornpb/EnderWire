@@ -1,9 +1,10 @@
 import { createLiveTransport } from './transport.js';
+import { createP2pTransport } from './p2p-transport.js';
 import { createRequestId } from './request-id.js';
 import { delay } from '../../shared/async.js';
 export { createRequestId } from './request-id.js';
 
-export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fetch }) {
+export function createRemote({ baseUrl = '', password, p2p = null, fetchImpl = globalThis.fetch }) {
 	let live;
 	const subscribers = new Set();
 	async function request(path, body, signal) {
@@ -29,9 +30,17 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		return { id: createRequestId(), session: state.session, controlEpoch: state.controlEpoch, revision: state.revision };
 	}
 	const remote = {
-		async connect({ onState = () => {}, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onStatus = () => {} } = {}) {
+		isP2p: Boolean(p2p),
+		async connect({ onState = () => {}, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onP2p = () => {}, onStatus = () => {} } = {}) {
 			live?.close();
-			live = createLiveTransport({ baseUrl, password, onIpGuard, onAccess, onSettings, onJournal, onSell, onOrders, onMarket, onState(state) { onState(state); for (const listener of subscribers) listener(state); }, onStatus(online, error) { onStatus(online, error); if (!online) for (const listener of subscribers) listener(null); } });
+			const callbacks = {
+				onIpGuard, onAccess, onSettings, onJournal, onSell, onOrders, onMarket, onP2p,
+				onState(state) { onState(state); for (const listener of subscribers) listener(state); },
+				onStatus(online, error) { onStatus(online, error); if (!online) for (const listener of subscribers) listener(null); }
+			};
+			live = p2p
+				? createP2pTransport({ password, ...p2p, ...callbacks })
+				: createLiveTransport({ baseUrl, password, ...callbacks });
 			try { return await live.ready; }
 			catch (error) { live.close(); live = undefined; throw error; }
 		},
@@ -39,9 +48,14 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		subscribe(listener) { subscribers.add(listener); return () => subscribers.delete(listener); },
 		frames(options) { if (!live) throw new Error('Connect before subscribing to screenshots'); return live.frames(options); },
 		state: async signal => live ? live.state() : request('state', undefined, signal),
-		touchLayouts: () => requestHttp('touch-layouts'),
-		saveTouchLayout: (device, orientation, layout) => requestHttp('touch-layouts', { device, orientation, layout }),
-		saveTouchLayoutOptions: (device, orientation, options) => requestHttp('touch-layouts', { device, orientation, options }),
+		touchLayouts: () => live ? live.request('touch-layouts', undefined) : requestHttp('touch-layouts'),
+		saveTouchLayout: (device, orientation, layout) => live ? live.request('save-touch-layout', { device, orientation, layout }) : requestHttp('touch-layouts', { device, orientation, layout }),
+		saveTouchLayoutOptions: (device, orientation, options) => live ? live.request('save-touch-layout', { device, orientation, options }) : requestHttp('touch-layouts', { device, orientation, options }),
+		disconnectGuest: id => live ? live.request('disconnect-guest', { id }) : fetchImpl(`${baseUrl}/api/guests?id=${encodeURIComponent(id)}`, { method: 'DELETE' }).then(r => r.json()),
+		disconnectAllGuests: () => live ? live.request('disconnect-all-guests', undefined) : fetchImpl(`${baseUrl}/api/guests?all=1`, { method: 'DELETE' }).then(r => r.json()),
+		ipLookup: ip => live ? live.request('ip-lookup', { ip }) : fetchImpl(`${baseUrl}/api/ip-lookup?ip=${encodeURIComponent(ip)}`).then(r => r.json()),
+		p2pStatus: signal => request('p2p-status', undefined, signal),
+		rotateP2pRoom: signal => request('p2p-rotate', {}, signal),
 		enable: (state, signal) => request('enable', guard(state), signal),
 		stop: () => request('stop', {}),
 		suggestChat: (text, cursor, explicit = false) => request('suggest', { text, cursor, explicit }),

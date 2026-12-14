@@ -109,6 +109,7 @@ Useful commands:
 - `/enderwire reload` rereads configuration and restarts the gateway.
 - `/enderwire disconnect` stops the bridge listener and disconnects gateway instances.
 - `/enderwire guest enable|disable|password <password>|clear` manages guest access.
+- `/enderwire p2p enable|disable|status|rotate` manages optional WebRTC P2P remote access (off by default).
 - `/enderwire host local` restricts access to the computer.
 - `/enderwire host lan` allows LAN access.
 - `/enderwire port <port>` changes the gateway port.

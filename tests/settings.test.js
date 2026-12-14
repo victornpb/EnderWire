@@ -8,6 +8,7 @@ import WebSocket from 'ws';
 import { createGateway } from '../src/server/api/server.js';
 import { createSellPreferences } from '../src/server/api/sell-preferences.js';
 import { createAccessLog } from '../src/server/api/access-log.js';
+import { DEFAULT_P2P_WEB_URL } from '../src/server/shared/p2p.js';
 import { createRemote } from '../src/server/app/src/remote.js';
 import { fixture } from './fixture.js';
 
@@ -44,6 +45,9 @@ test('global settings persist across restarts, redact guestPassword from guests,
 		guestEnabled: true,
 		guestPassword: 'guest',
 		guestStreamEnabled: true,
+		p2pEnabled: false,
+		p2pRoomCode: '',
+		p2pWebUrl: DEFAULT_P2P_WEB_URL,
 		ipProtection: {
 			cooldownEnabled: true,
 			cooldownMaxAttempts: 3,
@@ -152,6 +156,9 @@ test('global settings persist across restarts, redact guestPassword from guests,
 		guestEnabled: false,
 		guestPassword: 'new-guest-pw',
 		guestStreamEnabled: false,
+		p2pEnabled: false,
+		p2pRoomCode: '',
+		p2pWebUrl: DEFAULT_P2P_WEB_URL,
 		ipProtection: {
 			cooldownEnabled: true,
 			cooldownMaxAttempts: 3,

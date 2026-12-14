@@ -1,0 +1,482 @@
+import { EventEmitter } from 'node:events';
+import { WebSocket } from 'ws';
+import { RTCPeerConnection } from 'werift';
+import {
+	DEFAULT_P2P_ICE_SERVERS,
+	DEFAULT_P2P_TRACKERS,
+	DEFAULT_P2P_WEB_URL,
+	buildP2pShareUrl,
+	createChannelDecoder,
+	createChannelEncoder,
+	decryptSignalPayload,
+	deriveRoomSecrets,
+	encryptSignalPayload,
+	normalizeP2pRoomCode,
+	normalizeP2pWebUrl,
+	randomPeerId
+} from '../shared/p2p.js';
+
+const MAX_P2P_PEERS = 8;
+const ICE_GATHER_TIMEOUT_MS = 2500;
+const HANDSHAKE_TIMEOUT_MS = 20_000;
+const MIN_ANNOUNCE_INTERVAL_MS = 20_000;
+const MAX_ANNOUNCE_INTERVAL_MS = 120_000;
+const DEFAULT_ANNOUNCE_INTERVAL_MS = 60_000;
+
+function extractRemoteIpFromSdp(sdp) {
+	if (typeof sdp !== 'string') return '';
+	// Prefer server-reflexive (srflx) public IP, fall back to host IP
+	const srflx = /a=candidate:\S+\s+\d+\s+udp\s+\d+\s+([0-9a-fA-F:.]+)\s+\d+\s+typ\s+srflx/i.exec(sdp);
+	if (srflx && srflx[1] && !srflx[1].endsWith('.local')) return srflx[1];
+	const host = /a=candidate:\S+\s+\d+\s+udp\s+\d+\s+([0-9a-fA-F:.]+)\s+\d+\s+typ\s+host/i.exec(sdp);
+	if (host && host[1] && !host[1].endsWith('.local')) return host[1];
+	return '';
+}
+
+async function gatherIceAfter(pc, action, timeoutMs = ICE_GATHER_TIMEOUT_MS, idleMs = 250) {
+	let done = false;
+	let idleTimer;
+	let timer;
+	let resolveGather;
+	const gathered = new Promise(resolve => { resolveGather = resolve; });
+	const finish = () => {
+		if (done) return;
+		done = true;
+		clearTimeout(timer);
+		clearTimeout(idleTimer);
+		resolveGather();
+	};
+	const prev = pc.onicegatheringstatechange;
+	pc.onicegatheringstatechange = event => {
+		try { prev?.(event); } catch { }
+		if (pc.iceGatheringState === 'complete') finish();
+	};
+	const prevCand = pc.onicecandidate;
+	pc.onicecandidate = event => {
+		try { prevCand?.(event); } catch { }
+		if (!event?.candidate) finish();
+		else {
+			clearTimeout(idleTimer);
+			idleTimer = setTimeout(finish, idleMs);
+		}
+	};
+	await action();
+	if (pc.iceGatheringState === 'complete') finish();
+	else timer = setTimeout(finish, timeoutMs);
+	await gathered;
+}
+
+function createDataChannelAdapter(dc) {
+	const emitter = new EventEmitter();
+	const encode = createChannelEncoder();
+	let closed = false;
+	const stateMap = { connecting: 0, open: 1, closing: 2, closed: 3 };
+	Object.defineProperties(emitter, {
+		readyState: {
+			enumerable: true,
+			get() {
+				if (closed) return 3;
+				return stateMap[dc.readyState] ?? 1;
+			}
+		},
+		bufferedAmount: {
+			enumerable: true,
+			get() {
+				return Number.isFinite(dc.bufferedAmount) ? dc.bufferedAmount : 0;
+			}
+		}
+	});
+	const adapter = Object.assign(emitter, {
+		isP2p: true,
+		send(data, options) {
+			if (closed || adapter.readyState !== 1) return;
+			const isBinary = Boolean(options?.binary) || (typeof data !== 'string' && !(data instanceof String));
+			const chunks = encode(data, isBinary);
+			for (const chunk of chunks) {
+				if (closed) break;
+				try { dc.send(Buffer.from(chunk)); }
+				catch { adapter.close(4500, 'Send failed'); break; }
+			}
+		},
+		ping() {},
+		close(code = 1000, reason = '') {
+			if (closed) return;
+			closed = true;
+			try {
+				if (dc.readyState === 'open') {
+					const notice = encode(JSON.stringify({ type: '__p2p_close', code, reason }), false);
+					for (const chunk of notice) dc.send(Buffer.from(chunk));
+				}
+			} catch { }
+			try { dc.close(); } catch { }
+			emitter.emit('close', code, reason);
+		},
+		terminate() {
+			if (closed) return;
+			closed = true;
+			try { dc.close(); } catch { }
+			emitter.emit('close', 1006, 'Terminated');
+		}
+	});
+	const decode = createChannelDecoder((payload, isBinary) => {
+		if (closed) return;
+		if (!isBinary && typeof payload === 'string') {
+			emitter.emit('message', Buffer.from(payload, 'utf8'), false);
+		} else {
+			emitter.emit('message', Buffer.from(payload), true);
+		}
+	});
+	dc.onmessage = event => {
+		if (closed) return;
+		try {
+			const data = event?.data ?? event;
+			if (typeof data === 'string') {
+				emitter.emit('message', Buffer.from(data, 'utf8'), false);
+			} else {
+				const bytes = data instanceof Uint8Array ? data : Buffer.isBuffer(data) ? data : new Uint8Array(data);
+				decode(bytes);
+			}
+		} catch {
+			adapter.close(4400, 'Invalid P2P frame');
+		}
+	};
+	dc.onclose = () => {
+		if (closed) return;
+		closed = true;
+		emitter.emit('close', 1000, '');
+	};
+	dc.onerror = error => {
+		emitter.emit('error', error);
+	};
+	return adapter;
+}
+
+export function createP2pHost({
+	attachClient,
+	trackers = DEFAULT_P2P_TRACKERS,
+	iceServers = DEFAULT_P2P_ICE_SERVERS,
+	WebSocketImpl = WebSocket,
+	RTCPeerConnectionImpl = RTCPeerConnection,
+	onReady = () => {},
+	onError = () => {}
+}) {
+	const trackerUrls = [...new Set((trackers || []).filter(url => typeof url === 'string' && /^wss?:\/\//.test(url)))];
+	const listeners = new Set();
+	const trackerStates = new Map();
+	const peers = new Map();
+	const seenOffers = new Map();
+	let enabled = false;
+	let roomCode = '';
+	let webUrl = DEFAULT_P2P_WEB_URL;
+	let secrets = null;
+	let peerId = '';
+	let generation = 0;
+	let lastError = '';
+	let announcedReady = false;
+
+	function connectedTrackerCount() {
+		let count = 0;
+		for (const item of trackerStates.values()) {
+			if (item.connected) count++;
+		}
+		return count;
+	}
+
+	function snapshot() {
+		const connected = connectedTrackerCount();
+		let state = 'disabled';
+		if (enabled) {
+			if (connected > 0) state = 'ready';
+			else if (trackerUrls.length > 0) state = 'connecting';
+			else state = 'error';
+		}
+		return {
+			enabled,
+			state,
+			roomCode,
+			webUrl,
+			shareUrl: enabled && roomCode ? buildP2pShareUrl(webUrl, roomCode) : '',
+			trackersConnected: connected,
+			trackersTotal: trackerUrls.length,
+			peers: peers.size,
+			lastError
+		};
+	}
+
+	function notify() {
+		const value = snapshot();
+		if (enabled && value.state === 'ready' && !announcedReady) {
+			announcedReady = true;
+			try { onReady(value); } catch { }
+		}
+		for (const listener of [...listeners]) {
+			try { listener(value); } catch { }
+		}
+	}
+
+	function pruneSeenOffers() {
+		const now = Date.now();
+		for (const [key, expires] of seenOffers) {
+			if (expires <= now) seenOffers.delete(key);
+		}
+		if (seenOffers.size > 200) seenOffers.clear();
+	}
+
+	async function handleOffer(trackerState, message, runGeneration) {
+		if (!enabled || runGeneration !== generation || !secrets) return;
+		if (!message.offer || typeof message.offer.sdp !== 'string' || typeof message.offer_id !== 'string' || typeof message.peer_id !== 'string') return;
+		if (message.peer_id === peerId) return;
+		pruneSeenOffers();
+		const offerKey = `${message.peer_id}:${message.offer_id}`;
+		if (seenOffers.has(offerKey)) return;
+		seenOffers.set(offerKey, Date.now() + 60_000);
+		if (peers.size >= MAX_P2P_PEERS) return;
+
+		let remoteSdp;
+		try {
+			remoteSdp = await decryptSignalPayload(secrets.aesKey, message.offer.sdp);
+		} catch {
+			return;
+		}
+
+		const remoteIp = extractRemoteIpFromSdp(remoteSdp) || 'p2p';
+		const pc = new RTCPeerConnectionImpl({ iceServers: [...iceServers] });
+		const entry = {
+			id: offerKey,
+			pc,
+			remoteIp,
+			channels: new Set(),
+			handshakeTimer: null,
+			closed: false
+		};
+		peers.set(offerKey, entry);
+
+		function cleanupPeer() {
+			if (entry.closed) return;
+			entry.closed = true;
+			clearTimeout(entry.handshakeTimer);
+			for (const adapter of entry.channels) {
+				try { adapter.terminate(); } catch { }
+			}
+			entry.channels.clear();
+			try { pc.close(); } catch { }
+			if (peers.delete(offerKey)) notify();
+		}
+
+		entry.handshakeTimer = setTimeout(() => {
+			if (entry.channels.size === 0) cleanupPeer();
+		}, HANDSHAKE_TIMEOUT_MS);
+
+		pc.onconnectionstatechange = () => {
+			const state = pc.connectionState;
+			if (state === 'failed' || state === 'closed' || state === 'disconnected') cleanupPeer();
+		};
+
+		pc.ondatachannel = event => {
+			if (entry.closed || !enabled || runGeneration !== generation) return;
+			const dc = event.channel;
+			const label = dc?.label;
+			if (label !== 'control' && label !== 'screenshots') {
+				try { dc.close(); } catch { }
+				return;
+			}
+			clearTimeout(entry.handshakeTimer);
+			const path = label === 'control' ? '/api/control' : '/api/screenshots';
+			const adapter = createDataChannelAdapter(dc);
+			entry.channels.add(adapter);
+			adapter.on('close', () => {
+				entry.channels.delete(adapter);
+				if (label === 'control') cleanupPeer();
+			});
+			attachClient(adapter, {
+				path,
+				ip: remoteIp,
+				userAgent: 'P2P WebRTC',
+				sessionIdValue: '',
+				isP2p: true
+			});
+			notify();
+		};
+
+		try {
+			await pc.setRemoteDescription({ type: 'offer', sdp: remoteSdp });
+			const answer = await pc.createAnswer();
+			await gatherIceAfter(pc, () => pc.setLocalDescription(answer));
+			if (entry.closed || !enabled || runGeneration !== generation) {
+				cleanupPeer();
+				return;
+			}
+			const localSdp = pc.localDescription?.sdp || answer.sdp;
+			const encryptedAnswer = await encryptSignalPayload(secrets.aesKey, localSdp);
+			if (trackerState.ws && trackerState.ws.readyState === WebSocketImpl.OPEN) {
+				trackerState.ws.send(JSON.stringify({
+					action: 'announce',
+					info_hash: secrets.infoHash,
+					peer_id: peerId,
+					to_peer_id: message.peer_id,
+					offer_id: message.offer_id,
+					answer: { type: 'answer', sdp: encryptedAnswer }
+				}));
+			}
+		} catch (error) {
+			cleanupPeer();
+			lastError = error?.message || 'WebRTC answer failed';
+			onError(lastError);
+		}
+	}
+
+	function connectTracker(url, runGeneration) {
+		if (!enabled || runGeneration !== generation || !secrets) return;
+		const state = trackerStates.get(url) || { url, ws: null, connected: false, backoffMs: 2000, reconnectTimer: null, announceTimer: null };
+		trackerStates.set(url, state);
+		clearTimeout(state.reconnectTimer);
+		clearTimeout(state.announceTimer);
+
+		function sendAnnounce() {
+			if (!enabled || runGeneration !== generation || !secrets) return;
+			if (!state.ws || state.ws.readyState !== WebSocketImpl.OPEN) return;
+			try {
+				state.ws.send(JSON.stringify({
+					action: 'announce',
+					info_hash: secrets.infoHash,
+					peer_id: peerId,
+					numwant: 0,
+					uploaded: 0,
+					downloaded: 0,
+					left: 1
+				}));
+			} catch { }
+		}
+
+		let ws;
+		try {
+			ws = new WebSocketImpl(url);
+		} catch (error) {
+			lastError = error?.message || `Could not connect to ${url}`;
+			scheduleReconnect();
+			return;
+		}
+		state.ws = ws;
+
+		function scheduleReconnect() {
+			clearTimeout(state.announceTimer);
+			if (!enabled || runGeneration !== generation) return;
+			const wait = state.backoffMs;
+			state.backoffMs = Math.min(state.backoffMs * 2, 30_000);
+			state.reconnectTimer = setTimeout(() => connectTracker(url, runGeneration), wait);
+		}
+
+		ws.on('open', () => {
+			if (!enabled || runGeneration !== generation) { try { ws.close(); } catch { } return; }
+			state.connected = true;
+			state.backoffMs = 2000;
+			lastError = '';
+			sendAnnounce();
+			clearTimeout(state.announceTimer);
+			state.announceTimer = setTimeout(function tick() {
+				sendAnnounce();
+				if (enabled && runGeneration === generation && state.connected) {
+					state.announceTimer = setTimeout(tick, DEFAULT_ANNOUNCE_INTERVAL_MS);
+				}
+			}, DEFAULT_ANNOUNCE_INTERVAL_MS);
+			notify();
+		});
+
+		ws.on('message', raw => {
+			if (!enabled || runGeneration !== generation) return;
+			let message;
+			try { message = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8')); }
+			catch { return; }
+			if (!message || typeof message !== 'object') return;
+			if (Number.isFinite(message.interval) && message.interval > 0) {
+				const nextMs = Math.max(MIN_ANNOUNCE_INTERVAL_MS, Math.min(MAX_ANNOUNCE_INTERVAL_MS, message.interval * 1000));
+				clearTimeout(state.announceTimer);
+				state.announceTimer = setTimeout(() => sendAnnounce(), nextMs);
+			}
+			if (message.offer && message.offer_id && message.peer_id) {
+				void handleOffer(state, message, runGeneration);
+			}
+		});
+
+		ws.on('error', error => {
+			if (!enabled || runGeneration !== generation) return;
+			if (connectedTrackerCount() === 0) lastError = error?.message || `Tracker error (${url})`;
+		});
+
+		ws.on('close', () => {
+			const wasConnected = state.connected;
+			state.connected = false;
+			state.ws = null;
+			clearTimeout(state.announceTimer);
+			if (wasConnected) notify();
+			scheduleReconnect();
+		});
+	}
+
+	function teardownTrackersAndPeers() {
+		for (const state of trackerStates.values()) {
+			clearTimeout(state.reconnectTimer);
+			clearTimeout(state.announceTimer);
+			state.connected = false;
+			try { state.ws?.terminate?.(); } catch { try { state.ws?.close?.(); } catch { } }
+			state.ws = null;
+		}
+		trackerStates.clear();
+		for (const entry of [...peers.values()]) {
+			entry.closed = true;
+			clearTimeout(entry.handshakeTimer);
+			for (const adapter of entry.channels) {
+				try { adapter.terminate(); } catch { }
+			}
+			entry.channels.clear();
+			try { entry.pc.close(); } catch { }
+		}
+		peers.clear();
+		seenOffers.clear();
+	}
+
+	async function start({ roomCode: nextRoomCode, webUrl: nextWebUrl } = {}) {
+		const normalizedCode = normalizeP2pRoomCode(nextRoomCode);
+		if (!normalizedCode) throw new Error('Invalid P2P room code.');
+		const normalizedUrl = normalizeP2pWebUrl(nextWebUrl);
+		if (enabled && roomCode === normalizedCode) {
+			if (webUrl !== normalizedUrl) {
+				webUrl = normalizedUrl;
+				notify();
+			}
+			return snapshot();
+		}
+		generation++;
+		const runGeneration = generation;
+		teardownTrackersAndPeers();
+		enabled = true;
+		roomCode = normalizedCode;
+		webUrl = normalizedUrl;
+		lastError = '';
+		announcedReady = false;
+		peerId = randomPeerId('-EWHST1-');
+		secrets = await deriveRoomSecrets(normalizedCode);
+		if (runGeneration !== generation) return snapshot();
+		notify();
+		for (const url of trackerUrls) connectTracker(url, runGeneration);
+		return snapshot();
+	}
+
+	function stop() {
+		generation++;
+		enabled = false;
+		secrets = null;
+		lastError = '';
+		announcedReady = false;
+		teardownTrackersAndPeers();
+		notify();
+	}
+
+	function subscribe(listener) {
+		listeners.add(listener);
+		listener(snapshot());
+		return () => listeners.delete(listener);
+	}
+
+	return { start, stop, snapshot, subscribe };
+}

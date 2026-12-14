@@ -405,7 +405,8 @@ const props = defineProps({
 	yourIp: { type: String, default: '' },
 	yourConnId: { type: String, default: '' },
 	historySearch: { type: String, default: '' },
-	saving: Boolean
+	saving: Boolean,
+	lookupIp: { type: Function, default: null }
 });
 const emit = defineEmits(['update', 'disconnect-guest', 'disconnect-all-guests', 'block-ip', 'unblock-ip', 'load-more', 'update:history-search', 'filter-history-ip']);
 
@@ -594,6 +595,7 @@ function formatLookupLocation(data) {
 }
 async function fetchIpLookup(ip) {
 	try {
+		if (props.lookupIp) return await props.lookupIp(ip);
 		const res = await fetch('/api/ip-lookup?ip=' + encodeURIComponent(ip));
 		const body = await res.json();
 		if (!res.ok) throw new Error(body.error || `Lookup failed (${res.status})`);

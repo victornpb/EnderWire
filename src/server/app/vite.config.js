@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const pkg = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));
 export default defineConfig({
+	base: process.env.VITE_BASE || '/',
 	root: fileURLToPath(new URL('.', import.meta.url)),
 	plugins: [vue()],
 	define: {

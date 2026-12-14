@@ -41,7 +41,7 @@ test('refresh restores the browser session and Lock clears it', async ({ page, c
 	await expect(menu).toBeVisible();
 	await expect(page.getByLabel('Password', { exact: true })).not.toBeVisible();
 	await menu.click();
-	await page.getByRole('button', { name: 'Lock', exact: true }).click();
+	await page.getByRole('button', { name: 'Log out', exact: true }).click();
 	await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
 	await page.reload();
 	await expect(page.getByLabel('Password', { exact: true })).toBeVisible();

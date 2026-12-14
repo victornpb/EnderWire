@@ -129,6 +129,8 @@
 						<span v-else-if="ui.state.paused || ui.state.worldPaused" class="menu-status paused-text"><span class="status-dot paused-dot" aria-hidden="true"></span>Game Paused</span>
 						<span v-else class="menu-status"><span class="status-dot running-dot" aria-hidden="true"></span>Game running</span>
 						<span v-if="ui.state.connected && !ui.offline && !ui.state.enabled" class="menu-status warn-text">Controls disabled</span>
+						<button v-if="!ui.guest" class="menu-status menu-status-link" type="button" :title="connectionIndicatorTitle" @click="openConnections"><UiIcon name="users" /><span>{{ connectionIndicatorLabel }}</span></button>
+						<span v-else class="menu-status menu-status-connections"><UiIcon name="users" /><span>{{ connectionIndicatorLabel }}</span></span>
 					</div>
 				</div>
 				<div v-if="!ui.guest" class="menu-section menu-items">
@@ -154,6 +156,16 @@
 					</button>
 				</div>
 				<div class="menu-section menu-items">
+					<button class="menu-item" type="button" aria-label="Toggle chat panel" :aria-pressed="dockExpanded || ui.tab === 'chat'" @click="toggleChat" data-local-keys>
+						<UiIcon name="chat" />
+						<span class="menu-item-label">Chat panel</span>
+						<span class="menu-switch" aria-hidden="true"></span>
+					</button>
+					<button v-if="ui.state.protocolVersion >= 6 && canWatchStream" class="menu-item pip-trigger" type="button" aria-label="Picture-in-picture" :aria-pressed="ui.pip" @click="togglePip" data-local-keys>
+						<UiIcon name="pip" />
+						<span class="menu-item-label">Picture-in-picture</span>
+						<span class="menu-switch" aria-hidden="true"></span>
+					</button>
 					<button v-if="!ui.guest && ui.state.player && ui.state.protocolVersion >= 7" class="menu-item" type="button" aria-label="Toggle hotbar" :aria-pressed="!ui.dock.hudCollapsed" @click="editDock('hudCollapsed', !ui.dock.hudCollapsed)" data-local-keys>
 						<span class="hotbar-icon menu-hotbar-icon">
 							<img v-if="activeHotbarItem?.count && icons[activeHotbarItem.iconKey]" :src="icons[activeHotbarItem.iconKey]" alt="">
@@ -168,27 +180,21 @@
 						<span class="menu-item-label">Player status</span>
 						<span class="menu-item-state menu-state-cap">{{ ui.dock.statusMode }}</span>
 					</button>
-					<button class="menu-item" type="button" aria-label="Toggle chat panel" :aria-pressed="dockExpanded || ui.tab === 'chat'" @click="toggleChat" data-local-keys>
-						<UiIcon name="chat" />
-						<span class="menu-item-label">Chat panel</span>
-						<span class="menu-item-state">{{ dockExpanded || ui.tab === 'chat' ? 'On' : 'Off' }}</span>
-					</button>
-					<button v-if="ui.state.protocolVersion >= 6 && canWatchStream" class="menu-item pip-trigger" type="button" aria-label="Picture-in-picture" :aria-pressed="ui.pip" @click="togglePip" data-local-keys>
-						<UiIcon name="pip" />
-						<span class="menu-item-label">Picture-in-picture</span>
-						<span class="menu-item-state">{{ ui.pip ? 'On' : 'Off' }}</span>
-					</button>
 				</div>
 				<div class="menu-section menu-items">
-					<button v-if="!ui.guest" class="menu-item" type="button" @click="openGuests">
-						<UiIcon name="users" />
-						<span class="menu-item-label">Guests</span>
-						<span v-if="activeGuestCount" class="menu-item-state">{{ activeGuestCount }} online</span>
+					<button class="menu-item" type="button" :aria-current="ui.tab === 'control-panel' ? 'page' : undefined" @click="openControlPanelFromMenu()">
+						<UiIcon name="settings" />
+						<span class="menu-item-label">Control panel</span>
 					</button>
-					<button class="menu-item danger-item" type="button" @click="disconnect">
-						<UiIcon name="lock" />
-						<span class="menu-item-label">Lock</span>
+					<button class="menu-item danger-item" type="button" :title="'Log out of ' + appName" @click="disconnect">
+						<UiIcon name="logout" />
+						<span class="menu-item-label">Log out</span>
 					</button>
+				</div>
+				<div class="menu-section menu-footer">
+					<span>{{ appName }} v{{ appVersion }}</span>
+					<span class="menu-footer-sep" aria-hidden="true">&middot;</span>
+					<span>Made by Victor</span>
 				</div>
 			</div>
 			<div v-show="compactControl" id="mobile-game-settings"></div>
@@ -1814,6 +1820,11 @@ const activeCpSection = computed(() => cpNavItems.value.some(item => item.id ===
 function openControlPanel(section = 'general') {
 	changeTab('control-panel', { cpSection: section });
 }
+function openControlPanelFromMenu(section = 'general') {
+	closePopover('more-menu');
+	closePopover('app-menu');
+	openControlPanel(section);
+}
 function filterHistoryIp(ip) {
 	ui.cpHistorySearch = ip || '';
 	openControlPanel('security');
@@ -2455,6 +2466,9 @@ img { image-rendering: pixelated; }
 .menu-badge { font-size: 10px; color: var(--muted); padding: 1px 5px; border: 1px solid var(--line); border-radius: var(--radius-sm); white-space: nowrap; }
 .menu-statuses { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--status-size); color: var(--muted); }
 .menu-status { display: inline-flex; align-items: center; gap: 6px; }
+.menu-status :deep(svg) { width: 12px; height: 12px; flex: none; }
+.menu-status-link { padding: 1px 6px; margin-left: -6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.menu-status-link:hover { background: var(--market-hover); color: var(--white); }
 .menu-status.paused-text { color: var(--accent); font-weight: bold; }
 .menu-status.warn-text { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); padding: 1px 6px; border-radius: var(--radius-sm); }
 .menu-items { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
@@ -2473,6 +2487,10 @@ img { image-rendering: pixelated; }
 .menu-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-item-state { font-size: var(--status-size); color: var(--muted); padding: 1px 6px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--input) 70%, transparent); }
 .menu-item[aria-pressed='true'] .menu-item-state { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.menu-switch { position: relative; flex: none; width: 28px; height: 16px; border: 1px solid color-mix(in srgb, var(--line) 90%, transparent); border-radius: 2px; background: #101010; transition: background .15s ease, border-color .15s ease; }
+.menu-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 1px; background: var(--muted); transition: transform .15s ease, background .15s ease; }
+.menu-item[aria-pressed='true'] .menu-switch { background: color-mix(in srgb, var(--accent) 18%, #181818); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.menu-item[aria-pressed='true'] .menu-switch::after { transform: translateX(12px); background: var(--accent); }
 .menu-item.positive-item { color: var(--online); }
 .menu-item.positive-item :deep(svg) { color: var(--online); }
 .menu-item.positive-item:hover:not(:disabled) { color: #e2ffe4; background: color-mix(in srgb, var(--resume-bg) 40%, transparent); }
@@ -2480,6 +2498,8 @@ img { image-rendering: pixelated; }
 .menu-item.danger-item :deep(svg) { color: var(--error); }
 .menu-item.danger-item:hover:not(:disabled) { color: #ffd9d9; background: color-mix(in srgb, var(--danger) 25%, transparent); }
 .menu-item.danger-item:hover:not(:disabled) :deep(svg) { color: #ffd9d9; }
+.menu-footer { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; font-size: 10px; letter-spacing: .01em; color: color-mix(in srgb, var(--muted) 78%, transparent); background: color-mix(in srgb, var(--input) 40%, transparent); }
+.menu-footer-sep { opacity: .45; }
 .control-panel {
 	display: flex;
 	flex-direction: column;

@@ -220,7 +220,7 @@
 									</template>
 									<template v-else>
 										<button type="button" class="sell-btn sell-btn-sm sell-btn-ghost directive-delete" :aria-label="'Delete ' + item.selection.name" :disabled="!canEditDirective(item) || editor.open" @click="panel.deleteDirectiveId = item.id">Delete</button>
-										<button type="button" class="sell-btn sell-btn-sm" :aria-label="'Edit ' + item.selection.name" :disabled="!canEditDirective(item)" @click="openEditor(item)">Edit</button>
+										<button type="button" class="sell-btn sell-btn-sm sell-btn-ghost" :aria-label="'Edit ' + item.selection.name" :disabled="!canEditDirective(item)" @click="openEditor(item)">Edit</button>
 										<label class="directive-switch" :title="overCapacity ? 'Free auction slots before enabling this directive.' : undefined"><span v-if="item.enabled">Enabled</span><span v-else>Disabled</span><input class="sell-toggle" type="checkbox" role="switch" :aria-label="'Enable ' + item.selection.name" :checked="item.enabled" :disabled="run.starting || (run.refreshingAuction && !run.running) || editor.open || overCapacity" @change="toggle(item, $event)"></label>
 									</template>
 								</footer>

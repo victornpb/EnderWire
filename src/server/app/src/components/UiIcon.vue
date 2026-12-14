@@ -41,6 +41,7 @@
 		<template v-else-if="name === 'pip-float'"><path d="M14 4h6v6M11 13l9-9M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" /></template>
 		<template v-else-if="name === 'refresh'"><path d="M20 4v5h-5M4 20v-5h5M4.8 9a7.5 7.5 0 0 1 12.4-4l2.8 4M4 15l2.8 4a7.5 7.5 0 0 0 12.4-4" /></template>
 		<template v-else-if="name === 'skip'"><path d="M5 5l10 7-10 7V5Z" fill="currentColor" stroke="none" /><path d="M18 5v14" /></template>
+		<template v-else-if="name === 'logout'"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></template>
 		<template v-else-if="name === 'expand'"><path d="m6 10 6 6 6-6" /></template>
 		<template v-else-if="name === 'effects'"><path d="M9 2h6M10 2v6L5 17a3 3 0 0 0 3 4h8a3 3 0 0 0 3-4l-5-9V2M8 14h8" /></template>
 		<template v-else-if="name === 'world'"><circle cx="12" cy="12" r="8" /><path d="M12 1v6M12 17v6M1 12h6M17 12h6" /></template>

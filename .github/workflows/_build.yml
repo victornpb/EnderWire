@@ -1,4 +1,4 @@
-name: Build release artifacts
+name: "(Re)Build release artifacts"
 
 on:
   release:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    name: Build release artifacts
+    name: "(Re)Build release artifacts"
     runs-on: ubuntu-24.04
 
     steps:

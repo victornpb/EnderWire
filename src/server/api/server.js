@@ -104,7 +104,29 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 	const sell = createSellService({ bridge, preferences: sellPreferences, channel: streams.channel });
 	const orders = createSellService({ bridge, preferences: orderPreferences, channel: streams.channel, mode: 'collect' });
 	const auctionHistory = createAuctionHistory(auctionHistoryPreferences);
+	function normalizeTouchOptionEntry(entry) {
+		if (!entry || typeof entry !== 'object') return null;
+		const out = {};
+		if (Number.isFinite(entry.transparency) && entry.transparency >= 0 && entry.transparency <= 85) out.transparency = Math.round(entry.transparency / 5) * 5;
+		if (Number.isFinite(entry.margin) && entry.margin >= 0 && entry.margin <= 30) out.margin = Math.round(entry.margin);
+		return Object.keys(out).length ? out : null;
+	}
+	function normalizeTouchOptions(raw) {
+		if (!raw || typeof raw !== 'object') return null;
+		const normalized = {
+			desktop: {
+				portrait: normalizeTouchOptionEntry(raw?.desktop?.portrait),
+				landscape: normalizeTouchOptionEntry(raw?.desktop?.landscape)
+			},
+			mobile: {
+				portrait: normalizeTouchOptionEntry(raw?.mobile?.portrait),
+				landscape: normalizeTouchOptionEntry(raw?.mobile?.landscape)
+			}
+		};
+		return Object.values(normalized).some(group => group.portrait || group.landscape) ? normalized : null;
+	}
 	function normalizeTouchLayouts(raw) {
+		const options = normalizeTouchOptions(raw?.options);
 		return {
 			desktop: {
 				portrait: raw?.desktop?.portrait ?? null,
@@ -113,7 +135,8 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 			mobile: {
 				portrait: raw?.mobile?.portrait ?? raw?.portrait ?? null,
 				landscape: raw?.mobile?.landscape ?? raw?.landscape ?? null
-			}
+			},
+			...(options ? { options } : {})
 		};
 	}
 	let touchLayouts = normalizeTouchLayouts(touchLayoutPreferences?.read());
@@ -280,50 +303,68 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 		}
 		if (method === 'touch-layouts') return { status: 200, body: touchLayouts };
 		if (method === 'save-touch-layout') {
-			const { device = 'mobile', orientation, layout } = body;
+			const { device = 'mobile', orientation, layout, options } = body;
 			if (device !== 'desktop' && device !== 'mobile') return { status: 400, body: { error: 'Invalid touch layout device.' } };
 			if (orientation !== 'portrait' && orientation !== 'landscape') return { status: 400, body: { error: 'Invalid touch layout orientation.' } };
-			let nextLayout = null;
-			if (layout !== null) {
-				nextLayout = {};
-				const requiredIds = ['stick', 'jump', 'sneak', 'sprint', 'attack', 'use'];
-				const optionalIds = ['keyboard'];
-				for (const id of [...requiredIds, ...optionalIds]) {
-					const item = layout?.[id];
-					if (item == null && optionalIds.includes(id)) continue;
-					if (item?.unit === 'ratio') {
-						if (![item.x, item.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)
-							|| ![item.width, item.height].every(value => Number.isFinite(value) && value > 0 && value <= 1)
-							|| item.x + item.width > 1.0001 || item.y + item.height > 1.0001) {
+			const hasLayout = Object.hasOwn(body, 'layout');
+			const hasOptions = Object.hasOwn(body, 'options');
+			let nextLayout = touchLayouts[device][orientation];
+			if (hasLayout) {
+				nextLayout = null;
+				if (layout !== null) {
+					nextLayout = {};
+					const requiredIds = ['stick', 'jump', 'sneak', 'sprint', 'attack', 'use'];
+					const optionalIds = ['keyboard'];
+					for (const id of [...requiredIds, ...optionalIds]) {
+						const item = layout?.[id];
+						if (item == null && optionalIds.includes(id)) continue;
+						if (item?.unit === 'ratio') {
+							if (![item.x, item.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+								|| ![item.width, item.height].every(value => Number.isFinite(value) && value > 0 && value <= 1)
+								|| item.x + item.width > 1.0001 || item.y + item.height > 1.0001) {
+								return { status: 400, body: { error: 'Invalid touch control position or size.' } };
+							}
+							nextLayout[id] = { x: item.x, y: item.y, width: item.width, height: item.height, unit: 'ratio' };
+							continue;
+						}
+						if (!item || ![item.x, item.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+							|| ![item.width, item.height].every(value => Number.isFinite(value) && value >= 1 && value <= 8192)
+							|| (id === 'stick' && item.width !== item.height)) {
 							return { status: 400, body: { error: 'Invalid touch control position or size.' } };
 						}
-						nextLayout[id] = { x: item.x, y: item.y, width: item.width, height: item.height, unit: 'ratio' };
-						continue;
-					}
-					if (!item || ![item.x, item.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)
-						|| ![item.width, item.height].every(value => Number.isFinite(value) && value >= 1 && value <= 8192)
-						|| (id === 'stick' && item.width !== item.height)) {
-						return { status: 400, body: { error: 'Invalid touch control position or size.' } };
-					}
-					const normalized = { x: item.x, y: item.y, width: item.width, height: item.height };
-					if (item.unit === 'grid') {
-						if (!['left', 'right'].includes(item.anchorX) || !['top', 'bottom'].includes(item.anchorY)
-							|| ![item.offsetX, item.offsetY].every(value => Number.isFinite(value) && value >= 0 && value <= 1000)) {
-							return { status: 400, body: { error: 'Invalid touch control grid anchor.' } };
+						const normalized = { x: item.x, y: item.y, width: item.width, height: item.height };
+						if (item.unit === 'grid') {
+							if (!['left', 'right'].includes(item.anchorX) || !['top', 'bottom'].includes(item.anchorY)
+								|| ![item.offsetX, item.offsetY].every(value => Number.isFinite(value) && value >= 0 && value <= 1000)) {
+								return { status: 400, body: { error: 'Invalid touch control grid anchor.' } };
+							}
+							normalized.unit = 'grid';
+							normalized.anchorX = item.anchorX;
+							normalized.offsetX = item.offsetX;
+							normalized.anchorY = item.anchorY;
+							normalized.offsetY = item.offsetY;
 						}
-						normalized.unit = 'grid';
-						normalized.anchorX = item.anchorX;
-						normalized.offsetX = item.offsetX;
-						normalized.anchorY = item.anchorY;
-						normalized.offsetY = item.offsetY;
+						nextLayout[id] = normalized;
 					}
-					nextLayout[id] = normalized;
 				}
 			}
+			let nextOptions = touchLayouts.options ? structuredClone(touchLayouts.options) : null;
+			if (hasOptions) {
+				if (options !== null) {
+					if (typeof options !== 'object' || Array.isArray(options)) return { status: 400, body: { error: 'Invalid touch layout options.' } };
+					if (options.transparency !== undefined && (!Number.isFinite(options.transparency) || options.transparency < 0 || options.transparency > 85)) return { status: 400, body: { error: 'Invalid touch transparency.' } };
+					if (options.margin !== undefined && (!Number.isFinite(options.margin) || options.margin < 0 || options.margin > 30)) return { status: 400, body: { error: 'Invalid touch side margin.' } };
+				}
+				const base = nextOptions || { desktop: { portrait: null, landscape: null }, mobile: { portrait: null, landscape: null } };
+				base[device][orientation] = options === null ? null : normalizeTouchOptionEntry({ ...base[device][orientation], ...options });
+				nextOptions = normalizeTouchOptions(base);
+			}
 			const next = {
-				...touchLayouts,
-				[device]: { ...touchLayouts[device], [orientation]: nextLayout }
+				desktop: { ...touchLayouts.desktop },
+				mobile: { ...touchLayouts.mobile },
+				...(nextOptions ? { options: nextOptions } : {})
 			};
+			if (hasLayout) next[device] = { ...next[device], [orientation]: nextLayout };
 			try { touchLayoutPreferences?.save(next); }
 			catch { return { status: 500, body: { error: 'Could not save the touch layout on the server.' } }; }
 			touchLayouts = next;
@@ -367,6 +408,14 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 		if (method === 'sell-refresh') return { status: 200, body: sell.refreshAuction(body) };
 		if (method === 'sell-skip-cooldown') return { status: 200, body: sell.skipCooldown(body) };
 		if (method === 'sell-toggle') return { status: 200, body: sell.toggle(body) };
+		if (method === 'suggest') {
+			const text = typeof body?.text === 'string' ? body.text : '';
+			if (text.length > 256) return { status: 400, body: { error: 'text must be at most 256 characters.' } };
+			const cursor = Number.isInteger(body?.cursor) ? Math.max(0, Math.min(text.length, body.cursor)) : text.length;
+			const response = await bridge('/suggest', 'POST', { text, cursor, explicit: Boolean(body?.explicit) });
+			if (response.status >= 400) return { status: 200, body: { start: cursor, end: cursor, items: [] } };
+			return response;
+		}
 		if (method === 'connect') {
 			if (!body || typeof body.address !== 'string' || body.address.length < 1 || body.address.length > 255 || /[\u0000-\u0020\u007f]/.test(body.address)) return { status: 400, body: { error: 'address must be a nonempty server address without whitespace or control characters.' } };
 			sell.cancel(); orders.cancel(); market.cancel();
@@ -570,6 +619,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
 				if (url.pathname === '/api/sell/refresh') endpoints['/api/sell/refresh'] = ['POST', 'sell-refresh'];
 				if (url.pathname === '/api/sell/skip-cooldown') endpoints['/api/sell/skip-cooldown'] = ['POST', 'sell-skip-cooldown'];
+				if (url.pathname === '/api/suggest') endpoints['/api/suggest'] = ['POST', 'suggest'];
 				if (url.pathname === '/api/sell/toggle') endpoints['/api/sell/toggle'] = ['POST', 'sell-toggle'];
 				if (url.pathname === '/api/orders' && request.method === 'POST') endpoints['/api/orders'] = ['POST', 'orders-collect'];
 				if (url.pathname === '/api/market' && request.method === 'POST') endpoints['/api/market'] = ['POST', 'market-start'];

@@ -6,9 +6,16 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.ParseResults;
+import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.suggestion.Suggestion;
+import com.mojang.brigadier.suggestion.Suggestions;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
@@ -22,6 +29,7 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.multiplayer.ClientSuggestionProvider;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
@@ -43,6 +51,9 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.nio.file.Files;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
@@ -561,6 +572,98 @@ public final class RemoteClient implements ClientModInitializer {
 		return data;
 	}
 
+	private JsonObject suggestChat(String text, int cursor, boolean explicit) {
+		var result = new JsonObject();
+		result.addProperty("start", cursor);
+		result.addProperty("end", cursor);
+		result.add("items", new JsonArray());
+		var future = new CompletableFuture<JsonObject>();
+		Minecraft.getInstance().execute(() -> {
+			try {
+				var client = Minecraft.getInstance();
+				var connection = client.getConnection();
+				if (connection == null) { future.complete(result); return; }
+				ClientSuggestionProvider provider = connection.getSuggestionsProvider();
+				if (text.startsWith("/")) {
+					StringReader reader = new StringReader(text);
+					reader.skip();
+					CommandDispatcher<ClientSuggestionProvider> serverDispatcher = connection.getCommands();
+					ParseResults<ClientSuggestionProvider> serverParse = serverDispatcher.parse(reader, provider);
+					CompletableFuture<Suggestions> serverFuture = serverDispatcher.getCompletionSuggestions(serverParse, cursor);
+
+					CompletableFuture<Suggestions> clientFuture = null;
+					CommandDispatcher<FabricClientCommandSource> clientDispatcher = ClientCommands.getActiveDispatcher();
+					if (clientDispatcher != null && provider instanceof FabricClientCommandSource clientSource) {
+						StringReader clientReader = new StringReader(text);
+						clientReader.skip();
+						ParseResults<FabricClientCommandSource> clientParse = clientDispatcher.parse(clientReader, clientSource);
+						clientFuture = clientDispatcher.getCompletionSuggestions(clientParse, cursor);
+					}
+
+					String usage = "";
+					var context = serverParse.getContext();
+					if (!context.getNodes().isEmpty()) {
+						var lastNode = context.getNodes().getLast().getNode();
+						var smartUsage = serverDispatcher.getSmartUsage(lastNode, provider);
+						if (!smartUsage.isEmpty()) usage = String.join(" | ", smartUsage.values().stream().limit(3).toList());
+					}
+					String finalUsage = usage;
+					CompletableFuture<Suggestions> finalClientFuture = clientFuture;
+					CompletableFuture<Suggestions> combined = finalClientFuture == null ? serverFuture : serverFuture.thenCombine(finalClientFuture, (a, b) ->
+						Suggestions.merge(text, List.of(a == null ? Suggestions.empty().join() : a, b == null ? Suggestions.empty().join() : b)));
+					combined.whenComplete((suggestions, error) -> {
+						var out = new JsonObject();
+						var items = new JsonArray();
+						int start = cursor;
+						int end = cursor;
+						if (suggestions != null && !suggestions.isEmpty()) {
+							start = suggestions.getRange().getStart();
+							end = suggestions.getRange().getEnd();
+							var seen = new java.util.LinkedHashSet<String>();
+							for (Suggestion suggestion : suggestions.getList()) {
+								if (!seen.add(suggestion.getText())) continue;
+								var entry = new JsonObject();
+								entry.addProperty("text", suggestion.getText());
+								if (suggestion.getTooltip() != null) entry.addProperty("tooltip", suggestion.getTooltip().getString());
+								items.add(entry);
+								if (items.size() >= 40) break;
+							}
+						}
+						out.addProperty("start", start);
+						out.addProperty("end", end);
+						out.add("items", items);
+						if (!finalUsage.isEmpty()) out.addProperty("usage", finalUsage);
+						future.complete(out);
+					});
+					return;
+				}
+				if (!explicit) { future.complete(result); return; }
+				int wordStart = cursor;
+				while (wordStart > 0 && !Character.isWhitespace(text.charAt(wordStart - 1))) wordStart--;
+				String prefix = text.substring(wordStart, cursor).toLowerCase(Locale.ROOT);
+				var items = new JsonArray();
+				var names = new ArrayList<>(provider.getOnlinePlayerNames());
+				names.sort(String.CASE_INSENSITIVE_ORDER);
+				for (String name : names) {
+					if (!prefix.isEmpty() && !name.toLowerCase(Locale.ROOT).startsWith(prefix)) continue;
+					var entry = new JsonObject();
+					entry.addProperty("text", name);
+					items.add(entry);
+					if (items.size() >= 40) break;
+				}
+				result.addProperty("start", wordStart);
+				result.addProperty("end", cursor);
+				result.add("items", items);
+				future.complete(result);
+			} catch (Exception error) {
+				logger.debug("Chat suggestion failed", error);
+				future.complete(result);
+			}
+		});
+		try { return future.get(450, TimeUnit.MILLISECONDS); }
+		catch (Exception error) { return result; }
+	}
+
 	private void handle(HttpExchange exchange) throws IOException {
 		try {
 			var authorization = exchange.getRequestHeaders().getFirst("Authorization");
@@ -594,6 +697,18 @@ public final class RemoteClient implements ClientModInitializer {
 				if (message.isBlank() || message.startsWith("/") || message.codePoints().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("Message must be nonempty, contain no commands, and contain no control characters");
 				Minecraft.getInstance().execute(() -> Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(Component.literal(message)));
 				reply(exchange, 202, success()); return;
+			}
+			if (path.equals("/suggest") && method.equals("POST")) {
+				byte[] bytes = exchange.getRequestBody().readNBytes(1025);
+				if (bytes.length > 1024) throw new IllegalArgumentException("Request is too large");
+				var request = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+				String text = request.has("text") && !request.get("text").isJsonNull() ? request.get("text").getAsString() : "";
+				if (text.length() > 256) throw new IllegalArgumentException("Text is too long");
+				int cursor = request.has("cursor") && request.get("cursor").isJsonPrimitive() ? request.get("cursor").getAsInt() : text.length();
+				cursor = Math.max(0, Math.min(text.length(), cursor));
+				boolean explicit = request.has("explicit") && request.get("explicit").isJsonPrimitive() && request.get("explicit").getAsBoolean();
+				reply(exchange, 200, suggestChat(text, cursor, explicit));
+				return;
 			}
 			if (path.equals("/connect") && method.equals("POST")) {
 				byte[] bytes = exchange.getRequestBody().readNBytes(257);

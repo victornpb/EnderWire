@@ -8,7 +8,7 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 	const subscribers = new Set();
 	async function request(path, body, signal) {
 		if (live) return live.request(path, body, signal);
-		const endpoint = path === 'block-ip' || path === 'blocked-ips' ? 'blocked-ips' : path === 'access-history' ? 'access/history' : path === 'save-settings' ? 'settings' : path === 'journal-history' ? 'journal/history' : path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-configure' ? 'sell/configure' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : path === 'sell-refresh' ? 'sell/refresh' : path === 'sell-skip-cooldown' ? 'sell/skip-cooldown' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
+		const endpoint = path === 'block-ip' || path === 'blocked-ips' ? 'blocked-ips' : path === 'access-history' ? 'access/history' : path === 'save-settings' ? 'settings' : path === 'journal-history' ? 'journal/history' : path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-configure' ? 'sell/configure' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : path === 'sell-refresh' ? 'sell/refresh' : path === 'sell-skip-cooldown' ? 'sell/skip-cooldown' : path === 'suggest' ? 'suggest' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
 		return requestHttp(endpoint, body, signal);
 	}
 	async function requestHttp(endpoint, body, signal) {
@@ -41,8 +41,10 @@ export function createRemote({ baseUrl = '', password, fetchImpl = globalThis.fe
 		state: async signal => live ? live.state() : request('state', undefined, signal),
 		touchLayouts: () => requestHttp('touch-layouts'),
 		saveTouchLayout: (device, orientation, layout) => requestHttp('touch-layouts', { device, orientation, layout }),
+		saveTouchLayoutOptions: (device, orientation, options) => requestHttp('touch-layouts', { device, orientation, options }),
 		enable: (state, signal) => request('enable', guard(state), signal),
 		stop: () => request('stop', {}),
+		suggestChat: (text, cursor, explicit = false) => request('suggest', { text, cursor, explicit }),
 		connectServer: (address, signal) => request('connect', { address }, signal),
 		disconnect: () => request('disconnect', {}),
 		startSell: (config, signal) => request('sell-start', { ...config, id: createRequestId() }, signal),

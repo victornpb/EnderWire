@@ -2,7 +2,16 @@ import { defaultSellRunLimit, validateSellRunLimit } from './sell-run-limit.js';
 
 export const defaultSellForm = Object.freeze({ price: '45k', tax: 2, basis: 'before', stackSize: 64, autoCollect: false, collectStackLimit: null });
 export const collectionSlotOptions = Object.freeze([1, 9, 18, 27, 36, 0]);
-export const defaultAuctionSlots = Object.freeze({ total: 6, borrow: false, inspect: false, hotbarMode: 'swap' });
+export const defaultAuctionSlots = Object.freeze({ total: 6, borrow: false, inspectOnStart: false, inspectOnRelist: false, inspectOnMismatch: false, hotbarMode: 'swap' });
+
+function resolveInspectSettings(settings) {
+	const legacy = typeof settings?.inspect === 'boolean' ? settings.inspect : undefined;
+	return {
+		inspectOnStart: settings?.inspectOnStart ?? legacy ?? defaultAuctionSlots.inspectOnStart,
+		inspectOnRelist: settings?.inspectOnRelist ?? legacy ?? defaultAuctionSlots.inspectOnRelist,
+		inspectOnMismatch: settings?.inspectOnMismatch ?? defaultAuctionSlots.inspectOnMismatch
+	};
+}
 
 export function resolveCollectStackLimit(collectStackLimit, slots) {
 	return collectStackLimit === null || collectStackLimit === undefined
@@ -16,7 +25,8 @@ export function defaultRelistThreshold(slots) {
 
 export function restoreSellConfig(directives, settings) {
 	const previous = directives.find(item => item.enabled && item.form.hotbarMode !== undefined) ?? directives[0];
-	const restoredSettings = { ...defaultAuctionSlots, hotbarMode: previous?.form.hotbarMode ?? defaultAuctionSlots.hotbarMode, ...settings };
+	const { inspect, ...rest } = settings ?? {};
+	const restoredSettings = { ...defaultAuctionSlots, hotbarMode: previous?.form.hotbarMode ?? defaultAuctionSlots.hotbarMode, ...rest, ...resolveInspectSettings(settings) };
 	if (settings?.runLimit) restoredSettings.runLimit = settings.runLimit;
 	return {
 		settings: restoredSettings,
@@ -26,9 +36,10 @@ export function restoreSellConfig(directives, settings) {
 
 export function validateAuctionSlots(settings) {
 	if (!Number.isInteger(settings?.total) || settings.total < 1 || settings.total > 100) throw new Error('Set total auction slots to a whole number from 1 to 100');
-	if (typeof settings.borrow !== 'boolean' || typeof settings.inspect !== 'boolean') throw new Error('Invalid auction slot settings');
+	const { inspectOnStart, inspectOnRelist, inspectOnMismatch } = resolveInspectSettings(settings);
+	if (typeof settings.borrow !== 'boolean' || typeof inspectOnStart !== 'boolean' || typeof inspectOnRelist !== 'boolean' || typeof inspectOnMismatch !== 'boolean') throw new Error('Invalid auction slot settings');
 	if (!['empty', 'swap'].includes(settings.hotbarMode)) throw new Error('Choose a hotbar mode');
-	return { total: settings.total, borrow: settings.borrow, inspect: settings.inspect, hotbarMode: settings.hotbarMode, runLimit: validateSellRunLimit(settings.runLimit ?? defaultSellRunLimit) };
+	return { total: settings.total, borrow: settings.borrow, inspectOnStart, inspectOnRelist, inspectOnMismatch, hotbarMode: settings.hotbarMode, runLimit: validateSellRunLimit(settings.runLimit ?? defaultSellRunLimit) };
 }
 
 export function parsePrice(text) {

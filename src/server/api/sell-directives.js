@@ -186,6 +186,8 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	let purchasesSinceScan = 0;
 	let payoutRefresh = false;
 	let payoutCooldown = false;
+	let mismatchRefresh = false;
+	let mismatchResynced = false;
 	let active = null;
 	let step = null;
 	const listingSteps = {
@@ -213,7 +215,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 		'inventory-open': ['stage-hotbar', 'listing-batch'],
 		'stage-hotbar': ['inventory-close', 'listing-batch'],
 		'inventory-close': ['listing-batch'],
-		'relist-delay': [settings.inspect ? 'inspect' : 'listing-batch']
+		'relist-delay': [settings.inspectOnRelist ? 'inspect' : 'listing-batch']
 	};
 	function advanceStep(item, kind) {
 		const directiveId = item?.id ?? null;
@@ -260,7 +262,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			ledger.cursor = entry.id;
 			const sale = auctionChat(entry);
 			if (sale?.type === 'auction-payout') {
-				payoutRefresh = true;
+				if (settings.inspectOnRelist || settings.inspectOnMismatch) payoutRefresh = true;
 				continue;
 			}
 			if (sale?.type !== 'purchase') continue;
@@ -275,18 +277,19 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			if (match) {
 				match.sold = true;
 				purchasesSinceScan++;
+				mismatchResynced = false;
 			}
-			else {
+			else if (settings.inspectOnRelist || settings.inspectOnMismatch) {
 				// A sale can refer to a listing absent from the local ledger.
 				payoutRefresh = true;
 			}
 			const owners = match
 				? directives.filter(item => sameAuctionItem(match, item.target))
-				: !candidates.length && (full || settings.inspect) ? directives.filter(item => item.target.name === sale.name) : [];
+				: !candidates.length && (full || settings.inspectOnRelist || settings.inspectOnStart) ? directives.filter(item => item.target.name === sale.name) : [];
 			const owner = owners.length === 1 ? owners[0] : null;
-			if (candidate || full || settings.inspect) {
+			if (candidate || full || settings.inspectOnRelist) {
 				full = false;
-				// Chat confirms the sale, but only Your Items confirms whether the slot is reusable.
+				// Chat confirms the sale; Your Items or local reconciliation frees the slot after the relist threshold.
 				refreshAfterPurchase = true;
 			}
 			if (owner) {
@@ -343,7 +346,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 					|| settings.borrow && ledger.listings.filter(listing => listing.sold && directives.some(owner =>
 						owner.phase === 'complete' && sameAuctionItem(listing, owner.target))).length >= relistThreshold(item)));
 			const cooldownDirective = relist || ((retryAt || payoutCooldown) && next?.remaining ? next : null);
-			if (cooldownDirective && !manualRefresh && !payoutRefresh && !recoverCarried && !skipRelistCooldown) {
+			if (cooldownDirective && !manualRefresh && !mismatchRefresh && !payoutRefresh && !recoverCarried && !skipRelistCooldown) {
 				if (step?.kind === 'wait-slot') finishStep('completed');
 				if (!retryAt) {
 					purchaseDelay = sellDelayMs(timing, 'purchase');
@@ -363,9 +366,10 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			// Reconcile sales from disabled directives without starting a relist cooldown for them.
 			const purchaseRefreshReady = relist || refreshAfterPurchase && ledger.listings.some(listing =>
 				listing.sold && directives.some(item => !item.enabled && sameAuctionItem(listing, item.target)));
-			if (!recoverCarried && (manualRefresh || payoutRefresh || purchaseRefreshReady || settings.inspect && (!scanned || (waitingForSlots && next?.remaining)))) {
+			if (!recoverCarried && (manualRefresh || mismatchRefresh || payoutRefresh || settings.inspectOnRelist && (purchaseRefreshReady || (waitingForSlots && next?.remaining)) || settings.inspectOnStart && !scanned)) {
 				const checkingPayout = payoutRefresh;
 				payoutRefresh = false;
+				mismatchRefresh = false;
 				advanceStep(next ?? pending[0], 'inspect');
 				progress('checking-auction');
 				const snapshot = await inspectAuction({ remote, timing, signal, paceContainer: () => paceAuction('container'), paceNavigation: () => paceAuction('navigation'), paceClose: () => paceAuction('close'), paceCommand: () => paceAuction('command') });
@@ -380,6 +384,16 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				refreshAfterPurchase = false;
 				finishStep();
 				progress('checking-auction', { refreshingAuction: false });
+				continue;
+			}
+			if (!recoverCarried && purchaseRefreshReady && !settings.inspectOnRelist) {
+				const removed = ledger.listings.filter(listing => listing.sold).length;
+				ledger.listings = ledger.listings.filter(listing => !listing.sold);
+				if (auctionEmpty !== null) auctionEmpty += removed;
+				purchasesSinceScan = 0;
+				refreshAfterPurchase = false;
+				full = false;
+				waitingForSlots = false;
 				continue;
 			}
 			if (!next) {
@@ -413,7 +427,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				remote, target: next.target, price: next.price, signal, timing, listingLimit: batchLimit, runLimit,
 				autoCollect: next.form.autoCollect, collectStackLimit: resolveCollectStackLimit(next.form.collectStackLimit, next.slots), hotbarMode: settings.hotbarMode,
 				recoverCarried, initialListed, initialCollected: next.collected, initialSlotsCollected: next.slotsCollected,
-				canList: () => next.enabled && canRefill && freeSlots() > 0 && !refreshRequested() && !payoutRefresh && !(recoverCarried && settings.inspect) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),
+				canList: () => next.enabled && canRefill && freeSlots() > 0 && !refreshRequested() && !mismatchRefresh && !payoutRefresh && !(recoverCarried && settings.inspectOnStart) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),
 				onListed(state, chatId) {
 					const { itemId, name, count, tooltip, iconKey } = next.target;
 					const buyerPrice = Math.min(1_000_000_000_000, Math.round(next.price * (1 + next.form.tax / 100)));
@@ -444,7 +458,16 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			if (!unfilledAllocation(next) || result.full) refilling.delete(next.id);
 			recoverCarried = false;
 			active = null;
-			if (result.full) { full = true; waitingForSlots = true; }
+			if (result.listed > initialListed) mismatchResynced = false;
+			if (result.full) {
+				if (settings.inspectOnMismatch && !mismatchResynced) {
+					mismatchRefresh = true;
+					mismatchResynced = true;
+				} else {
+					full = true;
+					waitingForSlots = true;
+				}
+			}
 		}
 	} finally {
 		unsubscribe();

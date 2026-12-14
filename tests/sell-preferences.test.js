@@ -80,6 +80,15 @@ test('old directive hotbar settings migrate to the global setting on restore', (
 		]
 	};
 	const status = createSellService({ preferences: { read: () => saved } }).snapshot();
-	assert.deepEqual(status.settings, { ...saved.settings, hotbarMode: 'empty' });
+	assert.deepEqual(status.settings, { total: 18, borrow: true, inspectOnStart: false, inspectOnRelist: false, inspectOnMismatch: false, hotbarMode: 'empty' });
 	assert.deepEqual(status.directives.map(item => item.form), [{ stackSize: 64 }, { stackSize: 1 }]);
+});
+
+test('legacy inspect setting migrates to inspectOnStart and inspectOnRelist on restore', () => {
+	const saved = {
+		settings: { total: 12, borrow: false, inspect: true, hotbarMode: 'swap' },
+		directives: [{ id: 'deepslate', enabled: true, form: { stackSize: 64 } }]
+	};
+	const status = createSellService({ preferences: { read: () => saved } }).snapshot();
+	assert.deepEqual(status.settings, { total: 12, borrow: false, inspectOnStart: true, inspectOnRelist: true, inspectOnMismatch: false, hotbarMode: 'swap' });
 });

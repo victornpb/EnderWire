@@ -42,6 +42,10 @@
 		<template v-else-if="name === 'refresh'"><path d="M20 4v5h-5M4 20v-5h5M4.8 9a7.5 7.5 0 0 1 12.4-4l2.8 4M4 15l2.8 4a7.5 7.5 0 0 0 12.4-4" /></template>
 		<template v-else-if="name === 'skip'"><path d="M5 5l10 7-10 7V5Z" fill="currentColor" stroke="none" /><path d="M18 5v14" /></template>
 		<template v-else-if="name === 'logout'"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></template>
+		<template v-else-if="name === 'disconnect'">
+			<path d="m19 5 3-3M2 22l3-3M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z" />
+			<path d="M7.5 13.5 10 11M10.5 16.5 13 14M12 6l6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z" />
+		</template>
 		<template v-else-if="name === 'expand'"><path d="m6 10 6 6 6-6" /></template>
 		<template v-else-if="name === 'effects'"><path d="M9 2h6M10 2v6L5 17a3 3 0 0 0 3 4h8a3 3 0 0 0 3-4l-5-9V2M8 14h8" /></template>
 		<template v-else-if="name === 'world'"><circle cx="12" cy="12" r="8" /><path d="M12 1v6M12 17v6M1 12h6M17 12h6" /></template>
@@ -49,16 +53,25 @@
 		<template v-else-if="name === 'inventory'"><rect x="3" y="4" width="18" height="17" rx="2" /><path d="M3 10h18M9 10v11M15 10v11M3 15h18M9 4V2h6v2" /></template>
 		<template v-else-if="name === 'chat'"><path d="M21 11a8 8 0 0 1-8 8H7l-5 3 2-6a8 8 0 1 1 17-5Z" /><path d="M7 9h10M7 13h6" /></template>
 		<template v-else-if="name === 'donutsmp'">
-			<circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3" />
-			<path d="m8 7 1 1m5-2 1 1m3 4-1 1m-1 5-1 1m-5-1-1 1m-3-6 1 1" />
+			<path d="M2.9 13.5A9.2 9.2 0 1 1 21.1 13.5C19.5 16.2 17.5 16.2 16 14.8C14.8 13.7 13.8 16.8 12 16.8C10.2 16.8 9.2 13.7 8 14.8C6.5 16.2 4.5 16.2 2.9 13.5ZM12 8.8a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0-6.4Z" fill="currentColor" fill-opacity=".22" fill-rule="evenodd" stroke="none" />
+			<circle cx="12" cy="12" r="9.2" />
+			<circle cx="12" cy="12" r="3.2" />
+			<path d="M2.9 13.5C4.5 16.2 6.5 16.2 8 14.8C9.2 13.7 10.2 16.8 12 16.8C13.8 16.8 14.8 13.7 16 14.8C17.5 16.2 19.5 16.2 21.1 13.5" />
+			<path d="M8.1 7.2l1.2-.7m2.2-.7h1.3m1.6.7 1.2.8M6.2 11.1l1.2.5m9.8-.9-1.1.9" stroke-width="1.6" />
 		</template>
 		<template v-else-if="name === 'market'"><path d="M3 20h18M5 16v-5M10 16V8M15 16v-3M20 16V4M4 7l5-3 6 4 5-6" /></template>
 		<template v-else-if="name === 'orders'"><path d="M5 4h14v18H5ZM9 2h6v4H9ZM8 10h8M8 14h8M8 18h5" /></template>
-		<template v-else-if="name === 'buy'"><path d="M5 8h14l2 13H3L5 8Zm4 0V6a3 3 0 0 1 6 0v2" /></template>
+		<template v-else-if="name === 'buy'">
+			<path d="M3 4h2.5l2.2 10.5a1.5 1.5 0 0 0 1.5 1.2h8.8a1.5 1.5 0 0 0 1.5-1.1L21 8H6.3" />
+			<circle cx="9.5" cy="19.5" r="1.5" fill="currentColor" stroke="none" />
+			<circle cx="17.5" cy="19.5" r="1.5" fill="currentColor" stroke="none" />
+		</template>
 		<template v-else-if="name === 'bookmark'"><path d="M6 3h12v18l-6-4-6 4V3Z" /></template>
 		<template v-else-if="name === 'bookmark-filled'"><path d="M6 3h12v18l-6-4-6 4V3Z" fill="currentColor" /></template>
 		<template v-else-if="name === 'bookmark-plus'"><path d="M18 11v10l-6-4-6 4V5a2 2 0 0 1 2-2h5" /><path d="M17 3v6M14 6h6" /></template>
 		<template v-else-if="name === 'edit'"><path d="m14 6 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15l-1 5Z" /></template>
+		<template v-else-if="name === 'layout'"><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></template>
+		<template v-else-if="name === 'keyboard'"><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 15h8" /></template>
 		<template v-else-if="name === 'grip'"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3" /></template>
 		<template v-else-if="name === 'sell'"><path d="M3 4h8l10 10-7 7L3 10Z" /><circle cx="7" cy="8" r="1" /></template>
 		<template v-else-if="name === 'pause'"><path d="M8 5v14M16 5v14" stroke-width="4" /></template>

@@ -278,14 +278,16 @@
 					</header>
 					<ChatLog :messages="ui.journal.entries" :filters="ui.chatFilters" :has-more="ui.journal.hasMore" :loading-more="ui.journal.loadingOlder" @load-more="loadOlderJournal" />
 					<form class="composer chat-page-composer" @submit.prevent="sendMessage">
+						<ChatSuggestions :open="ui.chatInputFocused && chatSuggestions.open" :items="chatSuggestions.items" :selected="chatSuggestions.selected" :usage="chatSuggestions.usage" :mobile="isMobileLayout" @select="index => applyChatSuggestion(index, chatPageInput)" @hover="index => chatSuggestions.selected = index" />
+						<ChatBlocker :blocker="ui.chatInputFocused ? chatBlocker : null" :busy="ui.busy" :mobile="isMobileLayout" @resolve="resolveChatBlocker(chatPageInput)" />
 						<div v-if="isMobileLayout && ui.chatInputFocused" class="chat-history-bar" role="group" aria-label="Command history">
 							<button type="button" class="history-btn" aria-label="Previous command" title="Previous command" :disabled="!canChatHistoryUp" @pointerdown.prevent @mousedown.prevent @click="stepChatHistory(-1, chatPageInput)"><UiIcon name="collapse" /></button>
 							<button type="button" class="history-btn" aria-label="Next command" title="Next command" :disabled="!canChatHistoryDown" @pointerdown.prevent @mousedown.prevent @click="stepChatHistory(1, chatPageInput)"><UiIcon name="expand" /></button>
 						</div>
 						<div class="chat-composer-field">
 							<label class="sr-only" for="chat-text">Message or slash command</label>
-							<input ref="chat-page-input" id="chat-text" :value="ui.message" maxlength="256" placeholder="Message or /command" :disabled="!canTypeChat" autocomplete="off" @focus="ui.chatInputFocused = true" @blur="ui.chatInputFocused = false" @keydown="handleChatKeydown" @input="setChatMessage($event.target.value)">
-							<button class="chat-composer-send" :disabled="!canAct || !ui.message.trim()" @pointerdown.prevent @mousedown.prevent>Send</button>
+							<input ref="chat-page-input" id="chat-text" :value="ui.message" maxlength="256" placeholder="Message or /command" :disabled="!canTypeChat" autocomplete="off" @focus="ui.chatInputFocused = true; handleChatCursor($event.target)" @blur="ui.chatInputFocused = false; closeChatSuggestions()" @click="handleChatCursor($event.target)" @keydown="handleChatKeydown($event, chatPageInput)" @input="setChatMessage($event.target.value, $event.target)">
+							<button class="chat-composer-send" :disabled="!canAct || Boolean(chatBlocker) || !ui.message.trim()" @pointerdown.prevent @mousedown.prevent>Send</button>
 						</div>
 					</form>
 				</section>
@@ -323,7 +325,7 @@
 												<button v-if="ui.state.paused" class="game-button resume-button" type="button" aria-label="Resume game" title="Resume game" :disabled="!canAct" @click="act('resume-game')"><UiIcon name="play" /><span>Resume game</span></button>
 												<button v-else-if="ui.state.screen?.gameplay === true" class="game-button" type="button" aria-label="Pause game" title="Pause game" :disabled="!canAct || !updated" @click="act('pause-game')"><UiIcon name="pause" /><span>Pause game</span></button>
 												<button v-else class="game-button close-screen-button" type="button" aria-label="Close screen" title="Close screen" :disabled="!canHoldInput" @click="sendEscape"><UiIcon name="close" /><span>Close screen</span></button>
-												<button v-if="ui.state.connected" class="game-button disconnect-button" type="button" aria-label="Disconnect from server" title="Disconnect from server" :disabled="ui.offline || ui.busy" @click="disconnectGame"><UiIcon name="close" /><span>Disconnect</span></button>
+												<button v-if="ui.state.connected" class="game-button disconnect-button" type="button" aria-label="Disconnect from server" title="Disconnect from server" :disabled="ui.offline || ui.busy" @click="disconnectGame"><UiIcon name="disconnect" /><span>Disconnect</span></button>
 											</span>
 											<span class="session-group-divider" aria-hidden="true"></span>
 											<span class="session-group session-group-mod">
@@ -495,7 +497,7 @@
 		</div>
 		</div>
 		<div class="chat-dock" :class="{ 'with-pip': pipDocked }">
-			<ChatDock v-if="dockExpanded" ref="chat-dock" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :enabled="canTypeChat" :can-send="canAct" :can-pip="ui.state.protocolVersion >= 6 && ui.tab !== 'live' && canWatchStream" :pip="ui.pip" :mobile="isMobileLayout" :can-history-up="canChatHistoryUp" :can-history-down="canChatHistoryDown" :has-more="ui.journal.hasMore" :loading-more="ui.journal.loadingOlder" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="setChatMessage" @history="stepChatHistory" @load-more="loadOlderJournal" @send="sendMessage" @toggle-pip="togglePip" />
+			<ChatDock v-if="dockExpanded" ref="chat-dock" :position="chatPosition" :dock="ui.dock" :messages="ui.journal.entries" :filters="ui.chatFilters" :message="ui.message" :suggestions="chatSuggestions" :blocker="chatBlocker" :busy="ui.busy" :enabled="canTypeChat" :can-send="canAct && !chatBlocker" :can-pip="ui.state.protocolVersion >= 6 && ui.tab !== 'live' && canWatchStream" :pip="ui.pip" :mobile="isMobileLayout" :can-history-up="canChatHistoryUp" :can-history-down="canChatHistoryDown" :has-more="ui.journal.hasMore" :loading-more="ui.journal.loadingOlder" @change="editDock" @resize="(key, value) => ui.dock[key] = value" @save="saveDock" @full="changeTab('chat')" @filter="setChatFilter" @message="setChatMessage" @history="stepChatHistory" @keydown-chat="handleChatKeydown" @cursor="handleChatCursor" @apply-suggestion="applyChatSuggestion" @hover-suggestion="index => chatSuggestions.selected = index" @close-suggestions="closeChatSuggestions" @resolve-blocker="resolveChatBlocker" @load-more="loadOlderJournal" @send="sendMessage" @toggle-pip="togglePip" />
 			<div v-show="pipDocked" id="pip-dock" class="pip-dock"></div>
 		</div>
 		<div v-if="ui.tab !== 'chat' && !compactControl && !dockExpanded && ui.chatFilters.chat && visibleChatOverlay.length" class="chat-overlay" aria-label="New messages" role="log" aria-live="polite"><div v-for="message in visibleChatOverlay" :key="message.id" class="chat-toast"><ChatMessage :message="message" /></div></div>
@@ -554,6 +556,8 @@ import ChatLog from './components/ChatLog.vue';
 import ChatFilters from './components/ChatFilters.vue';
 import PlayerVitals from './components/PlayerVitals.vue';
 import ChatDock from './components/ChatDock.vue';
+import ChatSuggestions from './components/ChatSuggestions.vue';
+import ChatBlocker from './components/ChatBlocker.vue';
 import InventoryTop from './components/InventoryTop.vue';
 import PlayerHud from './components/PlayerHud.vue';
 import LiveView from './components/LiveView.vue';
@@ -1341,6 +1345,18 @@ const activeTask = computed(() => {
 });
 const canTypeChat = computed(() => Boolean(!ui.guest && ui.state.connected && ui.state.enabled && !ui.offline && !isRunning.value));
 const canAct = computed(() => Boolean(canTypeChat.value && !ui.busy && !ui.desktopBusy));
+const chatBlocker = computed(() => {
+	if (ui.guest || ui.offline || !ui.state.connected) return null;
+	if (!ui.state.enabled) return { kind: 'disabled', tone: 'positive', message: 'Controls disabled', action: 'Enable controls' };
+	if (isRunning.value) return { kind: 'running', tone: 'danger', message: `${activeTask.value || 'Automation'} is running`, action: 'Stop' };
+	if (ui.state.paused) return { kind: 'paused', tone: 'positive', message: 'Game is paused', action: 'Resume game' };
+	if (ui.state.screen && ui.state.screen.gameplay === false) {
+		if (ui.state.screen.inventory) return { kind: 'inventory', tone: 'accent', message: 'Inventory is open', action: 'Close inventory' };
+		const title = containerTitle.value;
+		return { kind: 'screen', tone: 'accent', message: title && title !== 'Container' ? `${title} is open` : 'A screen is open', action: 'Close screen' };
+	}
+	return null;
+});
 const canRefreshSellAuction = computed(() => typeof ui.sell.refreshingAuction === 'boolean'
 	&& (canAct.value || Boolean(ui.sell.running && !ui.guest && ui.state.enabled && !ui.offline && ui.sell.session === ui.state.session)));
 const canSkipSellCooldown = computed(() => Boolean(ui.sell.running && ui.sell.countdown?.kind === 'purchase' && !ui.guest && ui.state.enabled && !ui.offline && ui.sell.session === ui.state.session));
@@ -2018,9 +2034,88 @@ try {
 const chatHistory = reactive({ entries: savedChatHistory, index: -1, draft: '' });
 const canChatHistoryUp = computed(() => chatHistory.entries.length > 0 && (chatHistory.index === -1 || chatHistory.index > 0));
 const canChatHistoryDown = computed(() => chatHistory.index !== -1);
-function setChatMessage(value) {
+const chatSuggestions = reactive({ open: false, start: 0, end: 0, items: [], usage: '', selected: 0, dismissed: false });
+let suggestSeq = 0;
+let suggestTimer = null;
+function clearChatSuggestions() {
+	clearTimeout(suggestTimer);
+	suggestSeq++;
+	chatSuggestions.open = false;
+	chatSuggestions.items = [];
+	chatSuggestions.usage = '';
+	chatSuggestions.selected = 0;
+}
+function closeChatSuggestions() {
+	clearChatSuggestions();
+	chatSuggestions.dismissed = false;
+}
+function dismissChatSuggestions() {
+	clearChatSuggestions();
+	chatSuggestions.dismissed = true;
+}
+async function requestChatSuggestions(text, cursor, explicit = false, autoApplySingle = false, inputEl = null) {
+	const seq = ++suggestSeq;
+	if (!canTypeChat.value || !ui.remote || !text || (!explicit && !text.startsWith('/'))) {
+		clearChatSuggestions();
+		return;
+	}
+	try {
+		const res = await ui.remote.suggestChat(text, cursor, explicit);
+		if (seq !== suggestSeq || ui.message !== text) return;
+		const items = Array.isArray(res?.items) ? res.items : [];
+		const usage = typeof res?.usage === 'string' ? res.usage : '';
+		const start = Number.isInteger(res?.start) ? Math.max(0, Math.min(text.length, res.start)) : cursor;
+		const end = Number.isInteger(res?.end) ? Math.max(start, Math.min(text.length, res.end)) : cursor;
+		chatSuggestions.start = start;
+		chatSuggestions.end = end;
+		chatSuggestions.items = items;
+		chatSuggestions.usage = usage;
+		chatSuggestions.selected = 0;
+		if (autoApplySingle && items.length === 1) {
+			applyChatSuggestion(0, inputEl);
+			return;
+		}
+		chatSuggestions.open = !chatSuggestions.dismissed && (items.length > 0 || Boolean(usage));
+	} catch {
+		if (seq === suggestSeq) clearChatSuggestions();
+	}
+}
+function scheduleChatSuggestions(text, inputEl = null) {
+	clearTimeout(suggestTimer);
+	if (!text || !text.startsWith('/')) { clearChatSuggestions(); return; }
+	const cursor = typeof inputEl?.selectionStart === 'number' ? inputEl.selectionStart : text.length;
+	suggestTimer = setTimeout(() => { void requestChatSuggestions(text, cursor, false, false, inputEl); }, 60);
+}
+function handleChatCursor(inputEl = null) {
+	if (!ui.message.startsWith('/') || chatSuggestions.dismissed) return;
+	scheduleChatSuggestions(ui.message, inputEl);
+}
+function applyChatSuggestion(index, inputEl = null) {
+	const item = chatSuggestions.items[index];
+	if (!item) return;
+	const text = ui.message;
+	const start = Math.max(0, Math.min(text.length, chatSuggestions.start));
+	const end = Math.max(start, Math.min(text.length, chatSuggestions.end));
+	const next = text.slice(0, start) + item.text + text.slice(end);
+	const nextCursor = start + item.text.length;
+	ui.message = next;
+	chatHistory.index = -1;
+	chatSuggestions.dismissed = false;
+	clearChatSuggestions();
+	if (inputEl) {
+		void nextTick(() => {
+			try { inputEl.focus(); inputEl.setSelectionRange(nextCursor, nextCursor); } catch { }
+		});
+	}
+	if (next.startsWith('/')) {
+		void requestChatSuggestions(next, nextCursor, false, false, inputEl);
+	}
+}
+function setChatMessage(value, inputEl = null) {
 	ui.message = value;
 	chatHistory.index = -1;
+	chatSuggestions.dismissed = false;
+	scheduleChatSuggestions(value, inputEl);
 }
 function recordChatHistory(text) {
 	if (!text.trim()) return;
@@ -2033,6 +2128,7 @@ function recordChatHistory(text) {
 	chatHistory.draft = '';
 }
 function stepChatHistory(direction, inputEl = null) {
+	closeChatSuggestions();
 	if (direction < 0) {
 		if (!chatHistory.entries.length) return;
 		if (chatHistory.index === -1) {
@@ -2061,15 +2157,80 @@ function stepChatHistory(direction, inputEl = null) {
 		});
 	}
 }
-function handleChatKeydown(event) {
+async function resolveChatBlocker(inputEl = null) {
+	const blocker = chatBlocker.value;
+	if (!blocker || ui.busy) return;
+	if (blocker.kind === 'disabled') await enable();
+	else if (blocker.kind === 'running') await stop();
+	else if (blocker.kind === 'paused') await act('resume-game');
+	else if (blocker.kind === 'inventory' || blocker.kind === 'screen') await sendEscape();
+	void nextTick(() => {
+		const target = inputEl || (ui.tab === 'chat' ? chatPageInput.value : null);
+		if (target) { try { target.focus(); } catch { } }
+		else chatDock.value?.focusMessage();
+	});
+}
+function handleChatKeydown(event, inputEl = null) {
 	if (event.altKey || event.ctrlKey || event.metaKey) return;
-	if (event.key === 'ArrowUp') { event.preventDefault(); stepChatHistory(-1, event.target); }
-	else if (event.key === 'ArrowDown') { event.preventDefault(); stepChatHistory(1, event.target); }
+	const target = inputEl || event.target;
+	if (event.key === 'Enter' && chatBlocker.value) {
+		event.preventDefault();
+		void resolveChatBlocker(target);
+		return;
+	}
+	if (event.key === 'Tab') {
+		event.preventDefault();
+		if (chatSuggestions.open && chatSuggestions.items.length) {
+			applyChatSuggestion(chatSuggestions.selected, target);
+		} else if (ui.message) {
+			chatSuggestions.dismissed = false;
+			const cursor = typeof target?.selectionStart === 'number' ? target.selectionStart : ui.message.length;
+			void requestChatSuggestions(ui.message, cursor, true, true, target);
+		}
+		return;
+	}
+	if (event.key === 'ArrowUp') {
+		event.preventDefault();
+		if (chatSuggestions.open && chatSuggestions.items.length) {
+			chatSuggestions.selected = (chatSuggestions.selected - 1 + chatSuggestions.items.length) % chatSuggestions.items.length;
+		} else {
+			stepChatHistory(-1, target);
+		}
+		return;
+	}
+	if (event.key === 'ArrowDown') {
+		event.preventDefault();
+		if (chatSuggestions.open && chatSuggestions.items.length) {
+			chatSuggestions.selected = (chatSuggestions.selected + 1) % chatSuggestions.items.length;
+		} else {
+			stepChatHistory(1, target);
+		}
+		return;
+	}
+	if (event.key === 'Escape') {
+		event.preventDefault();
+		if (chatSuggestions.open) {
+			dismissChatSuggestions();
+		} else {
+			ui.message = '';
+			chatHistory.index = -1;
+			chatHistory.draft = '';
+			closeChatSuggestions();
+			target?.blur?.();
+		}
+		return;
+	}
+	if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End') {
+		if (ui.message.startsWith('/')) {
+			void nextTick(() => handleChatCursor(target));
+		}
+	}
 }
 async function sendMessage() {
-	if (!canAct.value) return;
+	if (!canAct.value || chatBlocker.value) return;
 	const text = ui.message;
 	if (!text.trim()) return;
+	closeChatSuggestions();
 	const sent = text.startsWith('/') ? await act('command', { text: text.slice(1) }) : await act('chat', { text });
 	if (sent) {
 		recordChatHistory(text);
@@ -3495,6 +3656,7 @@ img { image-rendering: pixelated; }
 	min-height: 28px;
 }
 .chat-page-composer {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	gap: 6px;

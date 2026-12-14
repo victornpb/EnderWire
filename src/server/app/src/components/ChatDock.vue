@@ -5,13 +5,15 @@
 		<div class="dock-content">
 			<ChatLog :messages="messages" :filters="filters" :has-more="hasMore" :loading-more="loadingMore" compact @load-more="$emit('load-more')" />
 			<form class="composer dock-composer" @submit.prevent="$emit('send')">
+				<ChatSuggestions :open="focused && suggestions.open" :items="suggestions.items" :selected="suggestions.selected" :usage="suggestions.usage" :mobile="mobile" @select="index => $emit('apply-suggestion', index, messageInput)" @hover="index => $emit('hover-suggestion', index)" />
+				<ChatBlocker :blocker="focused ? blocker : null" :busy="busy" :mobile="mobile" @resolve="$emit('resolve-blocker', messageInput)" />
 				<div v-if="mobile && focused" class="chat-history-bar" role="group" aria-label="Command history">
 					<button type="button" class="history-btn" aria-label="Previous command" title="Previous command" :disabled="!canHistoryUp" @pointerdown.prevent @mousedown.prevent @click="stepHistory(-1)"><UiIcon name="collapse" /></button>
 					<button type="button" class="history-btn" aria-label="Next command" title="Next command" :disabled="!canHistoryDown" @pointerdown.prevent @mousedown.prevent @click="stepHistory(1)"><UiIcon name="expand" /></button>
 				</div>
 				<div class="composer-field">
 					<label class="sr-only" for="dock-message">Message or slash command</label>
-					<input ref="message-input" id="dock-message" :value="message" maxlength="256" placeholder="Chat or /command" :disabled="!enabled" autocomplete="off" @focus="focused = true" @blur="focused = false" @keydown="handleKeydown" @input="$emit('message', $event.target.value)">
+					<input ref="message-input" id="dock-message" :value="message" maxlength="256" placeholder="Chat or /command" :disabled="!enabled" autocomplete="off" @focus="focused = true; $emit('cursor', $event.target)" @blur="focused = false; $emit('close-suggestions')" @click="$emit('cursor', $event.target)" @keydown="handleKeydown" @input="$emit('message', $event.target.value, $event.target)">
 					<button class="composer-send" :disabled="!canSend || !message.trim()" @pointerdown.prevent @mousedown.prevent>Send</button>
 				</div>
 			</form>
@@ -22,9 +24,11 @@
 import { computed, reactive, ref, useTemplateRef } from 'vue';
 import ChatLog from './ChatLog.vue';
 import ChatFilters from './ChatFilters.vue';
+import ChatSuggestions from './ChatSuggestions.vue';
+import ChatBlocker from './ChatBlocker.vue';
 import UiIcon from './UiIcon.vue';
-const props = defineProps({ position: { type: String, required: true }, dock: { type: Object, required: true }, messages: { type: Array, required: true }, filters: { type: Object, required: true }, message: { type: String, required: true }, enabled: Boolean, canSend: Boolean, canPip: Boolean, pip: Boolean, mobile: Boolean, canHistoryUp: Boolean, canHistoryDown: Boolean, hasMore: Boolean, loadingMore: Boolean });
-const emit = defineEmits(['change', 'resize', 'save', 'full', 'filter', 'message', 'send', 'toggle-pip', 'history', 'load-more']);
+const props = defineProps({ position: { type: String, required: true }, dock: { type: Object, required: true }, messages: { type: Array, required: true }, filters: { type: Object, required: true }, message: { type: String, required: true }, suggestions: { type: Object, required: true }, blocker: { type: Object, default: null }, busy: Boolean, enabled: Boolean, canSend: Boolean, canPip: Boolean, pip: Boolean, mobile: Boolean, canHistoryUp: Boolean, canHistoryDown: Boolean, hasMore: Boolean, loadingMore: Boolean });
+const emit = defineEmits(['change', 'resize', 'save', 'full', 'filter', 'message', 'send', 'toggle-pip', 'history', 'load-more', 'keydown-chat', 'cursor', 'apply-suggestion', 'hover-suggestion', 'close-suggestions', 'resolve-blocker']);
 const messageInput = useTemplateRef('message-input');
 const focused = ref(false);
 const drag = reactive({ pointer: null });
@@ -32,10 +36,7 @@ function stepHistory(direction) {
 	emit('history', direction, messageInput.value);
 }
 function handleKeydown(event) {
-	if (event.altKey || event.ctrlKey || event.metaKey) return;
-	if (event.key === 'ArrowUp') { event.preventDefault(); stepHistory(-1); }
-	else if (event.key === 'ArrowDown') { event.preventDefault(); stepHistory(1); }
-	else if (event.key === 'Escape') { event.preventDefault(); event.target?.blur?.(); }
+	emit('keydown-chat', event, messageInput.value, true);
 }
 const size = computed(() => props.dock[props.position]);
 const orientation = computed(() => props.position === 'right' ? 'vertical' : 'horizontal');
@@ -273,6 +274,7 @@ defineExpose({ focusMessage });
 }
 
 .dock-composer {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	gap: 5px;

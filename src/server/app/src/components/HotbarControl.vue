@@ -1,8 +1,8 @@
 <template>
 	<div class="hotbar-control">
 		<div class="sr-only">Selected hotbar slot: {{ selected + 1 }}</div>
-		<div class="hotbar-slots" role="group" aria-label="Hotbar selection">
-			<button v-for="item in items" :key="item.index" type="button" class="hotbar-slot" :class="{ equipped: item.index === selected }" :aria-label="label(item)" :aria-pressed="item.index === selected" :disabled="!enabled" @pointermove="hover(item, $event)" @pointerleave="ui.hover = undefined" @focus="focus(item, $event)" @blur="ui.hover = undefined" @click="$emit('select', item.index)">
+		<div class="hotbar-slots" role="group" aria-label="Hotbar selection" @pointerdown="startSwipe" @pointermove="moveSwipe" @pointerup="endSwipe" @pointercancel="cancelSwipe" @wheel.prevent="wheelSlot">
+			<button v-for="item in items" :key="item.index" type="button" class="hotbar-slot" :class="{ equipped: item.index === displaySelected }" :aria-label="label(item)" :aria-pressed="item.index === displaySelected" :disabled="!enabled" @pointermove="hover(item, $event)" @pointerleave="ui.hover = undefined" @focus="focus(item, $event)" @blur="ui.hover = undefined" @click="selectSlot(item.index)">
 				<span class="key">{{ item.index + 1 }}</span><img v-if="item.count && icons[item.iconKey]" :src="icons[item.iconKey]" alt="" draggable="false"><span v-if="item.count > 1" class="count">{{ item.count }}</span>
 			</button>
 		</div>
@@ -10,12 +10,92 @@
 	<ItemTooltip :item="hovered" :x="ui.x" :y="ui.y" />
 </template>
 <script setup>
-import { computed, reactive } from 'vue';
+import { computed, reactive, watch } from 'vue';
 import ItemTooltip from './ItemTooltip.vue';
 const props = defineProps({ items: { type: Array, required: true }, icons: { type: Object, required: true }, selected: { type: Number, required: true }, enabled: Boolean });
-defineEmits(['select']);
-const ui = reactive({ hover: undefined, x: 0, y: 0 });
+const emit = defineEmits(['select']);
+const ui = reactive({ hover: undefined, x: 0, y: 0, previewSlot: null });
 const hovered = computed(() => props.items.find(item => item.index === ui.hover));
+const displaySelected = computed(() => ui.previewSlot !== null ? ui.previewSlot : props.selected);
+let swipe = null;
+let lastSwipeAt = 0;
+let wheelTimer = null;
+let confirmTimer = null;
+watch(() => props.selected, () => {
+	clearTimeout(confirmTimer);
+	if (!swipe?.active) ui.previewSlot = null;
+});
+function commitPreview(target) {
+	clearTimeout(confirmTimer);
+	if (target === null || target === props.selected) {
+		ui.previewSlot = null;
+		return;
+	}
+	ui.previewSlot = target;
+	emit('select', target);
+	confirmTimer = setTimeout(() => {
+		if (!swipe?.active) ui.previewSlot = null;
+	}, 1200);
+}
+function startSwipe(event) {
+	if (!props.enabled || (event.pointerType === 'mouse' && event.button !== 0)) return;
+	clearTimeout(confirmTimer);
+	swipe = { id: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, active: false, slot: displaySelected.value };
+}
+function moveSwipe(event) {
+	if (!swipe || swipe.id !== event.pointerId) return;
+	const dx = event.clientX - swipe.startX;
+	const dy = event.clientY - swipe.startY;
+	if (!swipe.active) {
+		if (Math.abs(dx) < 12 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+		swipe.active = true;
+		swipe.lastX = event.clientX;
+		ui.previewSlot = swipe.slot;
+		try { event.currentTarget.setPointerCapture(event.pointerId); } catch { }
+	}
+	const stepPx = 24;
+	const delta = event.clientX - swipe.lastX;
+	if (Math.abs(delta) >= stepPx) {
+		const steps = Math.trunc(delta / stepPx);
+		swipe.lastX += steps * stepPx;
+		swipe.slot = Math.max(0, Math.min(8, swipe.slot + steps));
+		ui.previewSlot = swipe.slot;
+	}
+}
+function endSwipe(event) {
+	if (!swipe || swipe.id !== event.pointerId) return;
+	const wasActive = swipe.active;
+	const finalSlot = swipe.slot;
+	swipe = null;
+	if (wasActive) {
+		lastSwipeAt = Date.now();
+		commitPreview(finalSlot);
+	}
+}
+function cancelSwipe(event) {
+	if (!swipe || swipe.id !== event.pointerId) return;
+	if (swipe.active) lastSwipeAt = Date.now();
+	swipe = null;
+	clearTimeout(confirmTimer);
+	ui.previewSlot = null;
+}
+function selectSlot(index) {
+	if (Date.now() - lastSwipeAt < 120) return;
+	clearTimeout(wheelTimer);
+	commitPreview(index);
+}
+function wheelSlot(event) {
+	if (!props.enabled) return;
+	const delta = event.deltaY || event.deltaX;
+	if (!delta) return;
+	clearTimeout(confirmTimer);
+	const base = ui.previewSlot !== null ? ui.previewSlot : props.selected;
+	ui.previewSlot = Math.max(0, Math.min(8, base + (delta > 0 ? 1 : -1)));
+	clearTimeout(wheelTimer);
+	wheelTimer = setTimeout(() => {
+		commitPreview(ui.previewSlot);
+	}, 90);
+}
 function hover(item, event) { if (event.pointerType !== 'touch') { ui.hover = item.index; ui.x = event.clientX; ui.y = event.clientY; } }
 function focus(item, event) { const rect = event.target.getBoundingClientRect(); ui.hover = item.index; ui.x = rect.right; ui.y = rect.top; }
 function label(item) {
@@ -30,6 +110,8 @@ function label(item) {
 	grid-template-columns: repeat(9, minmax(0, 1fr));
 	gap: 2px;
 	padding: 2px;
+	touch-action: pan-y;
+	user-select: none;
 	background: #101010;
 	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
 	border-radius: 4px;
@@ -88,5 +170,8 @@ function label(item) {
 	font: bold min(38cqw, 15px)/1 'Game UI', monospace;
 	text-shadow: 1px 1px #000, -1px 0 #000, 0 -1px #000, 1px 0 #000, 0 1px #000;
 	pointer-events: none;
+}
+@media (pointer: coarse), (max-width: 760px), (max-height: 500px) {
+	.hotbar-slots { gap: 1px; padding: 1px; }
 }
 </style>

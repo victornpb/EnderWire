@@ -69,4 +69,12 @@ test('touch layouts stay separate for desktop/mobile and portrait/landscape and 
 	assert.equal(badDevice.status, 400);
 	const badOrientation = await fetch(base + '/api/touch-layouts', { method: 'POST', headers, body: JSON.stringify({ device: 'desktop', orientation: 'square', layout: null }) });
 	assert.equal(badOrientation.status, 400);
+
+	// Saves per-layout options (transparency & margin) without clobbering button layouts
+	res = await fetch(base + '/api/touch-layouts', { method: 'POST', headers, body: JSON.stringify({ device: 'mobile', orientation: 'landscape', options: { transparency: 50, margin: 20 } }) });
+	assert.equal(res.status, 200);
+	const withOptions = await res.json();
+	assert.deepEqual(withOptions.mobile.landscape, mobileLandscape);
+	assert.deepEqual(withOptions.options.mobile.landscape, { transparency: 50, margin: 20 });
+	assert.equal(withOptions.options.desktop.landscape, null);
 });

@@ -261,8 +261,16 @@
 								<input class="sell-toggle" type="checkbox" :checked="config.settings.borrow" :disabled="locked || editor.open" @change="updateSettings('borrow', $event.target.checked)">
 							</label>
 							<label class="setting-row">
-								<span>Check Your Items before each listing round</span>
-								<input class="sell-toggle" type="checkbox" :checked="config.settings.inspect" :disabled="locked || editor.open" @change="updateSettings('inspect', $event.target.checked)">
+								<span>Check Your Items when starting</span>
+								<input class="sell-toggle" type="checkbox" :checked="config.settings.inspectOnStart" :disabled="locked || editor.open" @change="updateSettings('inspectOnStart', $event.target.checked)">
+							</label>
+							<label class="setting-row">
+								<span>Check Your Items before relisting</span>
+								<input class="sell-toggle" type="checkbox" :checked="config.settings.inspectOnRelist" :disabled="locked || editor.open" @change="updateSettings('inspectOnRelist', $event.target.checked)">
+							</label>
+							<label class="setting-row">
+								<span>Resync Your Items on mismatch</span>
+								<input class="sell-toggle" type="checkbox" :checked="config.settings.inspectOnMismatch" :disabled="locked || editor.open" @change="updateSettings('inspectOnMismatch', $event.target.checked)">
 							</label>
 							<div class="setting-row hotbar-setting">
 								<label for="sell-hotbar-mode">Hotbar</label>

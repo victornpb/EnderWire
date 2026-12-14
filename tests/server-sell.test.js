@@ -216,7 +216,7 @@ test('DonutSMP operations reject other and unidentified servers without dispatch
 });
 
 const fastTiming = { ...defaultSellTiming, containerMs: 0, containerJitterMs: 0, navigationMs: 0, navigationJitterMs: 0, closeMs: 0, closeJitterMs: 0, commandMs: 0, commandJitterMs: 0, actionMs: 0, actionJitterMs: 0, hotbarMs: 0, hotbarJitterMs: 0, listingMs: 0, listingJitterMs: 0, purchaseMs: 0, purchaseJitterMs: 0 };
-function configureDirectives(game, { deepslate = 2, anvils = 2, total = 2, borrow = false, inspect = false } = {}) {
+function configureDirectives(game, { deepslate = 2, anvils = 2, total = 2, borrow = false, inspect = false, inspectOnStart = inspect, inspectOnRelist = inspect, inspectOnMismatch = false } = {}) {
 	for (let index = 10; index < 9 + deepslate; index++) Object.assign(game.state.inventory[index], game.state.inventory[9], { index });
 	for (let index = 20; index < 20 + anvils; index++) Object.assign(game.state.inventory[index], { itemId: 'minecraft:anvil', name: 'Anvil', tooltip: ['Anvil'], maxStackSize: 64, count: 1, fingerprint: 'anvil' });
 	game.setFull(false);
@@ -224,7 +224,7 @@ function configureDirectives(game, { deepslate = 2, anvils = 2, total = 2, borro
 	return { directives: [
 		{ id: 'deepslate', selection: game.state.inventory[9], form: { price: '45k', tax: 2, basis: 'before', stackSize: 64 }, slots: 1, enabled: true },
 		{ id: 'anvil', selection: game.state.inventory[20], form: { price: '1k', tax: 2, basis: 'before', stackSize: 1 }, slots: 1, enabled: true }
-	], settings: { total, borrow, inspect, hotbarMode: 'swap' }, timing: fastTiming };
+	], settings: { total, borrow, inspectOnStart, inspectOnRelist, inspectOnMismatch, hotbarMode: 'swap' }, timing: fastTiming };
 }
 
 test('directive totals survive fresh starts, completion, settings saves and service recreation', async t => {
@@ -327,7 +327,9 @@ test('each managed sale replenishes its own allocation after its item sells', as
 	await waitFor(() => status().phase === 'full' && status().listed === 2);
 	await remote.toggleSell(started.id, 'anvil', false);
 	game.purchase('Anvil', '1K');
-	await waitFor(() => status().auction.scanned && status().auction.used === 1);
+	await waitFor(() => status().auction.used === 1);
+	assert.equal(status().auction.scanned, false);
+	assert.equal(game.calls.some(call => call.body?.text === 'ah'), false);
 	assert.equal(status().directiveStatus.deepslate.listed, 1);
 	assert.equal(status().directiveStatus.anvil.listed, 1);
 	assert.equal(status().directiveStatus.anvil.soldAmount, 1000);
@@ -446,7 +448,7 @@ test('a purchase arriving with listing confirmation updates the listing step', a
 
 test('an auction payout checks actual slots before starting the relist cooldown', async t => {
 	const game = await setup(t, { existingListing: false, personalCapacity: 1 });
-	const config = configureDirectives(game, { deepslate: 2, anvils: 0, total: 1 });
+	const config = configureDirectives(game, { deepslate: 2, anvils: 0, total: 1, inspectOnMismatch: true });
 	config.directives = [config.directives[0]];
 	config.timing = { ...fastTiming, purchaseMs: 200 };
 	await game.server.sell.start({ ...config, id: randomUUID() });
@@ -648,4 +650,34 @@ test('resuming managed directives waits for a carried stack to return before ins
 	assert.equal(status.listed, 2);
 	assert.equal(status.directiveStatus.anvil.listed, 1);
 	assert.equal(game.state.screen.carried.count, 0);
+});
+
+test('inspectOnStart scans only once at startup and relists from guessed state without scanning again', async t => {
+	const game = await setup(t, { personalCapacity: 3 });
+	const config = configureDirectives(game, { anvils: 3, total: 3, inspectOnStart: true, inspectOnRelist: false, inspectOnMismatch: false });
+	config.directives[1].slots = 2;
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	const status = () => game.server.sell.snapshot();
+	const commands = () => game.calls.filter(call => call.body?.action === 'command').map(call => call.body.text);
+	await waitFor(() => status().phase === 'full' && status().listed === 2);
+	assert.deepEqual(commands(), ['ah', 'ah sell 1k', 'ah sell 1k']);
+	game.purchase('Anvil', '1K');
+	await waitFor(() => status().phase === 'full' && status().listed === 3);
+	assert.deepEqual(commands(), ['ah', 'ah sell 1k', 'ah sell 1k', 'ah sell 1k']);
+});
+
+test('inspectOnMismatch resyncs Your Items when the server unexpectedly reports too many listed items', async t => {
+	const game = await setup(t, { personalCapacity: 2, existingListing: true });
+	const config = configureDirectives(game, { deepslate: 0, anvils: 2, total: 2, inspectOnStart: false, inspectOnRelist: false, inspectOnMismatch: true });
+	config.directives = [config.directives[1]];
+	config.directives[0].slots = 2;
+	game.setFull(true);
+	await game.server.sell.start({ ...config, id: randomUUID() });
+	const status = () => game.server.sell.snapshot();
+	const commands = () => game.calls.filter(call => call.body?.action === 'command').map(call => call.body.text);
+	// First ah sell hits "too many listed items", triggering one Your Items resync; still full does not loop.
+	await waitFor(() => status().phase === 'full' && status().auction?.scanned === true);
+	assert.equal(commands().filter(text => text === 'ah').length, 1);
+	assert.equal(status().auction.used, 1);
+	assert.equal(status().auction.empty, 1);
 });

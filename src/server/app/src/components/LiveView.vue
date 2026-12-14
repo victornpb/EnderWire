@@ -6,7 +6,7 @@
 			inputmode="text" enterkeyhint="enter" autocomplete="off" autocorrect="off" autocapitalize="off" :spellcheck="false" data-local-keys
 			@focus="ui.menuKeyboard = true" @blur="ui.menuKeyboard = false" @input="handleMenuText"
 			@compositionend="finishMenuComposition" @keydown="menuKeyboardKey">
-		<div ref="touch-stage" class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-touch': touchMode, 'with-panel': !menuOpen && ui.controls === 'panel', 'with-menu': menuOpen, 'custom-touch': touchMode && touchLayout, 'editing-touch': isEditingLayout, 'portrait-view': compact && orientation === 'portrait', 'portrait-touch': portraitTouch, 'landscape-touch': mobileMenu && orientation === 'landscape' }" :style="stageStyle" @pointerdown="startStageLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
+		<div ref="touch-stage" class="world-layout" :class="{ 'with-preview': state.protocolVersion >= 6, 'with-touch': touchMode, 'touch-margins': touchMode && !portraitTouch && activeTouchMargin > 0, 'with-panel': !menuOpen && ui.controls === 'panel', 'with-menu': menuOpen, 'custom-touch': touchMode && touchLayout, 'editing-touch': isEditingLayout, 'portrait-view': compact && orientation === 'portrait', 'portrait-touch': portraitTouch, 'landscape-touch': mobileMenu && orientation === 'landscape' }" :style="stageStyle" @pointerdown="startStageLook" @pointermove="dragLook" @pointerup="endLook" @pointercancel="endLook" @lostpointercapture="endLook" @contextmenu.prevent>
 			<section v-if="state.protocolVersion >= 6" class="preview-pane" aria-label="Game view">
 				<div class="preview-osd">
 					<div v-if="hasTopReadouts" class="preview-readouts">
@@ -115,17 +115,31 @@
 								<button type="button" class="ctrl-seg-btn" :class="{ active: ui.controls === 'off' }" :aria-pressed="ui.controls === 'off'" :disabled="isEditingLayout" @click="setControlMode('off')">Off</button>
 							</div>
 						</div>
-						<div v-if="!guest && ((touchMode && !isEditingLayout) || (mobileMenu && !menuOpen && menuKeyboardReady))" class="control-menu-actions">
-							<button v-if="touchMode && !isEditingLayout" ref="edit-layout-trigger" class="ctrl-btn" type="button" @click="editTouchLayout">Edit layout</button>
-							<button v-if="mobileMenu && !menuOpen && menuKeyboardReady" type="button" class="ctrl-btn" :aria-pressed="ui.menuKeyboard" @pointerdown.prevent @click="openGameplayKeyboardFromMenu">Keyboard</button>
-						</div>
-						<label v-if="!guest" class="ctrl-slider-row" for="control-look-sensitivity">
-							<span class="ctrl-slider-head">
-								<span>Drag look sensitivity</span>
-								<output class="ctrl-slider-value">{{ ui.lookSensitivity.toFixed(1) }}x</output>
+						<div v-if="!guest && touchMode && !isEditingLayout" class="control-mode-row control-layout-row">
+							<span class="control-layout-label">
+								<span class="control-mode-label">Controls layout</span>
+								<span class="layout-profile-sub">{{ layoutLabel }}</span>
 							</span>
+							<button ref="edit-layout-trigger" class="ctrl-btn ctrl-btn-sm ctrl-edit-layout-btn" type="button" @click="editTouchLayout"><UiIcon name="layout" /><span>Customize</span></button>
+						</div>
+						<template v-if="touchMode && !guest">
+							<label class="ctrl-compact-slider" for="control-touch-transparency">
+								<span class="control-mode-label">Transparency</span>
+								<input id="control-touch-transparency" class="ctrl-range" type="range" min="0" max="85" step="5" :value="activeTouchTransparency" @input="updateTouchTransparency($event.target.value)">
+								<output class="ctrl-slider-value">{{ activeTouchTransparency }}%</output>
+							</label>
+							<div v-if="!portraitTouch" class="ctrl-compact-slider">
+								<label class="control-mode-label" for="control-touch-margin">Side margins</label>
+								<input id="control-touch-margin" class="ctrl-range" type="range" min="0" max="30" step="1" :value="activeTouchMargin" @input="updateTouchMargin($event.target.value)">
+								<button type="button" class="ctrl-value-toggle" :title="activeTouchMargin ? 'Turn off side margins' : 'Set side margins to ' + defaultNonZeroMargin + '%'" @click="toggleTouchMargin">{{ activeTouchMargin ? activeTouchMargin + '%' : 'Off' }}</button>
+							</div>
+						</template>
+						<label v-if="!guest" class="ctrl-compact-slider" for="control-look-sensitivity" title="Drag look sensitivity — adjusts how fast dragging on the screen turns the camera">
+							<span class="control-mode-label">Sensitivity</span>
 							<input id="control-look-sensitivity" class="ctrl-range" type="range" min="0.5" max="4" step="0.1" v-model.number="ui.lookSensitivity" @input="saveLookSensitivity">
+							<output class="ctrl-slider-value">{{ ui.lookSensitivity.toFixed(1) }}x</output>
 						</label>
+						<button v-if="!guest && mobileMenu && !menuOpen && menuKeyboardReady" type="button" class="ctrl-btn ctrl-keyboard-btn" :aria-pressed="ui.menuKeyboard" @pointerdown.prevent @click="openGameplayKeyboardFromMenu"><UiIcon name="keyboard" /><span>Open keyboard</span></button>
 						<button v-if="!guest" class="ctrl-btn ctrl-btn-danger stop-button" type="button" @click="releaseFromMenu">Release inputs</button>
 					</div>
 				</div>
@@ -364,7 +378,9 @@ const stageStyle = computed(() => {
 		'--touch-grid-cols': cols,
 		'--touch-grid-rows': rows,
 		'--touch-grid-major-x': cols / major,
-		'--touch-grid-major-y': rows / major
+		'--touch-grid-major-y': rows / major,
+		'--touch-margin': activeTouchMargin.value,
+		'--touch-opacity': (100 - activeTouchTransparency.value) / 100
 	};
 });
 const previewSize = reactive({ width: 0, height: 0 });
@@ -424,13 +440,13 @@ const defaultTouchLayouts = {
 	desktop: {
 		portrait: defaultPortraitLayout,
 		landscape: {
-			stick: gridRect(0, 24, 15, 15, 'landscape', 'desktop'),
-			jump: gridRect(93, 24, 7, 5, 'landscape', 'desktop'),
+			stick: gridRect(0, 25, 15, 15, 'landscape', 'desktop'),
+			jump: gridRect(93, 25, 7, 4, 'landscape', 'desktop'),
 			sneak: gridRect(93, 36, 7, 3, 'landscape', 'desktop'),
 			sprint: gridRect(85, 36, 7, 3, 'landscape', 'desktop'),
 			attack: gridRect(85, 30, 7, 5, 'landscape', 'desktop'),
 			use: gridRect(93, 30, 7, 5, 'landscape', 'desktop'),
-			keyboard: gridRect(17, 36, 7, 3, 'landscape', 'desktop')
+			keyboard: gridRect(0, 38, 4, 2, 'landscape', 'desktop')
 		}
 	},
 	mobile: {
@@ -639,6 +655,63 @@ function saveLookSensitivity() {
 	const clamped = Math.round(Math.max(0.5, Math.min(4, Number(ui.lookSensitivity) || 1)) * 10) / 10;
 	ui.lookSensitivity = clamped;
 	try { localStorage.setItem(lookSensitivityKey, String(clamped)); } catch { }
+}
+const defaultTouchOptions = {
+	desktop: {
+		portrait: { transparency: 0, margin: 0 },
+		landscape: { transparency: 50, margin: 0 }
+	},
+	mobile: {
+		portrait: { transparency: 0, margin: 0 },
+		landscape: { transparency: 50, margin: 20 }
+	}
+};
+const touchOptionOverrides = reactive({});
+const currentTouchDefaults = computed(() => defaultTouchOptions[layoutDevice.value]?.[props.orientation] ?? { transparency: 50, margin: 0 });
+const activeTouchOptions = computed(() => {
+	const key = layoutKey.value;
+	const saved = layout.saved?.options?.[layoutDevice.value]?.[props.orientation];
+	const override = touchOptionOverrides[key];
+	return {
+		transparency: override?.transparency ?? saved?.transparency ?? currentTouchDefaults.value.transparency,
+		margin: override?.margin ?? saved?.margin ?? currentTouchDefaults.value.margin
+	};
+});
+const activeTouchTransparency = computed(() => activeTouchOptions.value.transparency);
+const activeTouchMargin = computed(() => activeTouchOptions.value.margin);
+const defaultNonZeroMargin = computed(() => layoutDevice.value === 'mobile' ? 20 : 16);
+let touchOptionsSaveTimer = null;
+function scheduleSaveTouchOptions(device, orientation, next) {
+	clearTimeout(touchOptionsSaveTimer);
+	touchOptionsSaveTimer = setTimeout(async () => {
+		try {
+			layout.saved = await props.remote.saveTouchLayoutOptions(device, orientation, next);
+			delete touchOptionOverrides[`${device}:${orientation}`];
+		} catch (error) {
+			emit('error', 'Could not save touch settings. ' + error.message);
+		}
+	}, 150);
+}
+function updateTouchTransparency(raw) {
+	const value = Math.round(Math.max(0, Math.min(85, Number(raw) || 0)) / 5) * 5;
+	const device = layoutDevice.value;
+	const orientation = props.orientation;
+	const key = `${device}:${orientation}`;
+	const next = { transparency: value, margin: activeTouchMargin.value };
+	touchOptionOverrides[key] = next;
+	scheduleSaveTouchOptions(device, orientation, next);
+}
+function updateTouchMargin(raw) {
+	const value = Math.round(Math.max(0, Math.min(30, Number(raw) || 0)));
+	const device = layoutDevice.value;
+	const orientation = props.orientation;
+	const key = `${device}:${orientation}`;
+	const next = { transparency: activeTouchTransparency.value, margin: value };
+	touchOptionOverrides[key] = next;
+	scheduleSaveTouchOptions(device, orientation, next);
+}
+function toggleTouchMargin() {
+	updateTouchMargin(activeTouchMargin.value > 0 ? 0 : defaultNonZeroMargin.value);
 }
 function endLook(event) { if (ui.pointer === event.pointerId) ui.pointer = null; }
 // SDL scancodes use USB HID keyboard usages, independent of the text layout.
@@ -1368,7 +1441,7 @@ onUnmounted(() => {
 	padding: 0;
 	inline-size: min(336px, calc(100vw - 16px));
 	height: auto;
-	max-height: 78dvh;
+	max-height: min(84dvh, calc(100dvh - 70px));
 	overflow-y: auto;
 	box-sizing: border-box;
 	border: 1px solid var(--line);
@@ -1387,7 +1460,17 @@ onUnmounted(() => {
 		top: anchor(bottom);
 		right: anchor(right);
 		margin-top: 6px;
+		max-height: min(84dvh, calc(100dvh - 70px));
 		position-try-fallbacks: flip-inline, flip-block;
+	}
+}
+@media (max-width: 760px), (max-height: 540px) {
+	.control-menu {
+		position: fixed;
+		inset: 8px 8px auto auto;
+		margin: 0;
+		inline-size: min(320px, calc(100vw - 16px));
+		max-height: calc(100dvh - 16px);
 	}
 }
 .control-menu-section {
@@ -1415,10 +1498,44 @@ onUnmounted(() => {
 	font-size: 12px;
 	color: var(--text);
 }
+.control-layout-row { align-items: stretch; }
+.control-layout-label {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 1px;
+	min-width: 0;
+}
+.layout-profile-sub {
+	font-size: 10px;
+	line-height: 1.1;
+	color: var(--muted);
+}
 .coords-privacy-row {
 	padding-left: 8px;
 	border-left: 2px solid color-mix(in srgb, var(--line) 65%, transparent);
 }
+.ctrl-compact-slider {
+	display: grid;
+	grid-template-columns: 114px minmax(0, 1fr) 36px;
+	align-items: center;
+	gap: 8px;
+	min-height: 24px;
+}
+.ctrl-compact-slider .control-mode-label { white-space: nowrap; }
+.ctrl-compact-slider .ctrl-slider-value { text-align: right; }
+.ctrl-value-toggle {
+	padding: 1px 4px;
+	border: 1px solid transparent;
+	border-radius: 2px;
+	background: transparent;
+	color: var(--accent);
+	font-family: 'Game UI', monospace;
+	font-size: 11px;
+	text-align: right;
+	cursor: pointer;
+}
+.ctrl-value-toggle:hover { border-color: color-mix(in srgb, var(--line) 85%, transparent); background: var(--market-hover); }
 .ctrl-segmented {
 	display: inline-flex;
 	flex: none;
@@ -1450,6 +1567,26 @@ onUnmounted(() => {
 	gap: 6px;
 }
 .control-menu-actions > button { flex: 1 1 0; }
+.ctrl-edit-layout-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	align-self: stretch;
+	gap: 6px;
+	min-height: 28px;
+	padding: 2px 10px;
+	font-size: 11px;
+}
+.ctrl-edit-layout-btn :deep(svg) { width: 12px; height: 12px; color: var(--muted); flex: none; }
+.ctrl-edit-layout-btn:hover:not(:disabled) :deep(svg) { color: var(--white); }
+.ctrl-keyboard-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+}
+.ctrl-keyboard-btn :deep(svg) { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.ctrl-keyboard-btn:hover:not(:disabled) :deep(svg) { color: var(--white); }
 .control-menu .stop-button { width: 100%; }
 .preview-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
 .preset-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
@@ -1987,12 +2124,18 @@ onUnmounted(() => {
 }
 .touch-actions > button.held :deep(svg) { color: var(--accent); }
 
+.with-touch:not(.editing-touch) .input-pane { opacity: var(--touch-opacity, 1); }
+
 @container (min-width: 520px) {
 	.with-preview.with-touch:not(.portrait-touch) {
 		grid-template-columns: min(19cqw, var(--touch-stick-size)) minmax(0, 1fr) min(27cqw, var(--touch-actions-width));
 		grid-template-rows: minmax(max(var(--empty-height), var(--touch-actions-height)), 1fr);
 	}
-	.with-touch:not(.portrait-touch) .preview-pane { grid-area: 1 / 2; }
+	.with-touch:not(.portrait-touch) .preview-pane { grid-area: 1 / 1 / 2 / -1; }
+	.with-touch.touch-margins:not(.portrait-touch) .game-view {
+		margin-inline: calc(var(--touch-margin, 0) * 1%);
+		width: calc(100% - var(--touch-margin, 0) * 2%);
+	}
 	.with-touch:not(.portrait-touch) .input-pane {
 		grid-area: 1 / 1 / 2 / -1;
 		grid-template-columns: inherit;

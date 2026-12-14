@@ -123,3 +123,21 @@ test('disconnect forwards to the bridge', async t => {
 	assert.equal(response.status, 202);
 	assert.deepEqual(calls, [{ path: '/disconnect', method: 'POST', body: {} }]);
 });
+
+test('suggest validates and forwards chat completion requests to the bridge', async t => {
+	const calls = [];
+	const base = await setup(t, async (path, method, body) => {
+		calls.push({ path, method, body });
+		if (body.text === '/old') return { status: 404, body: { error: 'Not found' } };
+		return { status: 200, body: { start: 1, end: 3, items: [{ text: 'ah' }], usage: '/ah <search|sell>' } };
+	});
+	const headers = { 'X-Password': password, 'Content-Type': 'application/json' };
+	const ok = await fetch(`${base}/api/suggest`, { method: 'POST', headers, body: JSON.stringify({ text: '/ah', cursor: 3, explicit: false }) });
+	assert.equal(ok.status, 200);
+	assert.deepEqual(await ok.json(), { start: 1, end: 3, items: [{ text: 'ah' }], usage: '/ah <search|sell>' });
+	assert.deepEqual(calls[0], { path: '/suggest', method: 'POST', body: { text: '/ah', cursor: 3, explicit: false } });
+	const fallback = await fetch(`${base}/api/suggest`, { method: 'POST', headers, body: JSON.stringify({ text: '/old', cursor: 4 }) });
+	assert.equal(fallback.status, 200);
+	assert.deepEqual(await fallback.json(), { start: 4, end: 4, items: [] });
+	assert.equal((await fetch(`${base}/api/suggest`, { method: 'POST', headers, body: JSON.stringify({ text: 'a'.repeat(257) }) })).status, 400);
+});

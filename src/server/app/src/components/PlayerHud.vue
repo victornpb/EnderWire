@@ -346,13 +346,30 @@ function focusOffhand(event) { const rect = event.target.getBoundingClientRect()
 .no-effects { font-size: 11.5px; }
 
 @container (max-width: 520px) {
-	.player-hud { padding: 4px 6px; }
+	.player-hud { padding: 2px 5px; }
+	.hud-row { gap: 4px; }
+	.compact-vitals { padding: 2px 5px; gap: 3px; min-height: 26px; }
+	.compact-vitals :deep(.player-vitals) { flex-direction: column; align-items: start; gap: 1px; font-size: 10.5px; line-height: 1.05; }
+	.compact-vitals :deep(.vital img) { width: 10px; height: 10px; }
+	.hands { --hands-slot: 30px; --hands-gap: 3px; }
+	.offhand-frame { padding: 1px; }
+	.hud-details { width: 26px; height: 26px; min-height: 26px; }
+	.hud-collapse { width: 20px; height: 26px; min-height: 24px; }
+}
+@media (pointer: coarse), (max-width: 760px) {
+	.player-hud { padding: 2px 6px; }
+	.expanded-status { padding-bottom: 2px; }
 	.hud-row { gap: 5px; }
-	.compact-vitals { padding: 3px 6px; gap: 4px; }
-	.compact-vitals :deep(.player-vitals) { flex-direction: column; align-items: start; gap: 1px; font-size: 11px; line-height: 1.1; }
-	.compact-vitals :deep(.vital img) { width: 11px; height: 11px; }
-	.hands { --hands-gap: 4px; }
-	.hud-details { width: 30px; height: 30px; min-height: 30px; }
-	.hud-collapse { width: 20px; height: 28px; }
+	.hands { --hands-slot: 30px; --hands-gap: 4px; }
+	.offhand-frame { padding: 1px; }
+	.hud-chip { min-height: 26px; padding: 2px 6px; }
+	.hud-details { width: 26px; height: 26px; min-height: 26px; }
+	.hud-collapse { height: 26px; min-height: 24px; }
+}
+@media (max-height: 500px) {
+	.player-hud { padding: 2px 4px; }
+	.hands { --hands-slot: 26px; --hands-gap: 3px; }
+	.hud-chip, .hud-details { min-height: 24px; height: 24px; }
+	.hud-collapse { height: 24px; min-height: 22px; }
 }
 </style>

@@ -51,7 +51,8 @@ test('global settings persist across restarts, redact guestPassword from guests,
 			autoBlockEnabled: true,
 			autoBlockAttempts: 5,
 			autoBlockMinutes: 60
-		}
+		},
+		knownIps: []
 	});
 
 	// Rejects non-boolean
@@ -158,7 +159,8 @@ test('global settings persist across restarts, redact guestPassword from guests,
 			autoBlockEnabled: true,
 			autoBlockAttempts: 5,
 			autoBlockMinutes: 60
-		}
+		},
+		knownIps: []
 	});
 
 	const history = await (await fetch(restartedBase + '/api/access', { headers: ownerHeaders })).json();

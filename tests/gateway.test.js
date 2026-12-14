@@ -85,7 +85,7 @@ test('missing mod returns a useful offline response without exposing local error
 
 test('repeated bad passwords are throttled', async t => {
 	const base = await setup(t, async () => ({ status: 200, body: {} }));
-	for (let attempt = 0; attempt < 5; attempt++) assert.equal((await fetch(`${base}/api/state`)).status, 401);
+	for (let attempt = 0; attempt < 3; attempt++) assert.equal((await fetch(`${base}/api/state`)).status, 401);
 	const throttled = await fetch(`${base}/api/state`);
 	assert.equal(throttled.status, 429);
 	assert.ok(Number(throttled.headers.get('retry-after')) > 0);

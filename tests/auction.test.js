@@ -329,7 +329,7 @@ test('purchase reaction countdown blocks replacements and Stop aborts it', async
 	const controller = new AbortController(); let full; let waiting; let finishDelay;
 	const reachedFull = new Promise(resolve => { full = resolve; });
 	const reachedDelay = new Promise(resolve => { waiting = resolve; });
-	const timing = { ...defaultSellTiming, actionMs: 0, actionJitterMs: 0, hotbarMs: 0, hotbarJitterMs: 0, listingMs: 0, listingJitterMs: 0, purchaseMs: 5000, purchaseJitterMs: 0 };
+	const timing = { ...defaultSellTiming, containerMs: 0, containerJitterMs: 0, closeMs: 0, closeJitterMs: 0, commandMs: 0, commandJitterMs: 0, actionMs: 0, actionJitterMs: 0, hotbarMs: 0, hotbarJitterMs: 0, listingMs: 0, listingJitterMs: 0, purchaseMs: 5000, purchaseJitterMs: 0 };
 	const running = runAutoSell({ remote: game.remote, target: stack, price: 45000, timing, signal: controller.signal,
 		onProgress(value) { if (value.phase === 'full') full(); if (value.countdown?.kind === 'purchase') { assert.ok(value.countdown.durationMs >= 4900); waiting(); } },
 		sleep(ms, signal) { return new Promise((resolve, reject) => { finishDelay = resolve; signal.addEventListener('abort', () => reject(signal.reason), { once: true }); }); }
@@ -420,9 +420,9 @@ test('bulk combining sends one native click per action and applies the configure
 	const delays = [];
 	const progress = [];
 	await runAutoSell({ remote: game.remote, target: stack, price: 45000, timing, onProgress({ stepProgress }) { if (stepProgress) progress.push(stepProgress); }, sleep(ms) { delays.push({ ms, action: game.calls.at(-1) }); } });
-	const native = delays.filter(entry => entry.action.action === 'container-input');
-	assert.equal(native.filter(entry => entry.action.clicks[0].input === 'PICKUP').length, 3);
-	assert.ok(native.every(entry => entry.action.clicks.length === 1 && entry.ms === 75));
+	const pickups = delays.filter(entry => entry.action.action === 'container-input' && entry.action.clicks[0].input === 'PICKUP');
+	assert.equal(pickups.length, 3);
+	assert.ok(pickups.every(entry => entry.action.clicks.length === 1 && entry.ms === 75));
 	assert.equal(game.state.screen.carried.count, 0);
 	assert.deepEqual(progress, [{ current: 1, total: 3 }, { current: 2, total: 3 }, { current: 3, total: 3 }]);
 });

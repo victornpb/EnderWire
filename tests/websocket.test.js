@@ -20,6 +20,7 @@ async function setup(t, action) {
 	const calls = [];
 	const server = createGateway({ password: 'foobar',
 		async bridge(path, method, body) {
+			if (path === '/message') return { status: 200, body: { ok: true } };
 			calls.push({ path, method, body });
 			if (action) return action(path, body, state);
 			return { status: 200, body: { ok: true, state, changes: [] } };

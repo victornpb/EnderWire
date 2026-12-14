@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
-import { findJavaHome } from '../.build/java-home.js';
+import { findJavaHome } from '../.scripts/java-home.js';
 
 test('actual Java guards reject stale items, missing paths, wrong types and malformed assertions', () => {
 	const javaHome = findJavaHome();

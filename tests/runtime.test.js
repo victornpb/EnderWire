@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,14 +15,25 @@ for (const mode of ['node-production', 'node-development', 'bun-production']) {
 		await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
 		const port = reservation.address().port;
 		await new Promise(resolve => reservation.close(resolve));
+		const bridgeToken = '0123456789abcdef0123456789abcdef';
+		const bridge = createHttpServer((request, response) => {
+			if (request.url === '/password' && request.headers.authorization === `Bearer ${bridgeToken}`) {
+				response.writeHead(200, { 'Content-Type': 'application/json' });
+				response.end(JSON.stringify({ password: 'foobar' }));
+				return;
+			}
+			response.writeHead(404).end();
+		});
+		await new Promise(resolve => bridge.listen(0, '127.0.0.1', resolve));
+		const bridgePort = bridge.address().port;
 		const temporary = await mkdtemp(join(tmpdir(), 'enderwire-runtime-'));
 		const configPath = join(temporary, 'config.json');
-		await writeFile(configPath, JSON.stringify({ host: '127.0.0.1', port, password: 'foobar', guestEnabled: false, guestPassword: '', minecraftDir: '' }));
+		await writeFile(configPath, JSON.stringify({ host: '127.0.0.1', port, bridgePort, bridgeToken, password: 'foobar', guestEnabled: false, guestPassword: '', minecraftDir: '' }));
 		const child = spawn(mode.startsWith('bun') ? 'bun' : process.execPath, ['src/server/api/server.js', ...(mode.includes('development') ? ['--dev'] : [])], {
 			env: { ...process.env, ENDERWIRE_CONFIG_PATH: configPath },
 			stdio: ['ignore', 'pipe', 'pipe']
 		});
-		t.after(async () => { child.kill(); await rm(temporary, { recursive: true, force: true }); });
+		t.after(async () => { child.kill(); bridge.close(); await rm(temporary, { recursive: true, force: true }); });
 		let errors = '';
 		child.stderr.on('data', chunk => { errors += chunk; });
 		await new Promise((resolve, reject) => {

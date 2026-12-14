@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { findJavaHome } from '../.build/java-home.js';
+import { findJavaHome } from '../.scripts/java-home.js';
 
 test('Java identity cache delegates to native component equality and ignores display strings and count', () => {
 	const javaHome = findJavaHome();

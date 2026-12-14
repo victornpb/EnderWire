@@ -10,7 +10,7 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, brow
 	const tabs = page.getByRole('navigation', { name: 'Remote views' });
 	const donutTabs = page.getByRole('navigation', { name: 'DonutSMP views' });
 	await expect(donutTabs.getByRole('button', { name: 'Buy Auction', exact: true })).toHaveAttribute('aria-current', 'true');
-	await expect(tabs.getByRole('button')).toHaveText(['Live', 'Inventory', 'DonutSMP', 'Chat', 'Control Panel']);
+	await expect(tabs.getByRole('button')).toHaveText(['Live', 'Inventory', 'DonutSMP', 'Chat']);
 	await expect(donutTabs.getByRole('button')).toHaveText(['Buy Auction', 'Market', 'Orders']);
 	const header = page.locator('header[aria-label="Session and game settings"]');
 	await header.getByRole('button', { name: 'Menu', exact: true }).click();
@@ -22,9 +22,16 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, brow
 	await expect(page).toHaveURL('/donutsmp/buy');
 	await expect(donutTabs.getByRole('button', { name: 'Auto Sell', exact: true })).toHaveCount(0);
 
-	// Enabling Auto Sell in Control Panel reveals the tab and enables its route.
-	await tabs.getByRole('button', { name: 'Control Panel', exact: true }).click();
-	await page.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /Automation/ }).click();
+	// Settings is accessed from the menu by default, and can be pinned as a tab.
+	await header.getByRole('button', { name: 'Menu', exact: true }).click();
+	await header.getByRole('button', { name: 'Settings', exact: true }).click();
+	const showSettingsTab = page.getByLabel('Show Settings tab');
+	await expect(showSettingsTab).not.toBeChecked();
+	await showSettingsTab.check();
+	await expect(tabs.getByRole('button')).toHaveText(['Live', 'Inventory', 'DonutSMP', 'Chat', 'Settings']);
+
+	// Enabling Auto Sell in Settings reveals the tab and enables its route.
+	await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /Automation/ }).click();
 	await page.getByLabel('Enable Auto Sell tab').check();
 	await tabs.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await expect(donutTabs.getByRole('button')).toHaveText(['Buy Auction', 'Market', 'Auto Sell', 'Orders']);
@@ -37,7 +44,7 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, brow
 		[tabs, 'Inventory', '/inventory'],
 		[tabs, 'Live', '/live'],
 		[tabs, 'Chat', '/chat'],
-		[tabs, 'Control Panel', '/control-panel']
+		[tabs, 'Settings', '/settings']
 	]) {
 		const tab = nav.getByRole('button', { name, exact: true });
 		await tab.click();
@@ -46,7 +53,7 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, brow
 		await expect(tab).toHaveAttribute('aria-current', 'true');
 		await expect(page).toHaveURL(path);
 	}
-	await expect(page.getByRole('region', { name: 'Control Panel' }).getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
 
 	// Global Auto Sell setting is active on a separate browser context with empty localStorage and syncs live.
 	const otherContext = await browser.newContext();
@@ -59,7 +66,7 @@ test('main tabs and DonutSMP views restore from their URLs', async ({ page, brow
 		await expect(otherPage.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button', { name: 'Auto Sell', exact: true })).toBeVisible();
 
 		// Disabling on the first browser live-hides Auto Sell on the second browser.
-		await page.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /Automation/ }).click();
+		await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /Automation/ }).click();
 		await page.getByLabel('Enable Auto Sell tab').uncheck();
 		await expect(otherPage).toHaveURL('/donutsmp/buy');
 		await expect(otherPage.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button', { name: 'Auto Sell', exact: true })).toHaveCount(0);
@@ -116,23 +123,23 @@ test('Market item view labels Buy in Auction and smart-selects /stack vs /item f
 	await expect(basisGroup.getByRole('button', { name: 'Item', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('Control Panel sections route via URL and fall back for guests', async ({ page, browser, request }) => {
+test('Settings sections route via URL and fall back for guests', async ({ page, browser, request }) => {
 	await request.post('/__fixture', { data: { state: fixture(), settings: { guestEnabled: true, guestPassword: '' } } });
-	await page.goto('/control-panel/security');
+	await page.goto('/settings/security');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 
-	const cpNav = page.getByRole('navigation', { name: 'Control Panel sections' });
-	await expect(page).toHaveURL('/control-panel/security');
-	await expect(cpNav.getByRole('button', { name: /Security/ })).toHaveAttribute('aria-current', 'page');
+	const settingsNav = page.getByRole('navigation', { name: 'Settings sections' });
+	await expect(page).toHaveURL('/settings/security');
+	await expect(settingsNav.getByRole('button', { name: /Security/ })).toHaveAttribute('aria-current', 'page');
 	await expect(page.locator('#cp-connection-history')).toBeVisible();
 
 	for (const [label, path] of [
-		[/Guests/, '/control-panel/guests'],
-		[/Automation/, '/control-panel/automation'],
-		[/General/, '/control-panel']
+		[/Guests/, '/settings/guests'],
+		[/Automation/, '/settings/automation'],
+		[/General/, '/settings']
 	]) {
-		const btn = cpNav.getByRole('button', { name: label });
+		const btn = settingsNav.getByRole('button', { name: label });
 		await btn.click();
 		await expect(page).toHaveURL(path);
 		await page.reload();
@@ -140,28 +147,28 @@ test('Control Panel sections route via URL and fall back for guests', async ({ p
 		await expect(btn).toHaveAttribute('aria-current', 'page');
 	}
 
-	await cpNav.getByRole('button', { name: /Security/ }).click();
-	await expect(page).toHaveURL('/control-panel/security');
+	await settingsNav.getByRole('button', { name: /Security/ }).click();
+	await expect(page).toHaveURL('/settings/security');
 	await page.goBack();
-	await expect(page).toHaveURL('/control-panel');
-	await expect(cpNav.getByRole('button', { name: /General/ })).toHaveAttribute('aria-current', 'page');
+	await expect(page).toHaveURL('/settings');
+	await expect(settingsNav.getByRole('button', { name: /General/ })).toHaveAttribute('aria-current', 'page');
 	await page.goForward();
-	await expect(page).toHaveURL('/control-panel/security');
-	await expect(cpNav.getByRole('button', { name: /Security/ })).toHaveAttribute('aria-current', 'page');
+	await expect(page).toHaveURL('/settings/security');
+	await expect(settingsNav.getByRole('button', { name: /Security/ })).toHaveAttribute('aria-current', 'page');
 
-	// /control-panel/general resolves to General
-	await page.goto('/control-panel/general');
-	await expect(cpNav.getByRole('button', { name: /General/ })).toHaveAttribute('aria-current', 'page');
+	// /settings/general resolves to General
+	await page.goto('/settings/general');
+	await expect(settingsNav.getByRole('button', { name: /General/ })).toHaveAttribute('aria-current', 'page');
 
-	// Guest visiting owner-only /control-panel/security falls back to /control-panel
+	// Guest visiting owner-only /settings/security falls back to /settings
 	const guestContext = await browser.newContext();
 	const guestPage = await guestContext.newPage();
 	try {
-		await guestPage.goto('/control-panel/security');
+		await guestPage.goto('/settings/security');
 		await guestPage.getByRole('button', { name: 'Guest', exact: true }).click();
 		await guestPage.getByRole('button', { name: 'Connect to your client' }).click();
-		await expect(guestPage).toHaveURL('/control-panel');
-		await expect(guestPage.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /General/ })).toHaveAttribute('aria-current', 'page');
+		await expect(guestPage).toHaveURL('/settings');
+		await expect(guestPage.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /General/ })).toHaveAttribute('aria-current', 'page');
 	} finally {
 		await guestContext.close();
 	}

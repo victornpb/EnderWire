@@ -11,8 +11,9 @@ test.beforeEach(async ({ page }, testInfo) => {
 	await page.request.post('/__fixture', { data: { state, full: false } });
 	await page.goto('/'); await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
-	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
-	await page.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /Automation/ }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /Automation/ }).click();
 	await page.getByLabel('Enable Auto Sell tab').check();
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
@@ -274,8 +275,9 @@ test('Node keeps selling across refresh and restores its full-house wait', async
 	test.setTimeout(30000);
 	await page.getByText('Sell settings', { exact: true }).click();
 	await expect(page.getByLabel('Total auction slots', { exact: true })).toHaveValue('6');
-	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
-	await page.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /Automation/ }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /Automation/ }).click();
 	for (const [label, base, extra] of [
 		['Container inspection', '1s', '1s500ms'],
 		['Navigation clicks', '500ms', '1s'],
@@ -416,8 +418,9 @@ test('editing a stopped sale offers a new run and starts it with the edited pric
 
 test('custom purchase delay counts down across refresh before a replacement listing', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 1000 });
-	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
-	await page.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /Automation/ }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /Automation/ }).click();
 	await page.getByLabel('Container inspection base delay', { exact: true }).fill('0');
 	await page.getByLabel('Container inspection random extra', { exact: true }).fill('0');
 	await page.getByLabel('Close inventory base delay', { exact: true }).fill('0');
@@ -512,8 +515,9 @@ test('the sell timeline groups collection and remains visible after completion',
 	await page.getByLabel('Collect delivered orders when sellable inventory runs out').check();
 	await page.getByLabel('Slots per collection').selectOption('9');
 	await page.getByRole('button', { name: 'Save directive' }).click();
-	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
-	await page.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /Automation/ }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /Automation/ }).click();
 	for (const label of ['Container inspection', 'Navigation clicks', 'Close inventory', 'Type command', 'Item moves', 'Hotbar selection', 'Between listings']) {
 		await page.getByLabel(label + ' base delay', { exact: true }).fill('0');
 		await page.getByLabel(label + ' random extra', { exact: true }).fill('0');
@@ -557,8 +561,9 @@ test('all edited Sell fields and Settings state survive refresh without starting
 	await expect(relist.locator('option:checked')).toHaveText('Half (2)');
 	await relist.selectOption({ label: '3' });
 	await page.getByRole('button', { name: 'Save directive' }).click();
-	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
-	await page.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /Automation/ }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /Automation/ }).click();
 	await page.getByLabel('After a purchase random extra', { exact: true }).fill('15000');
 	await page.reload();
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
@@ -573,8 +578,9 @@ test('all edited Sell fields and Settings state survive refresh without starting
 	await expect(page.getByLabel('Tax', { exact: true })).toHaveValue('3');
 	await expect(page.getByLabel('Stack', { exact: true })).toHaveValue('32');
 	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
-	await page.getByRole('navigation', { name: 'Control Panel sections' }).getByRole('button', { name: /Automation/ }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /Automation/ }).click();
 	await expect(page.getByLabel('After a purchase random extra', { exact: true })).toBeVisible();
 	await expect(page.getByLabel('After a purchase random extra', { exact: true })).toHaveValue('15s');
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();

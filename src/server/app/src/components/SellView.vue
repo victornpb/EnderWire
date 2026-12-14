@@ -297,7 +297,7 @@
 							</div>
 						</div>
 						<footer class="auction-footer">
-							<button type="button" class="text-button sell-delay-link" @click="$emit('open-control-panel')">Change sell delays in Control Panel</button>
+							<button type="button" class="text-button sell-delay-link" @click="$emit('open-settings')">Change sell delays in Settings</button>
 						</footer>
 					</div>
 				</details>
@@ -414,7 +414,7 @@ import { supportsBridge } from '../../../shared/bridge.js';
 import { createRequestId } from '../request-id.js';
 
 const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, config: { type: Object, required: true }, run: { type: Object, required: true }, enabled: Boolean, available: Boolean, canRefreshAuction: Boolean, canSkipCooldown: Boolean });
-const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'settings-toggle', 'update:settings', 'update:directives', 'update:disabled-directive', 'open-control-panel', 'refresh-auction', 'skip-cooldown']);
+const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'settings-toggle', 'update:settings', 'update:directives', 'update:disabled-directive', 'open-settings', 'refresh-auction', 'skip-cooldown']);
 const editorDialog = useTemplateRef('editor-dialog');
 const inventoryPreferenceKey = `${__APP_SLUG_NAME__}:sell-inventory-open`;
 let savedInventoryPreference = null;

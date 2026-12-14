@@ -35,7 +35,11 @@
 		</template>
 		<template v-else-if="name === 'filter'"><path d="M3 5h18l-7 8v6l-4 2v-8Z" /></template>
 		<template v-else-if="name === 'collapse'"><path d="m6 14 6-6 6 6" /></template>
-		<template v-else-if="name === 'settings'"><path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6" /></template>
+		<template v-else-if="name === 'sliders'"><path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6" /></template>
+		<template v-else-if="name === 'settings'">
+			<circle cx="12" cy="12" r="3" />
+			<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+		</template>
 		<template v-else-if="name === 'expand-screen'"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" /></template>
 		<template v-else-if="name === 'pip-dock'"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16M7 12h5m-2.5-2.5L12 12l-2.5 2.5" /></template>
 		<template v-else-if="name === 'pip-float'"><path d="M14 4h6v6M11 13l9-9M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" /></template>

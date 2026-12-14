@@ -182,9 +182,9 @@
 					</button>
 				</div>
 				<div class="menu-section menu-items">
-					<button class="menu-item" type="button" :aria-current="ui.tab === 'control-panel' ? 'page' : undefined" @click="openControlPanelFromMenu()">
+					<button class="menu-item" type="button" :aria-current="ui.tab === 'settings' ? 'page' : undefined" @click="openSettingsFromMenu()">
 						<UiIcon name="settings" />
-						<span class="menu-item-label">Control panel</span>
+						<span class="menu-item-label">Settings</span>
 					</button>
 					<button class="menu-item danger-item" type="button" :title="'Log out of ' + appName" @click="disconnect">
 						<UiIcon name="logout" />
@@ -207,11 +207,11 @@
 				</button>
 			</nav>
 			<button v-if="landscapeControl" class="nav-tab mobile-menu-trigger" type="button" aria-label="Fullscreen" title="Maximize game view" @click="toggleLandscapeFullscreen"><UiIcon name="expand-screen" /></button>
-			<button v-if="compactControl" id="more-trigger" class="nav-tab mobile-menu-trigger" :class="{ 'has-alert': ui.offline || !ui.state.connected }" type="button" popovertarget="more-menu" aria-label="More" :title="ui.offline ? ui.connectionError : !ui.state.connected ? 'Player offline' : 'Session and game settings'"><UiIcon name="more" /><span v-if="ui.offline || !ui.state.connected" class="menu-alert-dot" aria-hidden="true"></span></button>
+			<button v-if="compactControl" id="more-trigger" class="nav-tab mobile-menu-trigger" :class="{ 'has-alert': ui.offline || !ui.state.connected }" type="button" popovertarget="more-menu" aria-label="Menu" :title="ui.offline ? ui.connectionError : !ui.state.connected ? 'Player offline' : 'Session and game settings'"><UiIcon name="menu" /><span v-if="ui.offline || !ui.state.connected" class="menu-alert-dot" aria-hidden="true"></span></button>
 		</div>
 		<div v-if="landscapeControl && ui.landscapeImmersive" class="immersive-bar" data-local-keys>
 			<button class="immersive-btn" type="button" aria-label="Exit fullscreen" title="Show navigation bar" @click="toggleLandscapeFullscreen"><UiIcon name="collapse" /></button>
-			<button class="immersive-btn" :class="{ 'has-alert': ui.offline || !ui.state.connected }" type="button" popovertarget="more-menu" aria-label="More" :title="ui.offline ? ui.connectionError : !ui.state.connected ? 'Player offline' : 'Session and game settings'"><UiIcon name="more" /><span v-if="ui.offline || !ui.state.connected" class="menu-alert-dot" aria-hidden="true"></span></button>
+			<button class="immersive-btn" :class="{ 'has-alert': ui.offline || !ui.state.connected }" type="button" popovertarget="more-menu" aria-label="Menu" :title="ui.offline ? ui.connectionError : !ui.state.connected ? 'Player offline' : 'Session and game settings'"><UiIcon name="menu" /><span v-if="ui.offline || !ui.state.connected" class="menu-alert-dot" aria-hidden="true"></span></button>
 		</div>
 		<div v-if="ui.journal.error" class="message-bar error" role="alert">{{ ui.journal.error }}</div>
 		<div v-if="ui.error" class="message-bar error" role="alert"><span>{{ ui.error }}</span><button class="text-button" @click="ui.error = ''">Dismiss</button></div>
@@ -231,7 +231,7 @@
 						</nav>
 					</div>
 					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :route="ui.buyRoute" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" @sync-route="syncBuyUrl" @open-market="openBuyItemInMarket" />
-					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" :can-skip-cooldown="canSkipSellCooldown" @refresh-auction="refreshSellAuction" @skip-cooldown="skipSellCooldown" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-control-panel="openControlPanel('automation')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
+					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" :can-skip-cooldown="canSkipSellCooldown" @refresh-auction="refreshSellAuction" @skip-cooldown="skipSellCooldown" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-settings="openSettings('automation')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :view="ui.market.view" :capture="ui.market.run.capture" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :last-item="ui.market.lastItem" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @close="closeMarketItem" @open-buy="openMarketItemInBuy" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
@@ -291,13 +291,13 @@
 						</div>
 					</form>
 				</section>
-				<section v-show="ui.tab === 'control-panel'" class="control-panel" aria-labelledby="control-panel-title">
+				<section v-show="ui.tab === 'settings'" class="settings-panel" aria-labelledby="settings-title">
 					<header class="cp-hero">
 						<div class="cp-hero-top">
 							<div class="cp-hero-identity">
 								<span class="cp-hero-emblem" aria-hidden="true"><UiIcon name="settings" /></span>
 								<div class="cp-hero-heading">
-									<h1 id="control-panel-title">Control Panel</h1>
+									<h1 id="settings-title">Settings</h1>
 									<div class="cp-hero-sub">
 										<span v-if="ui.state.player" class="cp-hero-player">{{ ui.state.player.name }}</span>
 										<span v-if="ui.state.player" class="cp-hero-sep" aria-hidden="true">&middot;</span>
@@ -313,7 +313,7 @@
 						</div>
 						<div class="cp-hero-bar">
 							<p v-if="ui.guest" class="muted cp-guest-note">Guest access is read-only. Session and security controls are hidden.</p>
-							<Teleport v-else defer to="#header-session-controls" :disabled="ui.tab === 'control-panel'">
+							<Teleport v-else defer to="#header-session-controls" :disabled="ui.tab === 'settings'">
 								<div class="session-controls">
 									<div class="session-actions" :class="{ confirming: ui.confirmStop }">
 										<template v-if="ui.confirmStop">
@@ -340,8 +340,8 @@
 					</header>
 					<div class="cp-layout">
 						<aside class="cp-rail">
-							<nav class="cp-nav" aria-label="Control Panel sections">
-								<button v-for="item in cpNavItems" :key="item.id" type="button" class="cp-nav-item" :class="{ active: activeCpSection === item.id }" :aria-current="activeCpSection === item.id ? 'page' : undefined" @click="openControlPanel(item.id)">
+							<nav class="cp-nav" aria-label="Settings sections">
+								<button v-for="item in settingsNavItems" :key="item.id" type="button" class="cp-nav-item" :class="{ active: activeSettingsSection === item.id }" :aria-current="activeSettingsSection === item.id ? 'page' : undefined" @click="openSettings(item.id)">
 									<UiIcon :name="item.icon" />
 									<span class="cp-nav-text">
 										<span class="cp-nav-label">{{ item.label }}</span>
@@ -356,7 +356,7 @@
 							</footer>
 						</aside>
 						<div class="cp-content">
-							<div v-if="activeCpSection === 'general'" class="cp-group">
+							<div v-if="activeSettingsSection === 'general'" class="cp-group">
 								<div id="cp-containers" class="cp-card">
 									<div class="cp-card-header">
 										<div class="cp-card-title">
@@ -407,6 +407,16 @@
 										<span class="cp-card-meta">This browser</span>
 									</div>
 									<div class="cp-card-body cp-settings-list">
+										<label class="cp-setting-row cp-toggle-row" for="cp-show-settings-tab">
+											<span class="cp-setting-info">
+												<span class="cp-setting-title">Show Settings tab</span>
+												<span class="cp-setting-desc">Pin Settings in the main navigation bar instead of only in the menu.</span>
+											</span>
+											<span class="cp-switch-wrap">
+												<input id="cp-show-settings-tab" class="cp-toggle-input" type="checkbox" :checked="ui.showSettingsTab" @change="setShowSettingsTab($event.target.checked)">
+												<span class="cp-switch" aria-hidden="true"></span>
+											</span>
+										</label>
 										<div class="cp-setting-row">
 											<span class="cp-setting-info">
 												<span class="cp-setting-title">Reset all preferences</span>
@@ -421,7 +431,7 @@
 									</div>
 								</div>
 							</div>
-							<div v-else-if="activeCpSection === 'automation'" class="cp-group">
+							<div v-else-if="activeSettingsSection === 'automation'" class="cp-group">
 								<div id="cp-features" class="cp-card">
 									<div class="cp-card-header">
 										<div class="cp-card-title">
@@ -446,11 +456,11 @@
 								</div>
 								<SellTimingSettings v-if="!ui.guest" :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
 							</div>
-							<div v-else-if="activeCpSection === 'guests' && !ui.guest" class="cp-group">
-								<GuestAccessPanel section="guests" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.cpHistorySearch" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.cpHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
+							<div v-else-if="activeSettingsSection === 'guests' && !ui.guest" class="cp-group">
+								<GuestAccessPanel section="guests" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.settingsHistorySearch" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.settingsHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
 							</div>
-							<div v-else-if="activeCpSection === 'security' && !ui.guest" class="cp-group">
-								<GuestAccessPanel section="security" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.cpHistorySearch" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.cpHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
+							<div v-else-if="activeSettingsSection === 'security' && !ui.guest" class="cp-group">
+								<GuestAccessPanel section="security" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.settingsHistorySearch" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.settingsHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
 							</div>
 							<footer class="cp-footer">
 								<span>{{ appName }} v{{ appVersion }}</span>
@@ -591,7 +601,7 @@ const chatDock = useTemplateRef('chat-dock');
 const chatPageInput = useTemplateRef('chat-page-input');
 const buyConfirmDialogEl = useTemplateRef('buy-confirm-dialog');
 const donutTabs = [{ id: 'buy', label: 'Buy Auction' }, { id: 'market', label: 'Market' }, { id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }];
-const tabs = [{ id: 'live', label: 'Live', icon: 'live' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP' }, { id: 'chat', label: 'Chat' }, { id: 'control-panel', label: 'Control Panel', icon: 'settings' }];
+const tabs = [{ id: 'live', label: 'Live', icon: 'live' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP' }, { id: 'chat', label: 'Chat' }, { id: 'settings', label: 'Settings' }];
 const modes = [{ id: 'interact', label: 'Interact' }, { id: 'inspect', label: 'Inspect' }, { id: 'left', label: 'Left click' }, { id: 'right', label: 'Right click' }, { id: 'quick-move', label: 'Shift click' }];
 const touchDevice = matchMedia('(pointer: coarse)').matches;
 const mobileLaunch = touchDevice || innerWidth <= 760;
@@ -600,11 +610,13 @@ const pipDockKey = `${__APP_SLUG_NAME__}:pip-floating`;
 const autoSwitchContainerKey = `${__APP_SLUG_NAME__}:auto-switch-container`;
 const autoSwitchAuctionBuyKey = `${__APP_SLUG_NAME__}:auto-switch-auction-buy`;
 const buyConfirmModeKey = `${__APP_SLUG_NAME__}:buy-confirm-mode`;
+const showSettingsTabKey = `${__APP_SLUG_NAME__}:show-settings-tab`;
 let savedPipState = !mobileLaunch;
 let savedPipFloating = false;
 let savedAutoSwitchContainer = true;
 let savedAutoSwitchAuctionBuy = false;
 let savedBuyConfirmMode = 'inventory';
+let savedShowSettingsTab = false;
 try {
 	const saved = localStorage.getItem(pipStateKey);
 	if (saved === 'true' || saved === 'false') savedPipState = saved === 'true';
@@ -613,7 +625,8 @@ try { savedPipFloating = localStorage.getItem(pipDockKey) === 'true'; } catch { 
 try { if (localStorage.getItem(autoSwitchContainerKey) === 'false') savedAutoSwitchContainer = false; } catch { }
 try { savedAutoSwitchAuctionBuy = localStorage.getItem(autoSwitchAuctionBuyKey) === 'true'; } catch { }
 try { if (localStorage.getItem(buyConfirmModeKey) === 'dialog') savedBuyConfirmMode = 'dialog'; } catch { }
-const ui = reactive({ password: '', showPassword: false, guest: false, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', cpSection: 'general', cpHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+try { savedShowSettingsTab = localStorage.getItem(showSettingsTabKey) === 'true'; } catch { }
+const ui = reactive({ password: '', showPassword: false, guest: false, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -689,7 +702,7 @@ const connectionIndicatorLabel = computed(() => {
 	return connectionBreakdownText.value ? `${total} connected (${connectionBreakdownText.value})` : `${total} connected`;
 });
 const connectionIndicatorTitle = computed(() => ui.guest ? connectionIndicatorLabel.value : `${connectionIndicatorLabel.value} — View active connections and history`);
-const remoteTabs = computed(() => tabs.filter(tab => (tab.id !== 'donutsmp' || onDonutSmp.value) && (tab.id !== 'live' || canWatchStream.value)));
+const remoteTabs = computed(() => tabs.filter(tab => (tab.id !== 'donutsmp' || onDonutSmp.value) && (tab.id !== 'live' || canWatchStream.value) && (tab.id !== 'settings' || ui.showSettingsTab)));
 const isMobileLayout = computed(() => touchDevice || ui.viewport.width <= 760);
 const autoSellAvailable = computed(() => ui.autoSellEnabled || Boolean(ui.sell?.running));
 const visibleDonutTabs = computed(() => donutTabs.filter(tab => tab.id !== 'sell' || autoSellAvailable.value));
@@ -728,6 +741,10 @@ function setAutoSwitchAuctionBuy(enabled) {
 function setBuyConfirmMode(mode) {
 	ui.buyConfirmMode = mode === 'dialog' ? 'dialog' : 'inventory';
 	try { localStorage.setItem(buyConfirmModeKey, ui.buyConfirmMode); } catch { }
+}
+function setShowSettingsTab(enabled) {
+	ui.showSettingsTab = Boolean(enabled);
+	try { localStorage.setItem(showSettingsTabKey, String(ui.showSettingsTab)); } catch { }
 }
 function applySettings(value) {
 	if (!value || typeof value !== 'object') return;
@@ -901,6 +918,7 @@ function resetAllPreferences() {
 	ui.autoSwitchContainer = true;
 	ui.autoSwitchAuctionBuy = false;
 	ui.buyConfirmMode = 'inventory';
+	ui.showSettingsTab = false;
 	Object.assign(ui.dock, { position: 'auto', bottom: 20, right: 25, collapsed: isMobile, hudCollapsed: false, statusMode: 'compact' });
 	Object.assign(ui.chatFilters, { chat: true, event: true, text: '', mode: 'contains' });
 	Object.assign(ui.market.view, defaultMarketView());
@@ -1422,9 +1440,9 @@ function readTabRoute() {
 		}
 		return null;
 	}
-	if (tab === 'control-panel') {
-		if (segments.length === 1) return { tab: 'control-panel', cpSection: 'general' };
-		if (segments.length === 2 && cpSections.has(segments[1])) return { tab: 'control-panel', cpSection: segments[1] };
+	if (tab === 'settings' || tab === 'control-panel') {
+		if (segments.length === 1) return { tab: 'settings', settingsSection: 'general' };
+		if (segments.length === 2 && settingsSections.has(segments[1])) return { tab: 'settings', settingsSection: segments[1] };
 		return null;
 	}
 	if (segments.length === 1 && tab === 'control') return { tab: 'live' };
@@ -1446,11 +1464,11 @@ function restoreTab() {
 		changeTab('donutsmp', { donutTab: 'buy', automatic: true });
 		return;
 	}
-	if (route?.tab === 'control-panel' && (route.cpSection === 'guests' || route.cpSection === 'security') && ui.guest) {
-		changeTab('control-panel', { cpSection: 'general', automatic: true });
+	if (route?.tab === 'settings' && (route.settingsSection === 'guests' || route.settingsSection === 'security') && ui.guest) {
+		changeTab('settings', { settingsSection: 'general', automatic: true });
 		return;
 	}
-	changeTab(route?.tab ?? 'inventory', { donutTab: route?.donutTab, cpSection: route?.cpSection, fromHistory: true });
+	changeTab(route?.tab ?? 'inventory', { donutTab: route?.donutTab, settingsSection: route?.settingsSection, fromHistory: true });
 	if (route?.tab === 'donutsmp' && route?.donutTab === 'market') applyMarketRoute(route);
 	if (route?.tab === 'donutsmp' && route?.donutTab === 'buy') {
 		const search = route.params ? route.params.toString() : '';
@@ -1458,15 +1476,15 @@ function restoreTab() {
 		ui.buyRoute = { query: route.buyQuery || '', search, version: ui.buyRoute.version + 1 };
 	}
 }
-function changeTab(tab, { donutTab = ui.donutTab, cpSection = ui.cpSection, automatic = false, fromHistory = false } = {}) {
+function changeTab(tab, { donutTab = ui.donutTab, settingsSection = ui.settingsSection, automatic = false, fromHistory = false } = {}) {
 	// The first game snapshot and job updates must leave explicit URLs available for restoration after login.
 	if (automatic && !ui.remote && readTabRoute()) return;
 	if (tab === 'live' && !canWatchStream.value) tab = 'inventory';
 	if (tab === 'donutsmp' && !onDonutSmp.value) tab = 'inventory';
 	if (tab === 'donutsmp' && donutTab === 'sell' && !autoSellAvailable.value) donutTab = 'buy';
-	if (tab === 'control-panel') {
-		if (!cpSections.has(cpSection)) cpSection = 'general';
-		if ((cpSection === 'guests' || cpSection === 'security') && ui.guest) cpSection = 'general';
+	if (tab === 'settings') {
+		if (!settingsSections.has(settingsSection)) settingsSection = 'general';
+		if ((settingsSection === 'guests' || settingsSection === 'security') && ui.guest) settingsSection = 'general';
 	}
 	if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab;
 	if (tab === 'live' && ui.tab !== 'live') {
@@ -1481,7 +1499,7 @@ function changeTab(tab, { donutTab = ui.donutTab, cpSection = ui.cpSection, auto
 	ui.gesture = null;
 	ui.tab = tab;
 	ui.donutTab = donutTab;
-	ui.cpSection = cpSection;
+	ui.settingsSection = settingsSection;
 	ui.selected = null;
 	ui.confirmDrop = false;
 	ui.confirmResetPrefs = false;
@@ -1498,8 +1516,8 @@ function changeTab(tab, { donutTab = ui.donutTab, cpSection = ui.cpSection, auto
 				const next = new URL(location.href);
 				next.pathname = tab === 'donutsmp'
 					? `/donutsmp/${donutTab}`
-					: tab === 'control-panel'
-						? (cpSection === 'general' ? '/control-panel' : `/control-panel/${cpSection}`)
+					: tab === 'settings'
+						? (settingsSection === 'general' ? '/settings' : `/settings/${settingsSection}`)
 						: `/${tab}`;
 				next.search = '';
 				return next;
@@ -1816,9 +1834,9 @@ async function connect(restore = false) {
 	} catch (error) { ui.loginError = error.message; }
 	finally { ui.connecting = false; }
 }
-const cpNavItems = computed(() => {
+const settingsNavItems = computed(() => {
 	const items = [
-		{ id: 'general', label: 'General', subtitle: 'Containers & browser', icon: 'settings' },
+		{ id: 'general', label: 'General', subtitle: 'Containers & browser', icon: 'sliders' },
 		{ id: 'automation', label: 'Automation', subtitle: 'Auto Sell & delays', icon: 'hourglass' }
 	];
 	if (!ui.guest) {
@@ -1831,19 +1849,19 @@ const cpNavItems = computed(() => {
 	}
 	return items;
 });
-const cpSections = new Set(['general', 'automation', 'guests', 'security']);
-const activeCpSection = computed(() => cpNavItems.value.some(item => item.id === ui.cpSection) ? ui.cpSection : 'general');
-function openControlPanel(section = 'general') {
-	changeTab('control-panel', { cpSection: section });
+const settingsSections = new Set(['general', 'automation', 'guests', 'security']);
+const activeSettingsSection = computed(() => settingsNavItems.value.some(item => item.id === ui.settingsSection) ? ui.settingsSection : 'general');
+function openSettings(section = 'general') {
+	changeTab('settings', { settingsSection: section });
 }
-function openControlPanelFromMenu(section = 'general') {
+function openSettingsFromMenu(section = 'general') {
 	closePopover('more-menu');
 	closePopover('app-menu');
-	openControlPanel(section);
+	openSettings(section);
 }
 function filterHistoryIp(ip) {
-	ui.cpHistorySearch = ip || '';
-	openControlPanel('security');
+	ui.settingsHistorySearch = ip || '';
+	openSettings('security');
 	void nextTick(() => {
 		document.getElementById('cp-connection-history')?.scrollIntoView({ block: 'nearest' });
 	});
@@ -1855,7 +1873,7 @@ function closePopover(id) {
 function openConnections() {
 	closePopover('more-menu');
 	closePopover('app-menu');
-	openControlPanel('security');
+	openSettings('security');
 }
 function openConnectionToast() {
 	ui.accessToasts = [];
@@ -1868,7 +1886,7 @@ function openConnectionToast() {
 async function openGuests() {
 	closePopover('more-menu');
 	closePopover('app-menu');
-	openControlPanel('guests');
+	openSettings('guests');
 }
 async function disconnectGuest(id) {
 	try { const response = await fetch('/api/guests?id=' + encodeURIComponent(id), { method: 'DELETE' }); if (!response.ok) throw new Error('Could not disconnect guest'); }
@@ -2661,7 +2679,7 @@ img { image-rendering: pixelated; }
 .menu-item.danger-item:hover:not(:disabled) :deep(svg) { color: #ffd9d9; }
 .menu-footer { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; font-size: 10px; letter-spacing: .01em; color: color-mix(in srgb, var(--muted) 78%, transparent); background: color-mix(in srgb, var(--input) 40%, transparent); }
 .menu-footer-sep { opacity: .45; }
-.control-panel {
+.settings-panel {
 	display: flex;
 	flex-direction: column;
 	gap: 16px;
@@ -3194,14 +3212,14 @@ img { image-rendering: pixelated; }
 	margin-right: auto;
 }
 
-.control-panel .session-controls {
+.settings-panel .session-controls {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	flex-wrap: wrap;
 	gap: 8px;
 }
-.control-panel .session-actions {
+.settings-panel .session-actions {
 	margin-left: 0;
 	flex: 1 1 auto;
 	min-width: 0;
@@ -3210,9 +3228,9 @@ img { image-rendering: pixelated; }
 	flex-wrap: wrap;
 	gap: 8px;
 }
-.control-panel .session-group { gap: 6px; }
-.control-panel .session-group-divider { display: none; }
-.control-panel .session-actions .game-button {
+.settings-panel .session-group { gap: 6px; }
+.settings-panel .session-group-divider { display: none; }
+.settings-panel .session-actions .game-button {
 	min-height: 32px;
 	padding: 4px 12px;
 	font-size: 12px;
@@ -3225,41 +3243,41 @@ img { image-rendering: pixelated; }
 	box-shadow: none;
 	text-shadow: none;
 }
-.control-panel .session-actions .game-button :deep(svg) { width: 14px; height: 14px; }
-.control-panel .session-actions .game-button:hover:not(:disabled) {
+.settings-panel .session-actions .game-button :deep(svg) { width: 14px; height: 14px; }
+.settings-panel .session-actions .game-button:hover:not(:disabled) {
 	background: #303030;
 	border-color: var(--muted);
 	color: var(--white);
 }
-.control-panel .session-actions .enable-button,
-.control-panel .session-actions .resume-button {
+.settings-panel .session-actions .enable-button,
+.settings-panel .session-actions .resume-button {
 	background: #203b23;
 	border-color: #3d6d42;
 	color: #d8f8db;
 }
-.control-panel .session-actions .enable-button:hover:not(:disabled),
-.control-panel .session-actions .resume-button:hover:not(:disabled) {
+.settings-panel .session-actions .enable-button:hover:not(:disabled),
+.settings-panel .session-actions .resume-button:hover:not(:disabled) {
 	background: #2c5430;
 	border-color: var(--online);
 	color: var(--white);
 }
-.control-panel .session-actions .close-screen-button {
+.settings-panel .session-actions .close-screen-button {
 	background: #3b2e14;
 	border-color: #7d6027;
 	color: #ffebc0;
 }
-.control-panel .session-actions .close-screen-button:hover:not(:disabled) {
+.settings-panel .session-actions .close-screen-button:hover:not(:disabled) {
 	background: #503e1b;
 	border-color: var(--accent);
 	color: var(--white);
 }
-.control-panel .session-actions .stop-button {
+.settings-panel .session-actions .stop-button {
 	background: #431c1c;
 	border-color: #853838;
 	color: #ffd2d2;
 }
-.control-panel .session-actions .stop-button:hover:not(:disabled),
-.control-panel .session-actions .confirm-stop-button {
+.settings-panel .session-actions .stop-button:hover:not(:disabled),
+.settings-panel .session-actions .confirm-stop-button {
 	background: var(--danger);
 	border-color: var(--error);
 	color: var(--white);
@@ -3335,7 +3353,7 @@ img { image-rendering: pixelated; }
 	gap: 0;
 	box-shadow: var(--pip-shadow);
 }
-.compact-session .brand, .compact-session .top-hotbar, .compact-session .session-actions { display: none; }
+.compact-session .brand, .compact-session .top-hotbar, .compact-session .top-connections, .compact-session .session-actions { display: none; }
 .compact-session .top-stats { order: 1; margin-left: 0; margin-right: 0; padding: 8px 12px; border-left: 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); justify-content: space-between; }
 .compact-session .app-menu { order: 2; display: flex; flex-direction: column; }
 #mobile-game-settings { order: 3; padding: 8px 10px; border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }

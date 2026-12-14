@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { fixture } from '../fixture.js';
 
-test('Control Panel manages guest access, password, stream permission, active guests, and connection history', async ({ page, browser, request }) => {
+test('Settings manages guest access, password, stream permission, active guests, and connection history', async ({ page, browser, request }) => {
 	const state = fixture();
 	state.session = 'guest-panel-session';
 	state.enabled = true;
@@ -13,11 +13,11 @@ test('Control Panel manages guest access, password, stream permission, active gu
 	});
 
 	await page.setViewportSize({ width: 1280, height: 900 });
-	await page.goto('/control-panel');
+	await page.goto('/settings');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 
-	const cpNav = page.getByRole('navigation', { name: 'Control Panel sections' });
+	const cpNav = page.getByRole('navigation', { name: 'Settings sections' });
 	const connIndicator = page.locator('.top-connections');
 	await expect(connIndicator).toHaveCount(0);
 	await cpNav.getByRole('button', { name: /Guests/ }).click();
@@ -141,9 +141,10 @@ test('Control Panel manages guest access, password, stream permission, active gu
 		await activeCard.getByRole('button', { name: /^All/ }).click();
 		await cpNav.getByRole('button', { name: /Guests/ }).click();
 
-		// Guest cannot see the Guests or Security tabs on Control Panel
-		await guestTabs.getByRole('button', { name: 'Control Panel', exact: true }).click();
-		const guestCpNav = guestPage.getByRole('navigation', { name: 'Control Panel sections' });
+		// Guest cannot see the Guests or Security tabs on Settings
+		await guestPage.getByRole('button', { name: 'Menu', exact: true }).click();
+		await guestPage.getByRole('button', { name: 'Settings', exact: true }).click();
+		const guestCpNav = guestPage.getByRole('navigation', { name: 'Settings sections' });
 		await expect(guestCpNav.getByRole('button', { name: /Guests/ })).toHaveCount(0);
 		await expect(guestCpNav.getByRole('button', { name: /Security/ })).toHaveCount(0);
 		await guestCpNav.getByRole('button', { name: /Automation/ }).click();
@@ -158,7 +159,7 @@ test('Control Panel manages guest access, password, stream permission, active gu
 		await expect(historyCard).toBeVisible();
 		await cpNav.getByRole('button', { name: /Guests/ }).click();
 
-		// Owner disconnects the guest directly from Control Panel -> header indicator disappears again
+		// Owner disconnects the guest directly from Settings -> header indicator disappears again
 		await guestCard.getByRole('button', { name: 'Disconnect', exact: true }).click();
 		await expect(guestCard).toContainText('No guests currently connected.');
 		await expect(toastStack).toContainText(/Disconnected.*Guest/i);
@@ -178,7 +179,7 @@ test('Control Panel manages guest access, password, stream permission, active gu
 	}
 });
 
-test('Control Panel IP Protection configures cooldown/auto-block and blocks/unblocks IPs from connections and history', async ({ page, browser, request }) => {
+test('Settings IP Protection configures cooldown/auto-block and blocks/unblocks IPs from connections and history', async ({ page, browser, request }) => {
 	const state = fixture();
 	state.session = 'ip-protection-session';
 	state.enabled = true;
@@ -196,20 +197,20 @@ test('Control Panel IP Protection configures cooldown/auto-block and blocks/unbl
 	});
 
 	await page.setViewportSize({ width: 1280, height: 900 });
-	await page.goto('/control-panel');
+	await page.goto('/settings');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 
-	const cpNav = page.getByRole('navigation', { name: 'Control Panel sections' });
+	const cpNav = page.getByRole('navigation', { name: 'Settings sections' });
 	const guestCard = page.locator('#cp-guest-access');
 	const ipCard = page.locator('#cp-ip-protection');
 	const historyCard = page.locator('#cp-connection-history');
 	await expect(cpNav).toBeVisible();
-	await page.screenshot({ path: '.local/control-panel-desktop.png' });
+	await page.screenshot({ path: '.local/settings-desktop.png' });
 	await cpNav.getByRole('button', { name: /Security/ }).click();
 	await expect(ipCard).toBeVisible();
 	await expect(guestCard).toHaveCount(0);
-	await page.screenshot({ path: '.local/control-panel-security.png' });
+	await page.screenshot({ path: '.local/settings-security.png' });
 	await expect(ipCard.getByLabel('Enable login cooldown')).toBeChecked();
 	await expect(ipCard.getByLabel('Auto-block IPs on repeated failures')).toBeChecked();
 
@@ -302,7 +303,8 @@ test('Control Panel IP Protection configures cooldown/auto-block and blocks/unbl
 		await expect(historyLog).not.toContainText('127.0.0.1');
 		await expect(historyLog).toContainText('198.51.100.42');
 		await page.reload();
-		await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
+		await page.getByRole('button', { name: 'Menu', exact: true }).click();
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
 		await cpNav.getByRole('button', { name: /Security/ }).click();
 		await expect(historyLog).not.toContainText('127.0.0.1');
 		await expect(historyLog).toContainText('198.51.100.42');
@@ -320,7 +322,7 @@ test('Control Panel IP Protection configures cooldown/auto-block and blocks/unbl
 		await expect(ipLookupDialog).toBeVisible();
 		await expect(ipLookupDialog).toContainText('San Jose, California, United States');
 		await expect(ipLookupDialog).toContainText('Example Telecom');
-		await page.screenshot({ path: '.local/control-panel-security.png' });
+		await page.screenshot({ path: '.local/settings-security.png' });
 		await ipLookupDialog.getByRole('button', { name: 'Filter IP', exact: true }).click();
 		await expect(searchInput).toHaveValue('198.51.100.42');
 		await expect(historyLog).not.toContainText('127.0.0.1');
@@ -342,11 +344,11 @@ test('Control Panel IP Protection configures cooldown/auto-block and blocks/unbl
 
 		await page.setViewportSize({ width: 390, height: 844 });
 		await activeConnCard.scrollIntoViewIfNeeded();
-		await page.screenshot({ path: '.local/control-panel-security-mobile.png' });
+		await page.screenshot({ path: '.local/settings-security-mobile.png' });
 		await historyCard.scrollIntoViewIfNeeded();
-		await page.screenshot({ path: '.local/control-panel-history-mobile.png' });
+		await page.screenshot({ path: '.local/settings-history-mobile.png' });
 		await cpNav.getByRole('button', { name: /General/ }).click();
-		await page.screenshot({ path: '.local/control-panel-mobile.png' });
+		await page.screenshot({ path: '.local/settings-mobile.png' });
 	} finally {
 		await remoteGuestContext.close();
 	}

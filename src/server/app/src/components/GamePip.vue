@@ -30,7 +30,7 @@
 			<div class="pip-bar pip-bar-bottom">
 				<button class="pip-ctrl-btn pip-pill-btn pip-quality-button" type="button" popovertarget="pip-quality"
 					aria-label="PiP streaming quality" title="PiP streaming quality" @pointerdown.stop @click="schedulePositionQuality">
-					<UiIcon name="settings" />
+					<UiIcon name="sliders" />
 					<span class="pip-pill-label">{{ quality.fps }} FPS &middot; {{ quality.width }}p</span>
 				</button>
 				<button v-if="!docked" class="pip-ctrl-btn pip-expand" type="button" aria-label="Open Live view" title="Open full Live view"

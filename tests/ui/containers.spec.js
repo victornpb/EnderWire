@@ -184,7 +184,7 @@ for (const width of [390, 1280]) {
 	});
 }
 
-test('containers auto-switch only from Control, return on close, and respect Control Panel setting', async ({ page }) => {
+test('containers auto-switch only from Control, return on close, and respect Settings option', async ({ page }) => {
 	const state = fixture();
 	state.enabled = true;
 	state.capabilities.menuPointer = true;
@@ -221,7 +221,8 @@ test('containers auto-switch only from Control, return on close, and respect Con
 	await expect(views.getByRole('button', { name: 'Live', exact: true })).toHaveAttribute('aria-current', 'true');
 
 	// Disabling Auto-switch on Control keeps the user on Control.
-	await views.getByRole('button', { name: 'Control Panel', exact: true }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	const autoSwitch = page.getByLabel('Auto-switch on Live');
 	await expect(autoSwitch).toBeChecked();
 	await autoSwitch.uncheck();
@@ -305,9 +306,10 @@ test('Buy Auction purchase confirmation dialog mode confirms in-place without le
 	const views = page.getByRole('navigation', { name: 'Remote views' });
 	const donutViews = page.getByRole('navigation', { name: 'DonutSMP views' });
 
-	await views.getByRole('button', { name: 'Control Panel', exact: true }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByRole('group', { name: 'Auction purchase confirmation' }).getByRole('button', { name: 'Dialog', exact: true }).click();
-	await page.screenshot({ path: '.local/control-panel-containers.png', fullPage: true });
+	await page.screenshot({ path: '.local/settings-containers.png', fullPage: true });
 
 	await views.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await donutViews.getByRole('button', { name: 'Buy Auction', exact: true }).click();

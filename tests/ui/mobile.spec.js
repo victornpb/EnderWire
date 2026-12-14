@@ -248,9 +248,10 @@ test('Control view overlays FPS, coords, and target on top-left and puts all set
 	await menu.getByRole('group', { name: 'Input layout' }).getByRole('button', { name: 'Off', exact: true }).click();
 	await expect(page.locator('.input-pane')).toHaveCount(0);
 
-	// Control Panel Reset all preferences restores defaults without deleting data keys.
+	// Settings Reset all preferences restores defaults without deleting data keys.
 	await page.evaluate(() => localStorage.setItem('enderwire:auction-search-history', JSON.stringify(['diamond'])));
-	await page.getByRole('button', { name: 'Control Panel', exact: true }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByLabel('Auto-switch on Live').uncheck();
 	await page.getByRole('group', { name: 'Auction purchase confirmation' }).getByRole('button', { name: 'Dialog', exact: true }).click();
 	const prefsCard = page.locator('.cp-card').filter({ hasText: 'Reset all preferences' });

@@ -68,7 +68,7 @@
 			<div class="buy-bar">
 				<div class="buy-filters" role="group" aria-label="Listing filters">
 					<div class="filter-toolbar">
-						<button class="filter-button" type="button" :aria-expanded="filters.panel === 'display'" aria-controls="auction-display-options" @click="openFilterPanel('display', 'auction-display-options', $event)"><UiIcon name="settings" /><span>Display options</span></button>
+						<button class="filter-button" type="button" :aria-expanded="filters.panel === 'display'" aria-controls="auction-display-options" @click="openFilterPanel('display', 'auction-display-options', $event)"><UiIcon name="sliders" /><span>Display options</span></button>
 						<button v-if="activeSortColumn" class="filter-chip" type="button" :aria-label="'Remove sorting by ' + activeSortColumn.label + ', ' + sortDirection(activeSortColumn)" title="Restore auction order" @click="filters.sort = 'slot'">
 							{{ activeSortColumn.label }} <span v-if="filters.sort === activeSortColumn.asc">&uarr;</span><span v-else>&darr;</span> &times;
 						</button>

@@ -29,7 +29,7 @@
 						</div>
 					</div>
 					<button v-if="!isEditingLayout" ref="control-menu-trigger" class="control-menu-trigger" type="button" popovertarget="control-settings-menu" aria-label="Control settings" title="Control settings" @pointerdown.stop data-local-keys>
-						<UiIcon name="settings" />
+						<UiIcon name="sliders" />
 					</button>
 				</div>
 				<div ref="game-view" class="game-view" :class="{ controllable: canControl, captured: ui.captured, 'screen-off': !ui.preview }">

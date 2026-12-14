@@ -170,6 +170,16 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	events.addEventListener('change', notify);
 	let retryAt = 0;
 	let purchaseDelay = 0;
+	let skipRelistCooldown = false;
+	function onSkipCooldown() {
+		if (!retryAt && !payoutCooldown) return;
+		skipRelistCooldown = true;
+		retryAt = 0;
+		payoutCooldown = false;
+		if (step?.kind === 'relist-delay') finishStep('skipped');
+		notify();
+	}
+	events.addEventListener('skip-cooldown', onSkipCooldown);
 	let full = false;
 	let waitingForSlots = false;
 	let refreshAfterPurchase = false;
@@ -333,7 +343,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 					|| settings.borrow && ledger.listings.filter(listing => listing.sold && directives.some(owner =>
 						owner.phase === 'complete' && sameAuctionItem(listing, owner.target))).length >= relistThreshold(item)));
 			const cooldownDirective = relist || ((retryAt || payoutCooldown) && next?.remaining ? next : null);
-			if (cooldownDirective && !manualRefresh && !payoutRefresh && !recoverCarried) {
+			if (cooldownDirective && !manualRefresh && !payoutRefresh && !recoverCarried && !skipRelistCooldown) {
 				if (step?.kind === 'wait-slot') finishStep('completed');
 				if (!retryAt) {
 					purchaseDelay = sellDelayMs(timing, 'purchase');
@@ -349,6 +359,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				retryAt = 0;
 				payoutCooldown = false;
 			}
+			skipRelistCooldown = false;
 			// Reconcile sales from disabled directives without starting a relist cooldown for them.
 			const purchaseRefreshReady = relist || refreshAfterPurchase && ledger.listings.some(listing =>
 				listing.sold && directives.some(item => !item.enabled && sameAuctionItem(listing, item.target)));
@@ -438,5 +449,6 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 	} finally {
 		unsubscribe();
 		events.removeEventListener('change', notify);
+		events.removeEventListener('skip-cooldown', onSkipCooldown);
 	}
 }

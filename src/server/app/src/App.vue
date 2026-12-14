@@ -225,7 +225,7 @@
 						</nav>
 					</div>
 					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :route="ui.buyRoute" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" @sync-route="syncBuyUrl" @open-market="openBuyItemInMarket" />
-					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" @refresh-auction="refreshSellAuction" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-control-panel="openControlPanel('automation')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
+					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" @refresh-auction="refreshSellAuction" @skip-cooldown="skipSellCooldown" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-control-panel="openControlPanel('automation')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :view="ui.market.view" :capture="ui.market.run.capture" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :last-item="ui.market.lastItem" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @close="closeMarketItem" @open-buy="openMarketItemInBuy" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
@@ -316,7 +316,7 @@
 											<span class="session-group session-group-game">
 												<button v-if="ui.state.paused" class="game-button resume-button" type="button" aria-label="Resume game" title="Resume game" :disabled="!canAct" @click="act('resume-game')"><UiIcon name="play" /><span>Resume game</span></button>
 												<button v-else-if="ui.state.screen?.gameplay === true" class="game-button" type="button" aria-label="Pause game" title="Pause game" :disabled="!canAct || !updated" @click="act('pause-game')"><UiIcon name="pause" /><span>Pause game</span></button>
-												<button v-else class="game-button" type="button" aria-label="Close screen" title="Close screen" :disabled="!canHoldInput" @click="sendEscape"><UiIcon name="close" /><span>Close screen</span></button>
+												<button v-else class="game-button close-screen-button" type="button" aria-label="Close screen" title="Close screen" :disabled="!canHoldInput" @click="sendEscape"><UiIcon name="close" /><span>Close screen</span></button>
 												<button v-if="ui.state.connected" class="game-button disconnect-button" type="button" aria-label="Disconnect from server" title="Disconnect from server" :disabled="ui.offline || ui.busy" @click="disconnectGame"><UiIcon name="close" /><span>Disconnect</span></button>
 											</span>
 											<span class="session-group-divider" aria-hidden="true"></span>
@@ -1938,6 +1938,12 @@ async function refreshSellAuction() {
 	try { applySell(await ui.remote.refreshSellAuction(request)); }
 	catch (error) { ui.error = error.message; }
 }
+async function skipSellCooldown() {
+	if (!canAct.value || !ui.sell.running || ui.sell.countdown?.kind !== 'purchase') return;
+	ui.error = '';
+	try { applySell(await ui.remote.skipSellCooldown(ui.sell.id)); }
+	catch (error) { ui.error = error.message; }
+}
 async function toggleSelling({ id, enabled }) {
 	if (!ui.sell.running) {
 		editSell('directives', ui.sellConfig.directives.map(item => item.id === id ? { ...item, enabled } : item));
@@ -2410,6 +2416,8 @@ img { image-rendering: pixelated; }
 .topbar .session-actions .game-button :deep(svg) { width: 14px; height: 14px; }
 .topbar .session-actions .enable-button, .topbar .session-actions .resume-button { background: #234926; border-color: #467d4a; color: #e2ffe4; }
 .topbar .session-actions .enable-button:hover:not(:disabled), .topbar .session-actions .resume-button:hover:not(:disabled) { background: #2f6133; border-color: var(--online); color: var(--white); }
+.topbar .session-actions .close-screen-button { background: #473717; border-color: #8f6e2d; color: #ffefc2; }
+.topbar .session-actions .close-screen-button:hover:not(:disabled) { background: #5c471e; border-color: var(--accent); color: var(--white); }
 .topbar .session-actions .stop-button { background: #5a2020; border-color: #9e4242; color: #ffd9d9; }
 .topbar .session-actions .stop-button:hover:not(:disabled), .topbar .session-actions .confirm-stop-button { background: var(--danger); border-color: var(--error); color: var(--white); }
 .topbar .session-actions.confirming .game-button { width: auto; padding: 3px 9px; gap: 4px; }
@@ -3051,6 +3059,16 @@ img { image-rendering: pixelated; }
 .control-panel .session-actions .resume-button:hover:not(:disabled) {
 	background: #2c5430;
 	border-color: var(--online);
+	color: var(--white);
+}
+.control-panel .session-actions .close-screen-button {
+	background: #3b2e14;
+	border-color: #7d6027;
+	color: #ffebc0;
+}
+.control-panel .session-actions .close-screen-button:hover:not(:disabled) {
+	background: #503e1b;
+	border-color: var(--accent);
 	color: var(--white);
 }
 .control-panel .session-actions .stop-button {

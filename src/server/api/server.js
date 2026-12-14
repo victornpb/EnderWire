@@ -365,6 +365,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 		if (method === 'sell-resume') return { status: 200, body: await sell.resume(body) };
 		if (method === 'sell-start') return { status: 200, body: await sell.start(body) };
 		if (method === 'sell-refresh') return { status: 200, body: sell.refreshAuction(body) };
+		if (method === 'sell-skip-cooldown') return { status: 200, body: sell.skipCooldown(body) };
 		if (method === 'sell-toggle') return { status: 200, body: sell.toggle(body) };
 		if (method === 'connect') {
 			if (!body || typeof body.address !== 'string' || body.address.length < 1 || body.address.length > 255 || /[\u0000-\u0020\u007f]/.test(body.address)) return { status: 400, body: { error: 'address must be a nonempty server address without whitespace or control characters.' } };
@@ -568,6 +569,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 				if (url.pathname === '/api/touch-layouts') endpoints['/api/touch-layouts'] = request.method === 'POST' ? ['POST', 'save-touch-layout'] : ['GET', 'touch-layouts'];
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
 				if (url.pathname === '/api/sell/refresh') endpoints['/api/sell/refresh'] = ['POST', 'sell-refresh'];
+				if (url.pathname === '/api/sell/skip-cooldown') endpoints['/api/sell/skip-cooldown'] = ['POST', 'sell-skip-cooldown'];
 				if (url.pathname === '/api/sell/toggle') endpoints['/api/sell/toggle'] = ['POST', 'sell-toggle'];
 				if (url.pathname === '/api/orders' && request.method === 'POST') endpoints['/api/orders'] = ['POST', 'orders-collect'];
 				if (url.pathname === '/api/market' && request.method === 'POST') endpoints['/api/market'] = ['POST', 'market-start'];

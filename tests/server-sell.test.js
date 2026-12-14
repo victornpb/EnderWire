@@ -473,6 +473,31 @@ test('sales update tracked slots over the socket during the relist countdown', a
 	assert.equal(status.listed, 2);
 });
 
+test('skipping the relist cooldown immediately relists without skipping future cooldowns', async t => {
+	const game = await setup(t, { personalCapacity: 3 });
+	const config = configureDirectives(game, { anvils: 4, total: 3, inspect: true });
+	config.directives[1].slots = 2;
+	config.timing = { ...fastTiming, purchaseMs: 60000 };
+	const remote = createRemote({ baseUrl: game.baseUrl, password: 'foobar' });
+	t.after(() => remote.close());
+	let status;
+	await remote.connect({ onSell: value => { status = value; } });
+	const started = await remote.startSell(config);
+	await waitFor(() => status.phase === 'full' && status.listed === 2);
+
+	game.purchase('Anvil', '1K');
+	await waitFor(() => status.countdown?.kind === 'purchase');
+
+	const skipped = await remote.skipSellCooldown(started.id);
+	assert.equal(skipped.countdown, null);
+	await waitFor(() => status.listed === 3 && status.phase === 'full');
+	assert.ok(status.activity.some(step => step.kind === 'relist-delay' && step.status === 'skipped'));
+
+	game.purchase('Anvil', '1K');
+	await waitFor(() => status.countdown?.kind === 'purchase');
+	assert.equal(status.listed, 3);
+});
+
 test('successive purchases share one activity even with an upcoming step', () => {
 	const purchase = { directiveId: 'deepslate', status: 'completed' };
 	let activity = appendSellActivity([], 'purchase', purchase);

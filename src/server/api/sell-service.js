@@ -309,6 +309,14 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				return result;
 			} finally { starting = false; }
 		},
+		skipCooldown(request) {
+			if (!job.running || !activeDirectives || request?.jobId !== job.id) throw publicError('The active sell job changed');
+			if (job.countdown?.kind === 'purchase') {
+				publish({ countdown: null });
+				events.dispatchEvent(new Event('skip-cooldown'));
+			}
+			return snapshot();
+		},
 		refreshAuction(request) {
 			if (job.running) {
 				if (!activeDirectives || request?.jobId !== job.id) throw publicError('The active sell job changed');

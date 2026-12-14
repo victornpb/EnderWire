@@ -51,7 +51,10 @@
 									<strong v-else-if="run.phase === 'error'" class="error">{{ run.error }}</strong>
 									<strong v-else-if="run.running">Preparing to sell</strong>
 								</div>
-								<JobCountdown v-if="showCountdown" :run="run" label="Auto sell countdown" compact />
+								<div v-if="showCountdown" class="sell-countdown-group">
+									<JobCountdown :run="run" label="Auto sell countdown" compact />
+									<button v-if="run.running && run.countdown?.kind === 'purchase' && enabled" class="sell-btn sell-skip-btn" type="button" title="Skip relist cooldown" aria-label="Skip relist cooldown" @click="$emit('skip-cooldown')"><UiIcon name="skip" /></button>
+								</div>
 							</footer>
 						</div>
 					</details>
@@ -403,7 +406,7 @@ import { supportsBridge } from '../../../shared/bridge.js';
 import { createRequestId } from '../request-id.js';
 
 const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, config: { type: Object, required: true }, run: { type: Object, required: true }, enabled: Boolean, available: Boolean, canRefreshAuction: Boolean });
-const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'settings-toggle', 'update:settings', 'update:directives', 'update:disabled-directive', 'open-control-panel', 'refresh-auction']);
+const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'settings-toggle', 'update:settings', 'update:directives', 'update:disabled-directive', 'open-control-panel', 'refresh-auction', 'skip-cooldown']);
 const editorDialog = useTemplateRef('editor-dialog');
 const inventoryPreferenceKey = `${__APP_SLUG_NAME__}:sell-inventory-open`;
 let savedInventoryPreference = null;
@@ -846,6 +849,9 @@ details:not([open])::details-content { display: none; }
 	padding-top: var(--gap-xs);
 }
 .sell-status { flex-wrap: wrap; font-size: 12px; }
+.sell-countdown-group { display: inline-flex; align-items: center; gap: 6px; }
+.sell-skip-btn { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; min-height: 24px; }
+.sell-skip-btn svg { width: 13px; height: 13px; }
 .sell-phase { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--accent); }
 .sell-phase strong { font-weight: normal; }
 .sale-wait { display: flex; align-items: center; gap: 5px; }

@@ -2,6 +2,9 @@ name: Deploy Static Web UI (GitHub Pages)
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["(Re)Build release artifacts"]
+    types: [completed]
 
 permissions:
   contents: read
@@ -14,6 +17,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

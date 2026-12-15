@@ -35,20 +35,34 @@
 					</div>
 
 					<div class="p2p-info-col">
-						<div class="p2p-actions">
-							<a class="p2p-btn p2p-btn-primary" :href="shareUrl" target="_blank" rel="noopener noreferrer">
-								<UiIcon name="pip-float" />
-								<span>Open remote page</span>
-							</a>
-							<button type="button" class="p2p-btn" :disabled="!shareUrl" @click="copyText(shareUrl, 'url')">
-								<UiIcon name="copy" />
-								<span>{{ copied === 'url' ? 'Copied!' : 'Copy link' }}</span>
-							</button>
+						<div class="p2p-field">
+							<span class="p2p-label">Direct link</span>
+							<div class="p2p-value-row">
+								<div class="p2p-input-wrap">
+									<a class="p2p-link-text" :href="shareUrl" target="_blank" rel="noopener noreferrer" :title="shareUrl">{{ shareUrl }}</a>
+									<button type="button" class="p2p-inline-copy" :disabled="!shareUrl" :aria-label="copied === 'url' ? 'Copied direct link' : 'Copy direct link'" :title="copied === 'url' ? 'Copied!' : 'Copy link'" @click="copyText(shareUrl, 'url')">
+										<span v-if="copied === 'url'" class="p2p-copy-ok">Copied</span>
+										<UiIcon v-else name="copy" />
+									</button>
+								</div>
+								<a class="p2p-btn p2p-btn-primary" :href="shareUrl" target="_blank" rel="noopener noreferrer">
+									<UiIcon name="pip-float" />
+									<span>Open</span>
+								</a>
+							</div>
+							<span class="cp-setting-desc">Open on any device and sign in with your gateway password.</span>
 						</div>
 
 						<div class="p2p-field">
 							<span class="p2p-label">Room code</span>
 							<div class="p2p-value-row">
+								<div class="p2p-input-wrap">
+									<code class="p2p-code">{{ roomCode || 'Generating...' }}</code>
+									<button type="button" class="p2p-inline-copy" :disabled="!roomCode" :aria-label="copied === 'code' ? 'Copied room code' : 'Copy room code'" :title="copied === 'code' ? 'Copied!' : 'Copy room code'" @click="copyText(roomCode, 'code')">
+										<span v-if="copied === 'code'" class="p2p-copy-ok">Copied</span>
+										<UiIcon v-else name="copy" />
+									</button>
+								</div>
 								<div v-if="confirmRotate" class="p2p-confirm-group">
 									<button type="button" class="p2p-btn" :disabled="rotating" @click="confirmRotate = false">Cancel</button>
 									<button type="button" class="p2p-btn p2p-btn-danger" :disabled="saving || rotating" @click="confirmRotateCode">
@@ -60,21 +74,8 @@
 									<UiIcon name="refresh" />
 									<span>Regenerate</span>
 								</button>
-
-								<div class="p2p-input-wrap">
-									<code class="p2p-code">{{ roomCode || 'Generating...' }}</code>
-									<button type="button" class="p2p-inline-copy" :disabled="!roomCode" :aria-label="copied === 'code' ? 'Copied room code' : 'Copy room code'" :title="copied === 'code' ? 'Copied!' : 'Copy room code'" @click="copyText(roomCode, 'code')">
-										<span v-if="copied === 'code'" class="p2p-copy-ok">Copied</span>
-										<UiIcon v-else name="copy" />
-									</button>
-								</div>
 							</div>
 							<span v-if="confirmRotate" class="p2p-confirm-hint">Regenerating creates a new room code and disconnects active P2P peers.</span>
-						</div>
-
-						<div class="p2p-field">
-							<span class="p2p-label">Direct link</span>
-							<a class="p2p-link-box" :href="shareUrl" target="_blank" rel="noopener noreferrer" :title="shareUrl">{{ shareUrl }}</a>
 						</div>
 					</div>
 				</div>
@@ -362,7 +363,7 @@ async function copyText(value, kind) {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
 	gap: 18px;
-	align-items: start;
+	align-items: center;
 }
 @media (max-width: 620px) {
 	.p2p-active-grid {
@@ -379,8 +380,8 @@ async function copyText(value, kind) {
 	gap: 6px;
 }
 .p2p-qr-frame {
-	width: 148px;
-	height: 148px;
+	width: 144px;
+	height: 144px;
 	padding: 6px;
 	border-radius: 6px;
 	background: #fff;
@@ -401,13 +402,8 @@ async function copyText(value, kind) {
 .p2p-info-col {
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
+	gap: 14px;
 	min-width: 0;
-}
-.p2p-actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
 }
 .p2p-field {
 	display: flex;
@@ -415,8 +411,8 @@ async function copyText(value, kind) {
 	gap: 5px;
 }
 .p2p-label {
-	font-size: 11px;
-	color: var(--muted);
+	font-size: 11.5px;
+	color: var(--white);
 }
 .p2p-value-row, .p2p-url-row {
 	display: flex;
@@ -444,18 +440,28 @@ async function copyText(value, kind) {
 	background: #0d0d0d;
 	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
 }
-.p2p-code {
+.p2p-code, .p2p-link-text {
 	flex: 1;
 	min-width: 0;
-	padding: 6px 38px 6px 10px;
-	color: var(--accent);
+	padding: 6px 40px 6px 10px;
 	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-	font-size: 12.5px;
-	letter-spacing: 0.03em;
-	user-select: all;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+.p2p-code {
+	color: var(--accent);
+	font-size: 12.5px;
+	letter-spacing: 0.03em;
+	user-select: all;
+}
+.p2p-link-text {
+	color: #8cc8ff;
+	font-size: 11.5px;
+	text-decoration: none;
+}
+.p2p-link-text:hover {
+	text-decoration: underline;
 }
 .p2p-inline-copy {
 	position: absolute;
@@ -486,24 +492,6 @@ async function copyText(value, kind) {
 	font-size: 10.5px;
 	font-weight: 600;
 	color: var(--online);
-}
-.p2p-link-box {
-	display: block;
-	padding: 7px 10px;
-	border-radius: 4px;
-	background: #0d0d0d;
-	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-	color: #8cc8ff;
-	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-	font-size: 11.5px;
-	text-decoration: none;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.p2p-link-box:hover {
-	border-color: color-mix(in srgb, #8cc8ff 55%, var(--line));
-	text-decoration: underline;
 }
 .p2p-btn {
 	display: inline-flex;

@@ -1521,7 +1521,7 @@ function restoreTab() {
 		changeTab('donutsmp', { donutTab: 'buy', automatic: true });
 		return;
 	}
-	if (route?.tab === 'settings' && (route.settingsSection === 'guests' || route.settingsSection === 'security') && ui.guest) {
+	if (route?.tab === 'settings' && (route.settingsSection === 'remote' || route.settingsSection === 'guests' || route.settingsSection === 'security') && ui.guest) {
 		changeTab('settings', { settingsSection: 'general', automatic: true });
 		return;
 	}
@@ -1541,7 +1541,7 @@ function changeTab(tab, { donutTab = ui.donutTab, settingsSection = ui.settingsS
 	if (tab === 'donutsmp' && donutTab === 'sell' && !autoSellAvailable.value) donutTab = 'buy';
 	if (tab === 'settings') {
 		if (!settingsSections.has(settingsSection)) settingsSection = 'general';
-		if ((settingsSection === 'guests' || settingsSection === 'security') && ui.guest) settingsSection = 'general';
+		if ((settingsSection === 'remote' || settingsSection === 'guests' || settingsSection === 'security') && ui.guest) settingsSection = 'general';
 	}
 	if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab;
 	if (tab === 'live' && ui.tab !== 'live') {
@@ -1561,7 +1561,7 @@ function changeTab(tab, { donutTab = ui.donutTab, settingsSection = ui.settingsS
 	ui.confirmDrop = false;
 	ui.confirmResetPrefs = false;
 	cancelStopConfirm();
-	if (fromHistory) return;
+	if (fromHistory || ui.staticHost) return;
 	if (tab === 'donutsmp' && donutTab === 'buy' && (buyUrlState.query || buyUrlState.search)) {
 		ui.buyRoute = { ...buyUrlState, version: ui.buyRoute.version + 1 };
 	}
@@ -1924,7 +1924,7 @@ const settingsNavItems = computed(() => {
 	}
 	return items;
 });
-const settingsSections = new Set(['general', 'automation', 'guests', 'security']);
+const settingsSections = new Set(['general', 'automation', 'remote', 'guests', 'security']);
 const activeSettingsSection = computed(() => settingsNavItems.value.some(item => item.id === ui.settingsSection) ? ui.settingsSection : 'general');
 function openSettings(section = 'general') {
 	changeTab('settings', { settingsSection: section });

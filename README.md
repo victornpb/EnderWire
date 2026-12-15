@@ -1,3 +1,7 @@
+[![Release version from HEAD (Post & Build)](https://github.com/victornpb/EnderWire/actions/workflows/release.yml/badge.svg)](https://github.com/victornpb/EnderWire/actions/workflows/release.yml)
+[![(Re)Build release artifacts](https://github.com/victornpb/EnderWire/actions/workflows/_build.yml/badge.svg)](https://github.com/victornpb/EnderWire/actions/workflows/_build.yml)
+[![Deploy Static Web UI (GitHub Pages)](https://github.com/victornpb/EnderWire/actions/workflows/pages.yml/badge.svg)](https://github.com/victornpb/EnderWire/actions/workflows/pages.yml)
+
 # EnderWire
 
 Remotely view and control your Minecraft client from a browser.

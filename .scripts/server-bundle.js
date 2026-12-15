@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -21,7 +21,26 @@ mkdirSync(baseStage, { recursive: true });
 cpSync(resolve(root, 'src/server/api'), join(baseStage, 'api'), { recursive: true });
 cpSync(resolve(root, 'src/server/shared'), join(baseStage, 'shared'), { recursive: true });
 cpSync(resolve(root, '.temp/server-stage/app'), join(baseStage, 'app'), { recursive: true });
-cpSync(resolve(root, 'node_modules/ws'), join(baseStage, 'node_modules/ws'), { recursive: true });
+function collectRuntimeDeps(rootDir, entryPackages) {
+	const collected = new Set();
+	const queue = [...entryPackages];
+	while (queue.length > 0) {
+		const name = queue.shift();
+		if (collected.has(name)) continue;
+		const pkgDir = resolve(rootDir, 'node_modules', ...name.split('/'));
+		const pkgJsonPath = join(pkgDir, 'package.json');
+		if (!existsSync(pkgJsonPath)) continue;
+		collected.add(name);
+		const meta = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
+		for (const dep of Object.keys(meta.dependencies || {})) {
+			if (!collected.has(dep)) queue.push(dep);
+		}
+	}
+	return [...collected];
+}
+for (const dep of collectRuntimeDeps(root, ['ws', 'werift'])) {
+	cpSync(resolve(root, 'node_modules', ...dep.split('/')), join(baseStage, 'node_modules', ...dep.split('/')), { recursive: true });
+}
 writeFileSync(join(baseStage, 'package.json'), JSON.stringify({
 	name: pkg.name,
 	version: pkg.version,

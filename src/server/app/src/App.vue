@@ -21,10 +21,38 @@
 						<span>Guest</span>
 					</button>
 				</div>
-				<div v-if="!ui.guest || ui.guestAccess.passwordRequired" class="login-field">
+				<p v-if="ui.guest" class="login-guest-note">Read-only view of inventory, chat, and market. Game controls are disabled.</p>
+				<div v-if="ui.p2pMode && ui.p2pRoomInput && !ui.p2pEditingRoom" class="login-room-pill">
+					<div class="login-room-info">
+						<UiIcon name="globe" class="login-room-icon" />
+						<span class="login-room-label">Room</span>
+						<code class="login-room-code">{{ ui.p2pRoomInput }}</code>
+					</div>
+					<button type="button" class="login-room-edit" @click="ui.p2pEditingRoom = true">Change</button>
+				</div>
+				<div v-else-if="ui.p2pMode" class="login-field">
+					<div class="login-label-row">
+						<label for="p2p-room">Room code</label>
+						<span class="login-help-tip" tabindex="0" role="button" aria-label="Where to find your room code" aria-describedby="p2p-room-tip">
+							<span class="login-help-mark" aria-hidden="true">?</span>
+							<span id="p2p-room-tip" class="login-help-bubble" role="tooltip">
+								<strong class="login-help-title">Find your room code</strong>
+								<span class="login-help-item">Run in Minecraft chat:</span>
+								<code class="login-help-cmd">/enderwire p2p enable</code>
+								<span class="login-help-item">Or open <strong>Settings &rarr; Remote P2P</strong></span>
+							</span>
+						</span>
+					</div>
+					<div class="login-input-wrap">
+						<UiIcon name="globe" class="login-input-icon" />
+						<input id="p2p-room" v-model="ui.p2pRoomInput" type="text" placeholder="ew-xxxx-xxxx-xxxx" autocomplete="off" spellcheck="false" required>
+					</div>
+				</div>
+				<div v-if="!ui.guest || ui.p2pMode || ui.guestAccess.passwordRequired" class="login-field">
 					<div class="login-label-row">
 						<label for="password">Password</label>
-						<span v-if="ui.guest" class="login-optional">Required</span>
+						<span v-if="ui.guest && !ui.p2pMode" class="login-optional">Required</span>
+						<span v-else-if="ui.guest && ui.p2pMode" class="login-optional">Optional</span>
 					</div>
 					<div class="login-input-wrap">
 						<UiIcon name="lock" class="login-input-icon" />
@@ -37,18 +65,29 @@
 				<p v-if="ui.loginError" class="login-error" role="alert">{{ ui.loginError }}</p>
 				<button class="login-submit" type="submit" :disabled="ui.connecting">
 					<span v-if="ui.connecting" class="login-spinner" aria-hidden="true"></span>
-					<span v-if="ui.connecting">Connecting...</span>
+					<span v-if="ui.connecting">{{ ui.p2pMode ? 'Connecting P2P...' : 'Connecting...' }}</span>
 					<template v-else>
-						<span>Connect to your client</span>
+						<span>{{ ui.p2pMode ? 'Connect via P2P' : 'Connect to your client' }}</span>
 						<UiIcon name="arrow" />
 					</template>
 				</button>
-				<div class="login-session-meta">
-					<span class="login-session-badge" :class="{ 'has-tip': ui.guest }" :tabindex="ui.guest ? 0 : undefined" :aria-describedby="ui.guest ? 'login-guest-tip' : undefined">
-						<span class="login-session-dot" :class="{ 'is-guest': ui.guest }" aria-hidden="true"></span>
-						<span class="login-session-label">{{ ui.guest ? 'Read-only session' : 'Local network gateway' }}</span>
-						<span v-if="ui.guest" id="login-guest-tip" class="login-session-tip" role="tooltip">Read-only view of inventory, chat, and market. Controls are disabled.</span>
+				<details v-if="loginDetails.steps.length" class="login-details" :open="loginDetails.open" @toggle="loginDetails.open = $event.target.open">
+					<summary>Connection details</summary>
+					<ol class="login-steps" aria-label="Connection progress">
+						<li v-for="(step, index) in loginDetails.steps" :key="index">
+							<time>{{ step.elapsed }}s</time>
+							<span>{{ step.message }}</span>
+						</li>
+					</ol>
+				</details>
+				<div class="login-session-meta" :class="{ 'has-toggle': !ui.staticHost }">
+					<span class="login-session-badge">
+						<span class="login-session-dot" :class="{ 'is-p2p': ui.p2pMode }" aria-hidden="true"></span>
+						<span class="login-session-label">{{ ui.p2pMode ? 'Remote P2P' : 'Local gateway' }}</span>
 					</span>
+					<button v-if="!ui.staticHost" type="button" class="login-mode-link" @click="setP2pMode(!ui.p2pMode)">
+						{{ ui.p2pMode ? 'Use local gateway instead' : 'Connect remotely via P2P' }}
+					</button>
 				</div>
 			</form>
 			<footer class="login-footer">
@@ -176,7 +215,7 @@
 						<span class="menu-item-state">{{ ui.dock.hudCollapsed ? 'Off' : 'On' }}</span>
 					</button>
 					<button v-if="ui.state.connected && !ui.offline && ui.state.player" class="menu-item" type="button" :aria-pressed="ui.dock.statusMode !== 'hidden'" @click="cycleStatus" data-local-keys>
-						<img class="menu-sprite" src="/game/sprites/hud/heart/full.png" alt="">
+						<img class="menu-sprite" :src="`${baseUrl}game/sprites/hud/heart/full.png`" alt="">
 						<span class="menu-item-label">Player status</span>
 						<span class="menu-item-state menu-state-cap">{{ ui.dock.statusMode }}</span>
 					</button>
@@ -457,11 +496,15 @@
 								</div>
 								<SellTimingSettings v-if="!ui.guest" :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
 							</div>
-							<div v-else-if="activeSettingsSection === 'guests' && !ui.guest" class="cp-group">
-								<GuestAccessPanel section="guests" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.settingsHistorySearch" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.settingsHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
+							<div v-else-if="activeSettingsSection === 'connections' && !ui.guest" class="cp-group">
+								<GuestAccessPanel section="connections" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.settingsHistorySearch" :saving="ui.settingsSaving" :lookup-ip="lookupIp" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.settingsHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
 							</div>
 							<div v-else-if="activeSettingsSection === 'security' && !ui.guest" class="cp-group">
-								<GuestAccessPanel section="security" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.settingsHistorySearch" :saving="ui.settingsSaving" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.settingsHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
+								<SecurityAccessPanel :settings="ui.globalSettings" :network="ui.network" :saving="ui.settingsSaving" :saving-host="ui.savingHost" :saving-password="ui.savingPassword" @update-settings="saveGlobalSettings" @change-host="changeGatewayHost" @change-password="changeOwnerPassword" @open-remote="openSettings('remote')" />
+								<GuestAccessPanel section="security" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.settingsHistorySearch" :saving="ui.settingsSaving" :lookup-ip="lookupIp" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.settingsHistorySearch = $event" @filter-history-ip="filterHistoryIp" @open-connections="openSettings('connections')" />
+							</div>
+							<div v-else-if="activeSettingsSection === 'remote' && !ui.guest" class="cp-group">
+								<RemoteAccessPanel :settings="ui.globalSettings" :p2p="ui.p2p" :saving="ui.settingsSaving" @update="saveGlobalSettings" @rotate="rotateP2pRoom" />
 							</div>
 							<footer class="cp-footer">
 								<span>{{ appName }} v{{ appVersion }}</span>
@@ -584,6 +627,9 @@ import OrdersView from './components/OrdersView.vue';
 import SellView from './components/SellView.vue';
 import SellTimingSettings from './components/SellTimingSettings.vue';
 import GuestAccessPanel from './components/GuestAccessPanel.vue';
+import RemoteAccessPanel from './components/RemoteAccessPanel.vue';
+import SecurityAccessPanel from './components/SecurityAccessPanel.vue';
+import { DEFAULT_P2P_WEB_URL, normalizeP2pRoomCode } from '../../shared/p2p.js';
 import { marketPeriods, marketPeriodBounds } from '../../shared/market-period.js';
 import { defaultSellTiming, restoreSellTiming } from '../../shared/sell-timing.js';
 import { defaultSellRunLimit } from '../../shared/sell-run-limit.js';
@@ -594,6 +640,7 @@ import { createContainerController } from './container.js';
 import { delay } from '../../shared/async.js';
 
 const appName = __APP_NAME__;
+const baseUrl = import.meta.env.BASE_URL || '/';
 const appTagline = __APP_TAGLINE__;
 const appVersion = __APP_VERSION__;
 document.title = appName;
@@ -627,7 +674,77 @@ try { if (localStorage.getItem(autoSwitchContainerKey) === 'false') savedAutoSwi
 try { savedAutoSwitchAuctionBuy = localStorage.getItem(autoSwitchAuctionBuyKey) === 'true'; } catch { }
 try { if (localStorage.getItem(buyConfirmModeKey) === 'dialog') savedBuyConfirmMode = 'dialog'; } catch { }
 try { savedShowSettingsTab = localStorage.getItem(showSettingsTabKey) === 'true'; } catch { }
-const ui = reactive({ password: '', showPassword: false, guest: false, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+function extractInitialP2pRoom() {
+	try {
+		const hash = (window.location.hash || '').replace(/^#/, '');
+		if (hash) {
+			const queryPart = hash.startsWith('/') ? (hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '') : hash;
+			if (queryPart) {
+				const params = new URLSearchParams(queryPart);
+				const fromHash = normalizeP2pRoomCode(params.get('p2p') || '');
+				if (fromHash) return fromHash;
+			}
+		}
+		const search = new URLSearchParams(window.location.search || '');
+		return normalizeP2pRoomCode(search.get('p2p') || '');
+	} catch { return ''; }
+}
+function extractInitialP2pPin() {
+	try {
+		const hash = (window.location.hash || '').replace(/^#/, '');
+		const query = hash.startsWith('/') ? (hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '') : hash;
+		const params = new URLSearchParams(query || window.location.search || '');
+		return params.has('pk') ? params.get('pk') || 'invalid-pin' : '';
+	} catch { return ''; }
+}
+function useHashRouting() {
+	return ui.staticHost || baseUrl !== '/';
+}
+function buildRouteUrl(routePath, routeSearch = '') {
+	const url = new URL(location.href);
+	const cleanSearch = String(routeSearch || '').replace(/^\?/, '');
+	if (useHashRouting()) {
+		const params = new URLSearchParams(cleanSearch);
+		params.delete('p2p');
+		params.delete('pk');
+		const room = normalizeP2pRoomCode(ui.p2pRoomInput || '');
+		if (room) params.set('p2p', room);
+		if (room && room === ui.trustedP2pRoom && ui.trustedP2pPin) params.set('pk', ui.trustedP2pPin);
+		const qs = params.toString();
+		url.hash = `#${routePath}${qs ? `?${qs}` : ''}`;
+		return url;
+	}
+	url.pathname = routePath;
+	url.search = cleanSearch ? `?${cleanSearch}` : '';
+	return url;
+}
+function commitRouteUrl(url, { push = false } = {}) {
+	if (useHashRouting()) {
+		if (url.hash === location.hash) return;
+	} else {
+		if (url.pathname === location.pathname && url.search === location.search) return;
+	}
+	if (push) history.pushState(null, '', url);
+	else history.replaceState(null, '', url);
+}
+function readRouteLocation() {
+	if (!useHashRouting()) return { pathname: location.pathname, search: location.search };
+	const raw = (location.hash || '').replace(/^#/, '');
+	if (!raw.startsWith('/')) return { pathname: '/', search: '' };
+	const qIndex = raw.indexOf('?');
+	if (qIndex === -1) return { pathname: raw, search: '' };
+	const pathname = raw.slice(0, qIndex) || '/';
+	const params = new URLSearchParams(raw.slice(qIndex + 1));
+	params.delete('p2p');
+	params.delete('pk');
+	const qs = params.toString();
+	return { pathname, search: qs ? `?${qs}` : '' };
+}
+const initialP2pRoom = extractInitialP2pRoom();
+const initialP2pPin = extractInitialP2pPin();
+const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, p2pEditingRoom: !initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, networkScope: 'all', p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, network: { host: '0.0.0.0', port: 3000, canChangeHost: false, canChangePassword: false }, savingHost: false, savingPassword: false, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+ui.trustedP2pPin = initialP2pPin;
+ui.trustedP2pRoom = initialP2pPin ? initialP2pRoom : '';
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -753,6 +870,11 @@ function applySettings(value) {
 	if (Object.hasOwn(value, 'guestEnabled')) ui.globalSettings.guestEnabled = value.guestEnabled === true;
 	if (Object.hasOwn(value, 'guestStreamEnabled')) ui.globalSettings.guestStreamEnabled = value.guestStreamEnabled !== false;
 	if (Object.hasOwn(value, 'guestPassword')) ui.globalSettings.guestPassword = typeof value.guestPassword === 'string' ? value.guestPassword : '';
+	if (value.networkScope === 'localhost' || value.networkScope === 'lan' || value.networkScope === 'all') ui.globalSettings.networkScope = value.networkScope;
+	if (Object.hasOwn(value, 'p2pEnabled')) ui.globalSettings.p2pEnabled = value.p2pEnabled === true;
+	if (Object.hasOwn(value, 'p2pRoomCode')) ui.globalSettings.p2pRoomCode = typeof value.p2pRoomCode === 'string' ? value.p2pRoomCode : '';
+	if (Object.hasOwn(value, 'p2pWebUrl')) ui.globalSettings.p2pWebUrl = typeof value.p2pWebUrl === 'string' ? value.p2pWebUrl : DEFAULT_P2P_WEB_URL;
+	if (Object.hasOwn(value, 'p2pIdentityEnabled')) ui.globalSettings.p2pIdentityEnabled = value.p2pIdentityEnabled === true;
 	if (value.ipProtection && typeof value.ipProtection === 'object') Object.assign(ui.globalSettings.ipProtection, value.ipProtection);
 	if (Array.isArray(value.knownIps)) ui.globalSettings.knownIps = value.knownIps.slice();
 	if (!autoSellAvailable.value && ui.donutTab === 'sell') {
@@ -762,6 +884,10 @@ function applySettings(value) {
 	if (!canWatchStream.value && ui.tab === 'live') {
 		changeTab('inventory', { automatic: true });
 	}
+}
+function applyP2p(value) {
+	if (!value || typeof value !== 'object') return;
+	Object.assign(ui.p2p, value);
 }
 function applyIpGuard(value) {
 	if (!value || typeof value !== 'object') return;
@@ -865,12 +991,78 @@ async function saveGlobalSettings(patch) {
 		applySettings(await ui.remote.saveSettings(patch));
 		if (Object.hasOwn(patch, 'guestPassword')) ui.notice = patch.guestPassword ? 'Guest password updated.' : 'Guest password cleared.';
 		else if (Object.hasOwn(patch, 'ipProtection')) ui.notice = 'IP protection settings saved.';
+		else if (Object.hasOwn(patch, 'p2pEnabled')) ui.notice = patch.p2pEnabled ? 'P2P remote access enabled.' : 'P2P remote access disabled.';
+		else if (Object.hasOwn(patch, 'networkScope')) ui.notice = patch.networkScope === 'localhost' ? 'Direct HTTP access restricted to Localhost.' : patch.networkScope === 'lan' ? 'Direct HTTP access restricted to LAN.' : 'Direct HTTP access set to All IPs.';
+		else if (Object.hasOwn(patch, 'p2pWebUrl')) ui.notice = 'P2P web app URL saved.';
 	} catch (error) {
 		applySettings(previous);
 		ui.error = `Could not save global setting: ${error.message}`;
 	} finally {
 		ui.settingsSaving = false;
 	}
+}
+async function rotateP2pRoom() {
+	if (ui.guest || !ui.remote) return;
+	ui.error = '';
+	try {
+		const result = await ui.remote.rotateP2pRoom();
+		applyP2p(result);
+		if (ui.remote.isP2p && result?.roomCode) {
+			ui.p2pMode = true;
+			ui.p2pRoomInput = result.roomCode;
+			if (ui.trustedP2pPin) ui.trustedP2pRoom = result.roomCode;
+			ui.p2pEditingRoom = false;
+			const url = new URL(location.href);
+			url.searchParams.delete('p2p');
+			url.hash = `#/?p2p=${encodeURIComponent(result.roomCode)}${ui.trustedP2pPin ? `&pk=${encodeURIComponent(ui.trustedP2pPin)}` : ''}`;
+			history.replaceState(null, '', url);
+			await disconnect(true);
+			return;
+		}
+		ui.notice = 'Generated a new P2P room code.';
+	} catch (error) {
+		ui.error = error.message;
+	}
+}
+async function loadNetworkConfig() {
+	if (ui.guest || !ui.remote) return;
+	try {
+		const cfg = await ui.remote.networkConfig();
+		if (cfg && typeof cfg === 'object') Object.assign(ui.network, cfg);
+	} catch { }
+}
+async function changeGatewayHost(nextHost) {
+	if (ui.guest || !ui.remote || ui.savingHost) return;
+	ui.savingHost = true;
+	ui.error = '';
+	try {
+		const result = await ui.remote.saveNetworkConfig({ host: nextHost });
+		if (result?.host) ui.network.host = result.host;
+		ui.notice = nextHost === '127.0.0.1'
+			? 'Switched gateway to Localhost only. Restarting gateway...'
+			: 'Switched gateway to LAN access. Restarting gateway...';
+	} catch (error) {
+		ui.error = error.message;
+	} finally {
+		ui.savingHost = false;
+	}
+}
+async function changeOwnerPassword(nextPassword) {
+	if (ui.guest || !ui.remote || ui.savingPassword) return;
+	ui.savingPassword = true;
+	ui.error = '';
+	try {
+		await ui.remote.setOwnerPassword(nextPassword);
+		ui.notice = 'Owner password updated. Signing out active sessions...';
+	} catch (error) {
+		ui.error = error.message;
+	} finally {
+		ui.savingPassword = false;
+	}
+}
+async function lookupIp(ip) {
+	if (!ui.remote) return { ip, error: 'Not connected' };
+	return ui.remote.ipLookup(ip);
 }
 async function blockIp(ip, options = {}) {
 	if (ui.guest || !ui.remote || !ip) return;
@@ -1030,18 +1222,13 @@ ui.orders = { selected: null, run: { id: null, version: -1, phase: 'idle', runni
 ui.buyRoute = { query: '', search: '', version: 0 };
 let buyUrlState = { query: '', search: '' };
 function buyUrlForState() {
-	const url = new URL(location.href);
-	url.pathname = buyUrlState.query ? `/donutsmp/buy/${encodeURIComponent(buyUrlState.query)}` : '/donutsmp/buy';
-	url.search = buyUrlState.search ? `?${buyUrlState.search}` : '';
-	return url;
+	const routePath = buyUrlState.query ? `/donutsmp/buy/${encodeURIComponent(buyUrlState.query)}` : '/donutsmp/buy';
+	return buildRouteUrl(routePath, buyUrlState.search);
 }
 function syncBuyUrl({ query = '', search = '', push = false } = {}) {
 	buyUrlState = { query: String(query || '').trim(), search: String(search || '') };
 	if (ui.tab !== 'donutsmp' || ui.donutTab !== 'buy' || !ui.remote) return;
-	const url = buyUrlForState();
-	if (url.pathname === location.pathname && url.search === location.search) return;
-	if (push) history.pushState(null, '', url);
-	else history.replaceState(null, '', url);
+	commitRouteUrl(buyUrlForState(), { push });
 }
 function defaultMarketView() {
 	return { catalogSearch: '', librarySort: 'active', libraryPriceBasis: 'item', libraryCategory: 'all', watchlist: [], hideFilledShulkers: true, hideEnchanted: false, libraryPageSize: 50, compareSize: 64, distributionScope: 'all', distributionQuantity: 1, distributionBuyQuantity: 64, distributionSellQuantity: 1, distributionRange: 'typical', distributionAxis: 'units', distributionScale: 'auto', distributionGrouping: 'exact', distributionPlot: 'scatter', distributionPriceBasis: 'item', distributionPriceFrom: 0, distributionPriceTo: 100, distributionTrimPercentile: 0, heatmapQuantity: null, period: 'all', from: '', to: '', fee: 2, grouped: true, onlyDeals: false, pageSize: 50, variant: null };
@@ -1082,12 +1269,12 @@ function variantNeedsParam(variant) {
 	} catch { return true; }
 }
 function marketUrlForState() {
-	const url = new URL(location.href);
 	const view = ui.market.view;
 	const params = new URLSearchParams();
+	let routePath = '/donutsmp/market';
 	if (ui.market.historyMode && ui.market.form.query) {
 		const slug = ui.market.form.query.replace(/^minecraft:/, '');
-		url.pathname = `/donutsmp/market/${encodeURIComponent(slug)}`;
+		routePath = `/donutsmp/market/${encodeURIComponent(slug)}`;
 		if (variantNeedsParam(view.variant)) params.set('variant', view.variant);
 		if (view.period && view.period !== 'all') params.set('period', view.period);
 		if (view.period === 'custom') {
@@ -1100,7 +1287,6 @@ function marketUrlForState() {
 		if (view.distributionScope === 'latest') params.set('scope', 'latest');
 		if (view.distributionScale && view.distributionScale !== 'auto') params.set('scale', view.distributionScale);
 	} else {
-		url.pathname = '/donutsmp/market';
 		if (view.catalogSearch.trim()) params.set('q', view.catalogSearch.trim());
 		if (view.libraryCategory && view.libraryCategory !== 'all') params.set('cat', view.libraryCategory);
 		const normalizedSort = view.librarySort === 'increase' ? 'rise' : view.librarySort === 'discount' ? 'drop' : view.librarySort === 'observations' ? 'active' : view.librarySort;
@@ -1112,16 +1298,11 @@ function marketUrlForState() {
 		}
 		if (view.libraryPriceBasis === 'stack') params.set('basis', 'stack');
 	}
-	const qs = params.toString();
-	url.search = qs ? `?${qs}` : '';
-	return url;
+	return buildRouteUrl(routePath, params.toString());
 }
 function syncMarketUrl({ push = false } = {}) {
 	if (ui.tab !== 'donutsmp' || ui.donutTab !== 'market' || !ui.remote) return;
-	const url = marketUrlForState();
-	if (url.pathname === location.pathname && url.search === location.search) return;
-	if (push) history.pushState(null, '', url);
-	else history.replaceState(null, '', url);
+	commitRouteUrl(marketUrlForState(), { push });
 }
 function applyMarketRoute(route) {
 	const params = route.params || new URLSearchParams();
@@ -1422,22 +1603,23 @@ function openLiveFromPip() {
 	changeTab('live');
 }
 function readTabRoute() {
-	const path = location.pathname.replace(/\/$/, '');
+	const current = readRouteLocation();
+	const path = current.pathname.replace(/\/$/, '');
 	const segments = path.slice(1).split('/').filter(Boolean);
 	const [tab, donutTab = 'buy', subSlug] = segments;
 	if (tab === 'donutsmp') {
 		if (segments.length <= 2 && donutTabs.some(view => view.id === donutTab)) {
-			return { tab, donutTab, marketItem: null, buyQuery: '', params: new URLSearchParams(location.search) };
+			return { tab, donutTab, marketItem: null, buyQuery: '', params: new URLSearchParams(current.search) };
 		}
 		if (segments.length === 3 && donutTab === 'market' && subSlug) {
 			let marketItem = '';
 			try { marketItem = decodeURIComponent(subSlug); } catch { return null; }
-			if (marketItem) return { tab, donutTab: 'market', marketItem, buyQuery: '', params: new URLSearchParams(location.search) };
+			if (marketItem) return { tab, donutTab: 'market', marketItem, buyQuery: '', params: new URLSearchParams(current.search) };
 		}
 		if (segments.length === 3 && donutTab === 'buy' && subSlug) {
 			let buyQuery = '';
 			try { buyQuery = decodeURIComponent(subSlug); } catch { return null; }
-			if (buyQuery) return { tab, donutTab: 'buy', marketItem: null, buyQuery, params: new URLSearchParams(location.search) };
+			if (buyQuery) return { tab, donutTab: 'buy', marketItem: null, buyQuery, params: new URLSearchParams(current.search) };
 		}
 		return null;
 	}
@@ -1465,7 +1647,7 @@ function restoreTab() {
 		changeTab('donutsmp', { donutTab: 'buy', automatic: true });
 		return;
 	}
-	if (route?.tab === 'settings' && (route.settingsSection === 'guests' || route.settingsSection === 'security') && ui.guest) {
+	if (route?.tab === 'settings' && (route.settingsSection === 'remote' || route.settingsSection === 'connections' || route.settingsSection === 'security') && ui.guest) {
 		changeTab('settings', { settingsSection: 'general', automatic: true });
 		return;
 	}
@@ -1485,7 +1667,7 @@ function changeTab(tab, { donutTab = ui.donutTab, settingsSection = ui.settingsS
 	if (tab === 'donutsmp' && donutTab === 'sell' && !autoSellAvailable.value) donutTab = 'buy';
 	if (tab === 'settings') {
 		if (!settingsSections.has(settingsSection)) settingsSection = 'general';
-		if ((settingsSection === 'guests' || settingsSection === 'security') && ui.guest) settingsSection = 'general';
+		if ((settingsSection === 'remote' || settingsSection === 'connections' || settingsSection === 'security') && ui.guest) settingsSection = 'general';
 	}
 	if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab;
 	if (tab === 'live' && ui.tab !== 'live') {
@@ -1513,19 +1695,15 @@ function changeTab(tab, { donutTab = ui.donutTab, settingsSection = ui.settingsS
 		? marketUrlForState()
 		: tab === 'donutsmp' && donutTab === 'buy'
 			? buyUrlForState()
-			: (() => {
-				const next = new URL(location.href);
-				next.pathname = tab === 'donutsmp'
+			: buildRouteUrl(
+				tab === 'donutsmp'
 					? `/donutsmp/${donutTab}`
 					: tab === 'settings'
 						? (settingsSection === 'general' ? '/settings' : `/settings/${settingsSection}`)
-						: `/${tab}`;
-				next.search = '';
-				return next;
-			})();
-	if ((url.pathname === location.pathname && url.search === location.search) || (location.pathname === '/' && !location.search && tab === 'inventory')) return;
-	if (automatic) history.replaceState(null, '', url);
-	else history.pushState(null, '', url);
+						: `/${tab}`
+			);
+	if (!useHashRouting() && location.pathname === '/' && !location.search && tab === 'inventory') return;
+	commitRouteUrl(url, { push: !automatic });
 }
 function setMode(mode) { ui.gesture = null; ui.mode = mode; }
 function applyState(state) {
@@ -1782,10 +1960,19 @@ async function loadGuestAccess() {
 		return null;
 	}
 }
+function setP2pMode(enabled) {
+	ui.p2pMode = Boolean(enabled);
+	if (ui.p2pMode && !ui.p2pRoomInput) ui.p2pEditingRoom = true;
+	ui.loginError = '';
+}
 async function setLoginRole(guest) {
 	ui.loginError = '';
 	if (!guest) {
 		ui.guest = false;
+		return;
+	}
+	if (ui.p2pMode) {
+		ui.guest = true;
 		return;
 	}
 	const access = ui.guestAccess.loaded ? ui.guestAccess : await loadGuestAccess();
@@ -1801,23 +1988,49 @@ async function setLoginRole(guest) {
 		ui.showPassword = false;
 	}
 }
+const loginDetails = reactive({ open: false, steps: [] });
+
 async function connect(restore = false) {
+	if (ui.connecting) return;
+	const started = performance.now();
+	let recording = true;
+	loginDetails.steps = [];
+	function onLoginStep(message) {
+		if (!recording) return;
+		const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+		loginDetails.steps.push({ elapsed, message });
+		if (loginDetails.steps.length > 80) loginDetails.steps.shift();
+	}
 	ui.connecting = true;
 	ui.loginError = '';
 	try {
-		if (!restore) {
-			const response = await fetch('/api/session', { method: 'POST', headers: { 'X-Password': ui.password, 'X-Role': ui.guest ? 'guest' : 'owner' } });
-			if (!response.ok) throw new Error((await response.json()).error);
+		let remote;
+		if (ui.p2pMode) {
+			onLoginStep('Checking the P2P room code.');
+			const code = normalizeP2pRoomCode(ui.p2pRoomInput);
+			if (!code) throw new Error('Enter a valid P2P room code (e.g. ew-xxxx-xxxx-xxxx).');
+			ui.p2pRoomInput = code;
+			if (ui.guest) { ui.tab = 'inventory'; ui.mode = 'inspect'; }
+			remote = createRemote({ password: ui.password, p2p: { roomCode: code, identityPublicKey: code === ui.trustedP2pRoom ? ui.trustedP2pPin : '', role: ui.guest ? 'guest' : 'owner' } });
+		} else {
+			if (!restore) {
+				onLoginStep('Requesting a session from the local gateway.');
+				const response = await fetch('/api/session', { method: 'POST', headers: { 'X-Password': ui.password, 'X-Role': ui.guest ? 'guest' : 'owner' } });
+				onLoginStep('Gateway session response: HTTP ' + response.status + '.');
+				if (!response.ok) throw new Error((await response.json()).error);
+			}
+			if (restore) {
+				onLoginStep('Restoring the saved gateway session.');
+				const session = await (await fetch('/api/session')).json();
+				applyGuestAccess(session);
+				ui.guest = session.role === 'guest';
+			}
+			if (ui.guest) { ui.tab = 'inventory'; ui.mode = 'inspect'; }
+			remote = createRemote({});
 		}
-		if (restore) {
-			const session = await (await fetch('/api/session')).json();
-			applyGuestAccess(session);
-			ui.guest = session.role === 'guest';
-		}
-		if (ui.guest) { ui.tab = 'inventory'; ui.mode = 'inspect'; }
-		const remote = createRemote({});
-		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onIpGuard: applyIpGuard, onAccess: applyAccess, onSettings: applySettings, onJournal: applyJournal, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
+		await remote.connect({ onLoginStep, onState(state) { if (!ui.desktopBusy) applyState(state); }, onIpGuard: applyIpGuard, onAccess: applyAccess, onSettings: applySettings, onJournal: applyJournal, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onP2p: applyP2p, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
 		ui.remote = markRaw(remote);
+		if (!ui.guest) void loadNetworkConfig();
 		if (legacySellDraft && !ui.sell.directives?.length && ui.sell.version === 0) {
 			try {
 				applySell(await remote.configureSell(legacySellDraft));
@@ -1832,8 +2045,14 @@ async function connect(restore = false) {
 		ui.showPassword = false;
 		ui.offline = false;
 		restoreTab();
-	} catch (error) { ui.loginError = error.message; }
-	finally { ui.connecting = false; }
+	} catch (error) {
+		onLoginStep('Sign-in failed. See the error above.');
+		loginDetails.open = true;
+		ui.loginError = error.message;
+	} finally {
+		recording = false;
+		ui.connecting = false;
+	}
 }
 const settingsNavItems = computed(() => {
 	const items = [
@@ -1841,16 +2060,17 @@ const settingsNavItems = computed(() => {
 		{ id: 'automation', label: 'Automation', subtitle: 'Auto Sell & delays', icon: 'hourglass' }
 	];
 	if (!ui.guest) {
-		const guestCount = (ui.access.active || []).filter(item => item.role === 'guest').length;
+		const activeCount = (ui.access.active || []).length;
 		const blockedCount = (ui.ipGuard.blocked || []).length;
 		items.push(
-			{ id: 'guests', label: 'Guests', subtitle: 'Access & viewers', icon: 'users', badge: guestCount ? String(guestCount) : '', badgeClass: 'is-online' },
-			{ id: 'security', label: 'Security', subtitle: 'Clients & IP guard', icon: 'lock', badge: blockedCount ? String(blockedCount) : '', badgeClass: 'is-error' }
+			{ id: 'remote', label: 'Remote P2P', subtitle: 'Internet access', icon: 'globe', badge: ui.globalSettings.p2pEnabled ? 'On' : '', badgeClass: 'is-online' },
+			{ id: 'connections', label: 'Connections', subtitle: 'Active & history', icon: 'users', badge: activeCount ? String(activeCount) : '', badgeClass: 'is-online' },
+			{ id: 'security', label: 'Security', subtitle: 'Access, passwords & IPs', icon: 'lock', badge: blockedCount ? String(blockedCount) : '', badgeClass: 'is-error' }
 		);
 	}
 	return items;
 });
-const settingsSections = new Set(['general', 'automation', 'guests', 'security']);
+const settingsSections = new Set(['general', 'automation', 'remote', 'connections', 'security']);
 const activeSettingsSection = computed(() => settingsNavItems.value.some(item => item.id === ui.settingsSection) ? ui.settingsSection : 'general');
 function openSettings(section = 'general') {
 	changeTab('settings', { settingsSection: section });
@@ -1862,7 +2082,7 @@ function openSettingsFromMenu(section = 'general') {
 }
 function filterHistoryIp(ip) {
 	ui.settingsHistorySearch = ip || '';
-	openSettings('security');
+	openSettings('connections');
 	void nextTick(() => {
 		document.getElementById('cp-connection-history')?.scrollIntoView({ block: 'nearest' });
 	});
@@ -1874,7 +2094,7 @@ function closePopover(id) {
 function openConnections() {
 	closePopover('more-menu');
 	closePopover('app-menu');
-	openSettings('security');
+	openSettings('connections');
 }
 function openConnectionToast() {
 	ui.accessToasts = [];
@@ -1887,15 +2107,22 @@ function openConnectionToast() {
 async function openGuests() {
 	closePopover('more-menu');
 	closePopover('app-menu');
-	openSettings('guests');
+	openSettings('security');
+	void nextTick(() => {
+		document.getElementById('cp-guest-access')?.scrollIntoView({ block: 'nearest' });
+	});
 }
 async function disconnectGuest(id) {
-	try { const response = await fetch('/api/guests?id=' + encodeURIComponent(id), { method: 'DELETE' }); if (!response.ok) throw new Error('Could not disconnect guest'); }
-	catch (error) { ui.error = error.message; }
+	try {
+		if (ui.remote) await ui.remote.disconnectGuest(id);
+		else { const response = await fetch('/api/guests?id=' + encodeURIComponent(id), { method: 'DELETE' }); if (!response.ok) throw new Error('Could not disconnect guest'); }
+	} catch (error) { ui.error = error.message; }
 }
 async function disconnectAllGuests() {
-	try { const response = await fetch('/api/guests?all=1', { method: 'DELETE' }); if (!response.ok) throw new Error('Could not disconnect guests'); }
-	catch (error) { ui.error = error.message; }
+	try {
+		if (ui.remote) await ui.remote.disconnectAllGuests();
+		else { const response = await fetch('/api/guests?all=1', { method: 'DELETE' }); if (!response.ok) throw new Error('Could not disconnect guests'); }
+	} catch (error) { ui.error = error.message; }
 }
 async function enable() {
 	ui.busy = true;
@@ -2006,15 +2233,17 @@ async function resumeSelling() {
 	catch (error) { ui.error = error.message; }
 	finally { ui.sell.starting = false; ui.busy = false; }
 }
-async function disconnect() {
+async function disconnect(skipStop = false) {
 	setPip(false);
-	await stop();
+	if (skipStop !== true) await stop();
 	escapeInput?.close();
 	escapeInput = undefined;
 	try {
-		const response = await fetch('/api/session', { method: 'DELETE' });
-		if (!response.ok) throw new Error('Could not clear the saved session');
-		ui.remote.close(); ui.chatOverlay = []; ui.accessToasts = []; prevAccessById = new Map(); accessInitialized = false; accessToastHovered = false; ui.autoSellEnabled = false; ui.yourIp = ''; ui.yourConnId = ''; ui.ipGuard = { blocked: [], cooldowns: [] }; ui.globalSettings = { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }; ui.access = { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }; ui.journal = { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }; chatSession = undefined; ui.remote = null; ui.state = {}; ui.selected = null; ui.notice = ''; ui.error = ''; ui.loginError = '';
+		if (!ui.remote?.isP2p) {
+			const response = await fetch('/api/session', { method: 'DELETE' });
+			if (!response.ok) throw new Error('Could not clear the saved session');
+		}
+		ui.remote.close(); ui.chatOverlay = []; ui.accessToasts = []; prevAccessById = new Map(); accessInitialized = false; accessToastHovered = false; ui.autoSellEnabled = false; ui.yourIp = ''; ui.yourConnId = ''; ui.ipGuard = { blocked: [], cooldowns: [] }; ui.globalSettings = { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }; ui.p2p = { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, peers: 0, lastError: '' }; ui.access = { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }; ui.journal = { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }; chatSession = undefined; ui.remote = null; ui.state = {}; ui.selected = null; ui.notice = ''; ui.error = ''; ui.loginError = '';
 	} catch (error) { ui.error = error.message; }
 }
 async function act(action, fields = {}) {
@@ -2337,6 +2566,7 @@ onMounted(async () => {
 	window.visualViewport?.addEventListener('resize', resizeViewport);
 	document.addEventListener('focusout', handleFocusOut);
 	window.addEventListener('popstate', restoreTab);
+	window.addEventListener('hashchange', restoreTab);
 	chatTimer = setInterval(() => {
 		const now = Date.now();
 		ui.chatOverlay = ui.chatOverlay.filter(message => message.expires > now);
@@ -2346,15 +2576,22 @@ onMounted(async () => {
 	ui.connecting = true;
 	try {
 		const response = await fetch('/api/session');
-		if (response.ok) {
+		const contentType = response.headers.get('content-type') || '';
+		if (response.ok && contentType.includes('application/json')) {
 			const session = await response.json();
 			applyGuestAccess(session);
-			if (session.authenticated) await connect(true);
+			if (session.authenticated && !ui.p2pMode) await connect(true);
+		} else {
+			ui.staticHost = true;
+			ui.p2pMode = true;
 		}
-	} catch { }
+	} catch {
+		ui.staticHost = true;
+		ui.p2pMode = true;
+	}
 	finally { ui.connecting = false; }
 });
-onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('orientationchange', handleOrientationChange); window.visualViewport?.removeEventListener('resize', resizeViewport); document.removeEventListener('focusout', handleFocusOut); clearTimeout(viewportResetTimer); document.body.classList.remove('landscape-scroll-collapse'); document.documentElement.style.removeProperty('--app-height'); window.removeEventListener('popstate', restoreTab); clearInterval(chatTimer); clearTimeout(stopConfirmTimer); escapeInput?.close(); ui.remote?.close(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
+onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('orientationchange', handleOrientationChange); window.visualViewport?.removeEventListener('resize', resizeViewport); document.removeEventListener('focusout', handleFocusOut); clearTimeout(viewportResetTimer); document.body.classList.remove('landscape-scroll-collapse'); document.documentElement.style.removeProperty('--app-height'); window.removeEventListener('popstate', restoreTab); window.removeEventListener('hashchange', restoreTab); clearInterval(chatTimer); clearTimeout(stopConfirmTimer); escapeInput?.close(); ui.remote?.close(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
 </script>
 
 <style>
@@ -2451,6 +2688,31 @@ img { image-rendering: pixelated; }
 </style>
 
 <style scoped>
+.login-details {
+	color: var(--muted);
+	font-size: 0.875rem;
+}
+.login-details summary {
+	cursor: pointer;
+}
+.login-steps {
+	display: grid;
+	gap: 0.4em;
+	margin: 0.5em 0 0;
+	padding: 0;
+	max-block-size: 12em;
+	overflow-y: auto;
+	list-style: none;
+}
+.login-steps li {
+	display: grid;
+	grid-template-columns: 5ch 1fr;
+	gap: 0.75em;
+}
+.login-steps time {
+	font-variant-numeric: tabular-nums;
+}
+
 .app-shell { height: var(--app-height, 100dvh); display: grid; grid-template-areas: 'body' 'hud' 'chat'; grid-template-rows: minmax(0, 1fr) auto clamp(var(--dock-min-height), var(--chat-bottom), 60dvh); padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
 .app-shell.landscape-control { position: sticky; top: 0; }
 .app-shell.chat-collapsed { grid-template-rows: minmax(0, 1fr) auto 0; }
@@ -2620,7 +2882,7 @@ img { image-rendering: pixelated; }
 	inset: 46px var(--gap-sm) auto auto;
 	margin: 0;
 	padding: 0;
-	width: min(248px, calc(100vw - 2 * var(--gap-sm)));
+	width: min(264px, calc(100vw - 2 * var(--gap-sm)));
 	border: 1px solid var(--line);
 	border-radius: var(--radius-sm);
 	background: #151515;
@@ -2678,7 +2940,7 @@ img { image-rendering: pixelated; }
 .menu-item.danger-item :deep(svg) { color: var(--error); }
 .menu-item.danger-item:hover:not(:disabled) { color: #ffd9d9; background: color-mix(in srgb, var(--danger) 25%, transparent); }
 .menu-item.danger-item:hover:not(:disabled) :deep(svg) { color: #ffd9d9; }
-.menu-footer { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; font-size: 10px; letter-spacing: .01em; color: color-mix(in srgb, var(--muted) 78%, transparent); background: color-mix(in srgb, var(--input) 40%, transparent); }
+.menu-footer { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; font-size: 10px; letter-spacing: .01em; white-space: nowrap; color: color-mix(in srgb, var(--muted) 78%, transparent); background: color-mix(in srgb, var(--input) 40%, transparent); }
 .menu-footer-sep { opacity: .45; }
 .settings-panel {
 	display: flex;
@@ -3862,12 +4124,7 @@ img { image-rendering: pixelated; }
 	display: grid;
 	place-items: center;
 	padding: max(clamp(16px, 4vw, 32px), env(safe-area-inset-top)) max(clamp(16px, 4vw, 32px), env(safe-area-inset-right)) max(clamp(16px, 4vw, 32px), env(safe-area-inset-bottom)) max(clamp(16px, 4vw, 32px), env(safe-area-inset-left));
-	background:
-		radial-gradient(640px 320px at 50% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 72%),
-		linear-gradient(rgb(255 255 255 / 2.2%) 1px, transparent 1px),
-		linear-gradient(90deg, rgb(255 255 255 / 2.2%) 1px, transparent 1px),
-		#121212;
-	background-size: 100% 100%, 28px 28px, 28px 28px, 100% 100%;
+	background: #141414;
 }
 .login-shell {
 	width: min(100%, 400px);
@@ -3880,21 +4137,10 @@ img { image-rendering: pixelated; }
 	display: flex;
 	flex-direction: column;
 	gap: 16px;
-	padding: 24px 22px 22px;
-	background: #161616;
-	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-	border-radius: 6px;
-	box-shadow: 0 18px 48px rgb(0 0 0 / 55%);
-}
-.login-card::before {
-	content: '';
-	position: absolute;
-	inset: 0 0 auto 0;
-	height: 2px;
-	border-radius: 6px 6px 0 0;
-	background: linear-gradient(90deg, transparent, var(--accent-dim) 25%, var(--accent) 50%, var(--accent-dim) 75%, transparent);
-	opacity: .85;
-	pointer-events: none;
+	padding: 22px 20px 20px;
+	background: #1a1a1a;
+	border: 1px solid var(--line);
+	border-radius: 4px;
 }
 .login-brand {
 	display: flex;
@@ -3905,21 +4151,19 @@ img { image-rendering: pixelated; }
 	position: relative;
 	display: grid;
 	place-items: center;
-	width: 40px;
-	height: 40px;
+	width: 38px;
+	height: 38px;
 	flex: none;
 	margin-top: 2px;
-	border-radius: 5px;
-	background: linear-gradient(145deg, #1f1f19, #121212);
-	border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
-	box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+	border-radius: 4px;
+	background: #121212;
+	border: 1px solid var(--line);
 }
 .login-emblem-core {
-	width: 14px;
-	height: 14px;
-	border-radius: 2px;
+	width: 13px;
+	height: 13px;
+	border-radius: 1px;
 	background: var(--accent);
-	box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent), 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
 	transform: rotate(45deg);
 }
 .login-heading {
@@ -3938,6 +4182,78 @@ img { image-rendering: pixelated; }
 	font-size: 12px;
 	line-height: 1.45;
 	color: var(--muted);
+}
+.login-room-pill {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 10px;
+	border-radius: 4px;
+	background: #0e0e0e;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+}
+.login-room-info {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+}
+.login-room-icon {
+	width: 14px;
+	height: 14px;
+	color: var(--online);
+	flex: none;
+}
+.login-room-label {
+	font-size: 11px;
+	color: var(--muted);
+}
+.login-room-code {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 12px;
+	color: var(--accent);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.login-room-edit {
+	padding: 2px 7px;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 3px;
+	background: transparent;
+	color: var(--muted);
+	font-size: 11px;
+	cursor: pointer;
+	flex: none;
+}
+.login-room-edit:hover {
+	color: var(--white);
+	border-color: #666;
+	background: #ffffff0a;
+}
+.login-guest-note {
+	margin: -6px 0 0;
+	padding: 7px 10px;
+	border-radius: 4px;
+	background: #101010;
+	border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 1.4;
+}
+.login-mode-link {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--muted);
+	font-size: 11px;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+.login-mode-link:hover {
+	color: var(--accent);
 }
 .login-role {
 	display: grid;
@@ -3987,6 +4303,84 @@ img { image-rendering: pixelated; }
 .login-optional {
 	font-size: 11px;
 	color: var(--muted);
+}
+.login-help-tip {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: help;
+}
+.login-help-mark {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+	background: #141414;
+	color: var(--muted);
+	font-size: 10.5px;
+	font-weight: 600;
+	line-height: 1;
+}
+.login-help-tip:hover .login-help-mark,
+.login-help-tip:focus-visible .login-help-mark {
+	color: var(--accent);
+	border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.login-help-bubble {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + 8px);
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: max-content;
+	max-width: 280px;
+	padding: 10px 12px;
+	border-radius: 5px;
+	background: #141414;
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+	box-shadow: 0 8px 24px #00000080;
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 1.4;
+	text-align: left;
+	pointer-events: none;
+	opacity: 0;
+	transform: translateY(3px);
+	transition: opacity .12s ease, transform .12s ease;
+}
+.login-help-title {
+	color: var(--white);
+	font-size: 11.5px;
+	font-weight: normal;
+}
+.login-help-item {
+	display: block;
+}
+.login-help-item strong {
+	color: var(--text);
+	font-weight: normal;
+}
+.login-help-cmd {
+	display: block;
+	padding: 5px 8px;
+	border-radius: 4px;
+	background: #0b0b0b;
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 11px;
+	color: var(--accent);
+	white-space: nowrap;
+}
+.login-help-tip:hover .login-help-bubble,
+.login-help-tip:focus-visible .login-help-bubble {
+	opacity: 1;
+	transform: translateY(0);
 }
 .login-input-wrap {
 	display: flex;
@@ -4083,11 +4477,16 @@ img { image-rendering: pixelated; }
 	display: flex;
 	align-items: center;
 	justify-content: center;
+	gap: 10px;
+	flex-wrap: wrap;
 	margin-top: -2px;
 	padding-top: 12px;
 	border-top: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
 	font-size: 11px;
 	color: var(--muted);
+}
+.login-session-meta.has-toggle {
+	justify-content: space-between;
 }
 .login-session-badge {
 	position: relative;

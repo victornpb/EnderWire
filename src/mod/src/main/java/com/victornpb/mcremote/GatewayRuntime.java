@@ -52,7 +52,7 @@ import java.util.zip.ZipInputStream;
 
 public final class GatewayRuntime implements AutoCloseable {
 	private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
-	private static final HttpClient HTTP = HttpClient.newHttpClient();
+	private static final HttpClient HTTP = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
 	private static final int MAX_AUTO_RETRIES = 3;
 	private static final long RETRY_DELAY_MS = 3_000L;
 	private static final long STABLE_UPTIME_MS = 30_000L;
@@ -407,7 +407,16 @@ public final class GatewayRuntime implements AutoCloseable {
 					case "ENDERWIRE_BROWSER_DISCONNECTED:owner" -> notice("Owner disconnected.");
 					case "ENDERWIRE_BROWSER_DISCONNECTED:guest" -> notice("Guest disconnected.");
 					case "ENDERWIRE_BROWSER_DISCONNECTED" -> notice("Client disconnected.");
-					default -> logger.info("Gateway: {}", line);
+					default -> {
+						if (line.startsWith("ENDERWIRE_P2P_READY:")) {
+							String shareUrl = line.substring("ENDERWIRE_P2P_READY:".length()).trim();
+							if (!shareUrl.isEmpty()) {
+								notice(prefix().append(Component.literal("P2P ready: ").withStyle(ChatFormatting.GREEN)).append(link(shareUrl)));
+							}
+						} else {
+							logger.info("Gateway: {}", line);
+						}
+					}
 				}
 			}
 		} catch (IOException error) { if (!closing) logger.warn("Gateway output stream closed", error); }
@@ -438,6 +447,32 @@ public final class GatewayRuntime implements AutoCloseable {
 			}
 		}
 		notice(message);
+		printP2pNotice();
+	}
+
+	private void printP2pNotice() {
+		try {
+			var body = JsonParser.parseString(gatewayRequest("GET", "/api/p2p", null)).getAsJsonObject();
+			boolean enabled = body.has("enabled") && body.get("enabled").getAsBoolean();
+			if (!enabled) {
+				notice(prefix()
+					.append(Component.literal("Remote P2P: Off ").withStyle(ChatFormatting.GRAY))
+					.append(Component.literal("(run ").withStyle(ChatFormatting.DARK_GRAY))
+					.append(commandLink("/enderwire p2p enable"))
+					.append(Component.literal(" for internet access)").withStyle(ChatFormatting.DARK_GRAY)));
+				return;
+			}
+			String shareUrl = body.has("shareUrl") ? body.get("shareUrl").getAsString() : "";
+			String roomCode = body.has("roomCode") ? body.get("roomCode").getAsString() : "";
+			MutableComponent p2pMsg = prefix().append(Component.literal("Remote P2P: ").withStyle(ChatFormatting.GREEN));
+			if (!shareUrl.isEmpty()) p2pMsg.append(link(shareUrl));
+			if (!roomCode.isEmpty()) {
+				p2pMsg.append(Component.literal(" (").withStyle(ChatFormatting.GRAY))
+					.append(Component.literal(roomCode).withStyle(ChatFormatting.YELLOW))
+					.append(Component.literal(")").withStyle(ChatFormatting.GRAY));
+			}
+			notice(p2pMsg);
+		} catch (Exception ignored) { }
 	}
 
 	private String lanAddress() {
@@ -483,6 +518,17 @@ public final class GatewayRuntime implements AutoCloseable {
 	public synchronized String password() {
 		if (config == null || !config.has("password")) return "";
 		return config.get("password").getAsString();
+	}
+
+	public void updateGatewayConfig(String nextHost, String nextPassword) throws IOException {
+		if (nextHost != null) {
+			if (!nextHost.equals("127.0.0.1") && !nextHost.equals("0.0.0.0")) throw new IllegalArgumentException("Host must be 127.0.0.1 or 0.0.0.0");
+			setConfig("host", nextHost, true);
+		}
+		if (nextPassword != null) {
+			if (nextPassword.length() < 4 || nextPassword.length() > 128) throw new IllegalArgumentException("Password must be 4-128 characters.");
+			setConfig("password", nextPassword, true);
+		}
 	}
 
 	private void stopInternal() {
@@ -558,7 +604,9 @@ public final class GatewayRuntime implements AutoCloseable {
 	private String gatewayRequest(String method, String path, String body) throws IOException, InterruptedException {
 		if (!gatewayResponds()) throw new IOException("Gateway is not running.");
 		var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + config.get("port").getAsInt() + path))
-			.timeout(Duration.ofSeconds(4)).header("X-Password", password());
+			.timeout(Duration.ofSeconds(4))
+			.header("X-Password", password())
+			.header("X-EnderWire-Mod", "1");
 		if (method.equals("POST")) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body == null ? "{}" : body));
 		else builder.GET();
 		var response = HTTP.send(builder.build(), HttpResponse.BodyHandlers.ofString());
@@ -579,6 +627,70 @@ public final class GatewayRuntime implements AutoCloseable {
 	private void updateGuestSettings(JsonObject patch) {
 		try { gatewayRequest("POST", "/api/settings", JSON.toJson(patch)); noticeOk("Guest settings updated."); }
 		catch (Exception error) { noticeError("Could not update guest settings: " + error.getMessage()); }
+	}
+
+	private void showP2pStatus() {
+		try {
+			var body = JsonParser.parseString(gatewayRequest("GET", "/api/p2p", null)).getAsJsonObject();
+			boolean enabled = body.has("enabled") && body.get("enabled").getAsBoolean();
+			if (!enabled) {
+				notice(prefix()
+					.append(Component.literal("Remote P2P: Off ").withStyle(ChatFormatting.GRAY))
+					.append(Component.literal("(run ").withStyle(ChatFormatting.DARK_GRAY))
+					.append(commandLink("/enderwire p2p enable"))
+					.append(Component.literal(" for internet access)").withStyle(ChatFormatting.DARK_GRAY)));
+				return;
+			}
+			String state = body.has("state") ? body.get("state").getAsString() : "connecting";
+			int connected = body.has("trackersConnected") ? body.get("trackersConnected").getAsInt() : 0;
+			int total = body.has("trackersTotal") ? body.get("trackersTotal").getAsInt() : 0;
+			int peers = body.has("peers") ? body.get("peers").getAsInt() : 0;
+			String shareUrl = body.has("shareUrl") ? body.get("shareUrl").getAsString() : "";
+			String roomCode = body.has("roomCode") ? body.get("roomCode").getAsString() : "";
+			MutableComponent message = prefix()
+				.append(Component.literal("Remote P2P (" + state + ", " + connected + "/" + total + " trackers, " + peers + " peers): ").withStyle(state.equals("ready") ? ChatFormatting.GREEN : ChatFormatting.YELLOW));
+			if (!shareUrl.isEmpty()) message.append(link(shareUrl));
+			if (!roomCode.isEmpty()) {
+				message.append(Component.literal(" (").withStyle(ChatFormatting.GRAY))
+					.append(Component.literal(roomCode).withStyle(ChatFormatting.YELLOW))
+					.append(Component.literal(")").withStyle(ChatFormatting.GRAY));
+			}
+			notice(message);
+		} catch (Exception error) { noticeError("Could not read P2P status: " + error.getMessage()); }
+	}
+
+	private void setP2pEnabled(boolean enabled) {
+		try {
+			var payload = new JsonObject();
+			payload.addProperty("enabled", enabled);
+			var body = JsonParser.parseString(gatewayRequest("POST", "/api/p2p", JSON.toJson(payload))).getAsJsonObject();
+			if (!enabled) {
+				noticeOk("Remote P2P disabled.");
+				return;
+			}
+			String shareUrl = body.has("shareUrl") ? body.get("shareUrl").getAsString() : "";
+			String roomCode = body.has("roomCode") ? body.get("roomCode").getAsString() : "";
+			MutableComponent message = prefix().append(Component.literal("Remote P2P enabled: ").withStyle(ChatFormatting.GREEN));
+			if (!shareUrl.isEmpty()) message.append(link(shareUrl));
+			if (!roomCode.isEmpty()) {
+				message.append(Component.literal(" (").withStyle(ChatFormatting.GRAY))
+					.append(Component.literal(roomCode).withStyle(ChatFormatting.YELLOW))
+					.append(Component.literal(")").withStyle(ChatFormatting.GRAY));
+			}
+			notice(message);
+		} catch (Exception error) { noticeError("Could not update P2P setting: " + error.getMessage()); }
+	}
+
+	private void rotateP2pRoom() {
+		try {
+			var body = JsonParser.parseString(gatewayRequest("POST", "/api/p2p/rotate", "{}")).getAsJsonObject();
+			String shareUrl = body.has("shareUrl") ? body.get("shareUrl").getAsString() : "";
+			if (!shareUrl.isEmpty()) {
+				notice(prefix().append(Component.literal("Rotated P2P room: ").withStyle(ChatFormatting.GREEN)).append(link(shareUrl)));
+			} else {
+				noticeOk("Rotated P2P room code.");
+			}
+		} catch (Exception error) { noticeError("Could not rotate P2P room: " + error.getMessage()); }
 	}
 
 	private void reloadConfig() {
@@ -623,6 +735,14 @@ public final class GatewayRuntime implements AutoCloseable {
 			.withHoverEvent(new HoverEvent.ShowText(Component.literal("Open " + url))));
 	}
 
+	private static MutableComponent commandLink(String command) {
+		return Component.literal(command).withStyle(Style.EMPTY
+			.withColor(ChatFormatting.AQUA)
+			.withUnderlined(true)
+			.withClickEvent(new ClickEvent.SuggestCommand(command))
+			.withHoverEvent(new HoverEvent.ShowText(Component.literal("Click to run " + command))));
+	}
+
 	private void notice(Component message) { notices.add(message); }
 	private void notice(String message) { notices.add(msg(message, ChatFormatting.GRAY)); }
 	private void noticeOk(String message) { notices.add(msg(message, ChatFormatting.GREEN)); }
@@ -638,7 +758,7 @@ public final class GatewayRuntime implements AutoCloseable {
 	private void registerCommands() {
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(ClientCommands.literal("enderwire")
 			.executes(context -> { context.getSource().sendFeedback(statusComponent()); return 1; })
-			.then(ClientCommands.literal("help").executes(context -> { context.getSource().sendFeedback(msg("Commands: start|stop [both|bridge|gateway], status, setup, connections, port <port>, host local|lan, password <pw>, guest enable|disable|password|clear, reload, disconnect, update, clear-cache, clear-logs, reset-userdata, version", ChatFormatting.GRAY)); return 1; }))
+			.then(ClientCommands.literal("help").executes(context -> { context.getSource().sendFeedback(msg("Commands: start|stop [both|bridge|gateway], status, setup, connections, port <port>, host local|lan, password <pw>, guest enable|disable|password|clear, p2p enable|disable|status|rotate, reload, disconnect, update, clear-cache, clear-logs, reset-userdata, version", ChatFormatting.GRAY)); return 1; }))
 			.then(ClientCommands.literal("version").executes(context -> { context.getSource().sendFeedback(msg("v" + version + " (bridge API v1)", ChatFormatting.GRAY)); return 1; }))
 			.then(ClientCommands.literal("connections").executes(context -> { worker.execute(this::showConnections); return 1; }))
 			.then(ClientCommands.literal("reload").executes(context -> { worker.execute(this::reloadConfig); return 1; }))
@@ -652,6 +772,12 @@ public final class GatewayRuntime implements AutoCloseable {
 					if (value.length() > 200) { context.getSource().sendFeedback(msg("Guest password must be at most 200 characters.", ChatFormatting.RED)); return 0; }
 					worker.execute(() -> { var patch = new JsonObject(); patch.addProperty("guestPassword", value); updateGuestSettings(patch); }); return 1;
 				}))))
+			.then(ClientCommands.literal("p2p")
+				.executes(context -> { worker.execute(this::showP2pStatus); return 1; })
+				.then(ClientCommands.literal("status").executes(context -> { worker.execute(this::showP2pStatus); return 1; }))
+				.then(ClientCommands.literal("enable").executes(context -> { worker.execute(() -> setP2pEnabled(true)); return 1; }))
+				.then(ClientCommands.literal("disable").executes(context -> { worker.execute(() -> setP2pEnabled(false)); return 1; }))
+				.then(ClientCommands.literal("rotate").executes(context -> { worker.execute(this::rotateP2pRoom); return 1; })))
 			.then(ClientCommands.literal("update").executes(context -> maintenance("update")))
 			.then(ClientCommands.literal("clear-cache").executes(context -> maintenance("cache")))
 			.then(ClientCommands.literal("clear-logs").executes(context -> maintenance("logs")))

@@ -1,6 +1,6 @@
 # EnderWire
 
-Remotely view and control your Minecraft client from a browser on your network.
+Remotely view and control your Minecraft client from a browser.
 
 EnderWire lets you see your live game, read chat and player state, and control movement and inventory from a browser.
 
@@ -109,6 +109,7 @@ Useful commands:
 - `/enderwire reload` rereads configuration and restarts the gateway.
 - `/enderwire disconnect` stops the bridge listener and disconnects gateway instances.
 - `/enderwire guest enable|disable|password <password>|clear` manages guest access.
+- `/enderwire p2p enable|disable|status|rotate` manages optional WebRTC P2P remote access (off by default).
 - `/enderwire host local` restricts access to the computer.
 - `/enderwire host lan` allows LAN access.
 - `/enderwire port <port>` changes the gateway port.
@@ -123,6 +124,7 @@ The app serves HTTP. Do not forward its port directly to the internet; use a pri
 - [Development guide](docs/development.md): development setup, project layout, architecture, testing, and releases.
 - [Native bridge contract](docs/bridge.md): internal mod and gateway contract.
 - [Gateway protocol](docs/protocol.md): HTTP and WebSocket protocol reference.
+- [Remote P2P architecture](docs/p2p.md): room codes, WebTorrent tracker signaling, and WebRTC DataChannels.
 - [Release checklist](docs/release-checklist.md): distribution preparation.
 
 License: UNLICENSED. Author: Victor, https://github.com/victornpb.

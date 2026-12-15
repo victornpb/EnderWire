@@ -1,10 +1,10 @@
 import { isDonutSmp } from '../shared/donutsmp.js';
 import { BRIDGE_UNAVAILABLE_MESSAGE } from '../shared/bridge.js';
 import { createServer } from 'node:http';
-import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
+import { createHash, timingSafeEqual, randomBytes, generateKeyPairSync } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve, extname, sep, dirname } from 'node:path';
+import { resolve, extname, sep, dirname, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { attachSockets, readEvents, readFrames } from './socket.js';
 import { createStreams } from './streams.js';
@@ -20,6 +20,9 @@ import { createAccessLog } from './access-log.js';
 import { createIpGuard, normalizeIpProtection, parseValidIp, validateIpProtectionPatch } from './ip-guard.js';
 import { createSessions } from './sessions.js';
 import { normalizeIp, resolveClientIp } from './client-ip.js';
+import { createP2pHost } from './p2p-host.js';
+import { createP2pIdentityStore } from './p2p-identity-store.js';
+import { DEFAULT_P2P_WEB_URL, generateP2pRoomCode, normalizeP2pRoomCode, normalizeP2pWebUrl } from '../shared/p2p.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const packagePath = existsSync(resolve(root, 'package.json')) ? resolve(root, 'package.json') : resolve(root, '../../package.json');
@@ -95,7 +98,7 @@ function sessionTag(id) {
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
 }
 
-export function createGateway({ password, getPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, blockedIpsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog() }) {
+export function createGateway({ password, getPassword, host = '0.0.0.0', port = 3000, setHost, setOwnerPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, p2pIdentityPreferences, blockedIpsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog(), p2pTrackers, p2pIceServers, p2pWebSocketImpl, p2pPeerConnectionImpl }) {
 	if (typeof password !== 'string' || password.length === 0) throw new Error('The gateway password must be a nonempty string. Set it in config.json.');
 	const guests = new Map();
 	const sessions = createSessions(sessionPath, password);
@@ -153,21 +156,59 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 		return [...seen];
 	}
 	function normalizeSettings(raw) {
+		const scope = raw?.networkScope;
 		return {
 			autoSellEnabled: raw?.autoSellEnabled === true,
 			guestEnabled: typeof raw?.guestEnabled === 'boolean' ? raw.guestEnabled : Boolean(guestEnabled),
 			guestPassword: typeof raw?.guestPassword === 'string' ? raw.guestPassword : String(guestPassword || ''),
 			guestStreamEnabled: typeof raw?.guestStreamEnabled === 'boolean' ? raw.guestStreamEnabled : true,
+			networkScope: scope === 'localhost' || scope === 'lan' || scope === 'all' ? scope : (host === '127.0.0.1' ? 'localhost' : 'all'),
+			p2pEnabled: raw?.p2pEnabled === true,
+			p2pRoomCode: normalizeP2pRoomCode(raw?.p2pRoomCode || ''),
+			p2pWebUrl: normalizeP2pWebUrl(raw?.p2pWebUrl || DEFAULT_P2P_WEB_URL),
+			p2pIdentityEnabled: raw?.p2pIdentityEnabled === true,
 			ipProtection: normalizeIpProtection(raw?.ipProtection),
 			knownIps: normalizeKnownIps(raw?.knownIps)
 		};
 	}
+	function isNetworkAllowed(ip) {
+		const scope = globalSettings.networkScope;
+		if (scope === 'all') return true;
+		const clientScope = classifyIpScope(ip);
+		if (scope === 'localhost') return clientScope === 'localhost';
+		if (scope === 'lan') return clientScope === 'localhost' || clientScope === 'lan';
+		return true;
+	}
+	function networkBlockMessage() {
+		return globalSettings.networkScope === 'localhost'
+			? 'Access is restricted to Localhost only. Run /enderwire host lan in Minecraft to re-enable.'
+			: 'Access is restricted to Localhost and LAN only. Change Network Access in Settings or Minecraft to allow external IPs.';
+	}
 	let globalSettings = normalizeSettings(settingsPreferences?.read());
+	let p2pIdentity = p2pIdentityPreferences?.read()?.privateKey || '';
 	const ipGuard = createIpGuard({ preferences: blockedIpsPreferences, getPolicy: () => globalSettings.ipProtection });
+	let p2p;
+	function syncP2pFromSettings() {
+		if (!p2p) return;
+		if (globalSettings.p2pEnabled) {
+			if (!globalSettings.p2pRoomCode) {
+				globalSettings = { ...globalSettings, p2pRoomCode: generateP2pRoomCode() };
+				settingsPreferences?.save(globalSettings);
+			}
+			if (globalSettings.p2pIdentityEnabled && !p2pIdentity) {
+				const pair = generateKeyPairSync('ed25519');
+				p2pIdentity = pair.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
+				p2pIdentityPreferences?.save({ privateKey: p2pIdentity });
+			}
+			void p2p.start({ roomCode: globalSettings.p2pRoomCode, webUrl: globalSettings.p2pWebUrl, identityEnabled: globalSettings.p2pIdentityEnabled, identity: p2pIdentity }).catch(() => {});
+		} else {
+			p2p.stop();
+		}
+	}
 	const settings = {
 		snapshot(isGuest = false) { return isGuest ? redactSettings(globalSettings) : structuredClone(globalSettings); },
 		subscribe(listener) { settingsListeners.add(listener); listener(structuredClone(globalSettings)); return () => settingsListeners.delete(listener); },
-		update(patch) {
+		update(patch, { beforeP2pRestart } = {}) {
 			if (!patch || Array.isArray(patch) || typeof patch !== 'object') { const error = new Error('Invalid settings payload.'); error.status = 400; error.publicMessage = error.message; throw error; }
 			const previous = globalSettings;
 			const next = structuredClone(globalSettings);
@@ -187,6 +228,43 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 				if (typeof patch.guestPassword !== 'string' || patch.guestPassword.length > 200) { const error = new Error('guestPassword must be a string up to 200 characters.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.guestPassword = patch.guestPassword;
 			}
+			if (Object.hasOwn(patch, 'networkScope')) {
+				if (patch.networkScope !== 'localhost' && patch.networkScope !== 'lan' && patch.networkScope !== 'all') { const error = new Error('networkScope must be localhost, lan, or all.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.networkScope = patch.networkScope;
+			}
+			if (Object.hasOwn(patch, 'p2pEnabled')) {
+				if (typeof patch.p2pEnabled !== 'boolean') { const error = new Error('p2pEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.p2pEnabled = patch.p2pEnabled;
+				if (next.p2pEnabled && !next.p2pRoomCode) next.p2pRoomCode = generateP2pRoomCode();
+			}
+			if (Object.hasOwn(patch, 'p2pIdentityEnabled')) {
+				if (typeof patch.p2pIdentityEnabled !== 'boolean') { const error = new Error('p2pIdentityEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.p2pIdentityEnabled = patch.p2pIdentityEnabled;
+			}
+			if (Object.hasOwn(patch, 'p2pRoomCode')) {
+				if (typeof patch.p2pRoomCode !== 'string') { const error = new Error('p2pRoomCode must be a string.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				const trimmed = patch.p2pRoomCode.trim();
+				if (trimmed === '') next.p2pRoomCode = '';
+				else {
+					const normalized = normalizeP2pRoomCode(trimmed);
+					if (!normalized) { const error = new Error('p2pRoomCode must be 6-64 lowercase letters, digits, or hyphens.'); error.status = 400; error.publicMessage = error.message; throw error; }
+					next.p2pRoomCode = normalized;
+				}
+			}
+			if (Object.hasOwn(patch, 'p2pWebUrl')) {
+				if (typeof patch.p2pWebUrl !== 'string' || patch.p2pWebUrl.length > 300) { const error = new Error('p2pWebUrl must be a valid http(s) URL.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				const trimmed = patch.p2pWebUrl.trim();
+				if (trimmed === '') next.p2pWebUrl = DEFAULT_P2P_WEB_URL;
+				else {
+					try {
+						const parsed = new URL(trimmed);
+						if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error();
+						next.p2pWebUrl = normalizeP2pWebUrl(trimmed);
+					} catch {
+						const error = new Error('p2pWebUrl must be a valid http(s) URL.'); error.status = 400; error.publicMessage = error.message; throw error;
+					}
+				}
+			}
 			if (Object.hasOwn(patch, 'ipProtection')) {
 				next.ipProtection = validateIpProtectionPatch(patch.ipProtection, next.ipProtection);
 			}
@@ -205,6 +283,16 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 			globalSettings = next;
 			const value = structuredClone(globalSettings);
 			for (const listener of [...settingsListeners]) listener(value);
+			if (previous.p2pEnabled !== next.p2pEnabled || previous.p2pRoomCode !== next.p2pRoomCode || previous.p2pWebUrl !== next.p2pWebUrl || previous.p2pIdentityEnabled !== next.p2pIdentityEnabled) {
+				try { beforeP2pRestart?.(value); } catch { }
+				syncP2pFromSettings();
+			}
+			if (previous.networkScope !== next.networkScope) {
+				server?.closeSockets?.revokeDisallowedNetwork(isNetworkAllowed, networkBlockMessage());
+				if (next.networkScope !== 'localhost' && liveHost === '127.0.0.1' && setHost) {
+					void Promise.resolve(setHost('0.0.0.0')).then(() => { liveHost = '0.0.0.0'; }).catch(() => {});
+				}
+			}
 			if (previous.guestEnabled && !next.guestEnabled) {
 				if (guests.size) {
 					guests.clear();
@@ -228,6 +316,8 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 	let recorder; let journalRecorder;
 	let passwordWatch;
 	let livePassword = password;
+	let liveHost = host;
+	const livePort = port;
 	async function watchPassword() {
 		if (!getPassword) return;
 		try {
@@ -301,6 +391,71 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 		if (method === 'save-settings') {
 			try { return { status: 200, body: settings.update(body) }; }
 			catch (error) { return { status: error.status || 500, body: { error: error.publicMessage || 'Could not save global settings on the server.' } }; }
+		}
+		if (method === 'p2p-status') return { status: 200, body: p2p.snapshot() };
+		if (method === 'p2p-rotate') {
+			const nextCode = generateP2pRoomCode();
+			let rotationFinished = false;
+			settings.update({ p2pRoomCode: nextCode }, {
+				beforeP2pRestart: () => {
+					if (typeof context.p2pAdapter?.finishRotation !== 'function' || typeof context.requestId !== 'string') return;
+					context.p2pAdapter.finishRotation(JSON.stringify({ type: 'response', id: context.requestId, status: 200, body: { roomCode: nextCode } }));
+					rotationFinished = true;
+				}
+			});
+			if (rotationFinished) return { status: 200, body: { roomCode: nextCode }, rotationFinished: true };
+			return { status: 200, body: { ...p2p.snapshot(), roomCode: nextCode } };
+		}
+		if (method === 'network-config') {
+			return { status: 200, body: { host: liveHost, port: livePort, canChangeHost: Boolean(setHost), canChangePassword: Boolean(setOwnerPassword) } };
+		}
+		if (method === 'save-network-config') {
+			const nextHost = body?.host;
+			if (nextHost !== '127.0.0.1' && nextHost !== '0.0.0.0') return { status: 400, body: { error: 'Host must be 127.0.0.1 (localhost) or 0.0.0.0 (LAN).' } };
+			if (!setHost) return { status: 501, body: { error: 'Changing gateway host is not supported in this runtime. Use /enderwire host local|lan in Minecraft.' } };
+			try {
+				await setHost(nextHost);
+				liveHost = nextHost;
+				return { status: 200, body: { ok: true, host: liveHost, port: livePort } };
+			} catch (error) {
+				return { status: error.status || 500, body: { error: error.publicMessage || error.message || 'Could not update gateway host.' } };
+			}
+		}
+		if (method === 'set-owner-password') {
+			const nextPassword = typeof body?.password === 'string' ? body.password.trim() : '';
+			if (nextPassword.length < 4 || nextPassword.length > 128) return { status: 400, body: { error: 'Password must be 4-128 characters.' } };
+			if (!setOwnerPassword) return { status: 501, body: { error: 'Changing owner password is not supported in this runtime. Use /enderwire password <pw> in Minecraft.' } };
+			try {
+				await setOwnerPassword(nextPassword);
+				livePassword = nextPassword;
+				for (const id of sessions.keys()) sessions.delete(id);
+				accessLog.record({ role: 'owner', event: 'revoked', ip: context.clientIp || '', userAgent: context.userAgent || '', channel: 'session', detail: 'Owner password changed' });
+				setTimeout(() => server?.closeSockets?.(), 150);
+				return { status: 200, body: { ok: true } };
+			} catch (error) {
+				return { status: error.status || 500, body: { error: error.publicMessage || error.message || 'Could not update owner password.' } };
+			}
+		}
+		if (method === 'disconnect-guest') {
+			const id = typeof body?.id === 'string' ? body.id : '';
+			const info = guests.get(id);
+			guests.delete(id);
+			server.closeSockets.revokeSession(id, 'Disconnected by owner');
+			accessLog.record({ role: 'guest', event: 'revoked', ip: info?.ip || '', userAgent: info?.userAgent || '', channel: 'session', detail: 'Disconnected by owner', sessionTag: sessionTag(id) });
+			return { status: 200, body: { ok: true } };
+		}
+		if (method === 'disconnect-all-guests') {
+			if (guests.size) {
+				guests.clear();
+				accessLog.record({ role: 'guest', event: 'revoked', ip: context.clientIp || '', userAgent: context.userAgent || '', channel: 'session', detail: 'Disconnected all guests' });
+			}
+			server.closeSockets.revokeAllGuests('Disconnected by owner');
+			return { status: 200, body: { ok: true } };
+		}
+		if (method === 'ip-lookup') {
+			const targetIp = normalizeIp(body?.ip || '');
+			if (!targetIp || targetIp === 'unknown') return { status: 400, body: { error: 'Valid IP address is required' } };
+			return { status: 200, body: await lookupIpInfo(targetIp) };
 		}
 		if (method === 'touch-layouts') return { status: 200, body: touchLayouts };
 		if (method === 'save-touch-layout') {
@@ -503,6 +658,10 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 				}
 				const clientIp = resolveClientIp(request);
 				const clientUa = request.headers['user-agent'] || '';
+				if (!isNetworkAllowed(clientIp)) {
+					json(403, { error: networkBlockMessage() });
+					return;
+				}
 				if (ipGuard.isBlocked(clientIp)) {
 					const blockCheck = ipGuard.check(clientIp);
 					if (ipGuard.shouldLogBlocked(clientIp)) {
@@ -584,6 +743,31 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 					const targetIp = normalizeIp(url.searchParams.get('ip') || '');
 					if (!targetIp || targetIp === 'unknown') { json(400, { error: 'Valid IP address is required' }); return; }
 					json(200, await lookupIpInfo(targetIp)); return;
+				}
+				if (url.pathname === '/api/p2p' && request.method === 'GET') {
+					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
+					json(200, p2p.snapshot()); return;
+				}
+				if (url.pathname === '/api/p2p' && request.method === 'POST') {
+					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
+					const chunks = [];
+					let size = 0;
+					for await (const chunk of request) {
+						size += chunk.length;
+						if (size > 4096) { json(413, { error: 'Request too large' }); return; }
+						chunks.push(chunk);
+					}
+					let body;
+					try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+					catch { json(400, { error: 'Expected a JSON object' }); return; }
+					if (typeof body?.enabled !== 'boolean') { json(400, { error: 'enabled must be a boolean.' }); return; }
+					settings.update({ p2pEnabled: body.enabled });
+					json(200, p2p.snapshot()); return;
+				}
+				if (url.pathname === '/api/p2p/rotate' && request.method === 'POST') {
+					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
+					const result = await dispatch('p2p-rotate', {}, { clientIp, userAgent: clientUa });
+					json(result.status, result.body); return;
 				}
 				if (url.pathname === '/api/guests') {
 					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
@@ -674,9 +858,22 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 	server.ipGuard = ipGuard;
 	server.accessLog = accessLog;
 	server.dispatch = dispatch;
-	server.closeSockets = attachSockets(server, { authenticate, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, ipGuard, accessLog, onConnection: postBridgeMessage });
-	server.on('listening', () => { if (getPassword) void watchPassword(); journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
-	server.on('close', () => { clearTimeout(passwordWatch); recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
+	p2p = createP2pHost({
+		attachClient(ws, info) { server.closeSockets.attachClient(ws, info); },
+		...(p2pTrackers ? { trackers: p2pTrackers } : {}),
+		...(p2pIceServers ? { iceServers: p2pIceServers } : {}),
+		...(p2pWebSocketImpl ? { WebSocketImpl: p2pWebSocketImpl } : {}),
+		...(p2pPeerConnectionImpl ? { RTCPeerConnectionImpl: p2pPeerConnectionImpl } : {}),
+		onReady(status) {
+			if (process.env.ENDERWIRE_MINECRAFT_NOTICES === '1' && status.shareUrl) {
+				console.log(`ENDERWIRE_P2P_READY:${status.shareUrl}`);
+			}
+		}
+	});
+	server.p2p = p2p;
+	server.closeSockets = attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled: () => globalSettings.guestEnabled === true, isNetworkAllowed, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, onConnection: postBridgeMessage });
+	server.on('listening', () => { if (getPassword) void watchPassword(); syncP2pFromSettings(); journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
+	server.on('close', () => { clearTimeout(passwordWatch); p2p.stop(); recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
 	return server;
 }
 
@@ -687,6 +884,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 	const config = JSON.parse(await readFile(configPath, 'utf8'));
 	const userDataDir = resolve(process.env.ENDERWIRE_USERDATA_DIR || config.userDataDir || (dev ? resolve(process.cwd(), '.temp/userdata') : resolve(dirname(configPath), 'userdata')));
 	const cacheDir = resolve(userDataDir, 'cache');
+	const staticAppDir = resolve(process.env.ENDERWIRE_APP_DIR || resolve(root, 'app'));
+	let p2pIdentityPath = resolve(userDataDir, 'private', 'p2p-identity.json');
+	function isWithinStaticApp(path) {
+		const relativePath = relative(staticAppDir, path);
+		return relativePath === '' || (relativePath !== '..' && !relativePath.startsWith(`..${sep}`) && !isAbsolute(relativePath));
+	}
+	if (isWithinStaticApp(p2pIdentityPath)) {
+		p2pIdentityPath = resolve(dirname(staticAppDir), '.enderwire-private', 'p2p-identity.json');
+		if (isWithinStaticApp(p2pIdentityPath)) throw new Error('P2P identity storage must be outside the static app directory.');
+	}
 	if (typeof config.host !== 'string' || config.host.length === 0 || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535
 		|| typeof config.guestEnabled !== 'boolean'
 		|| typeof config.guestPassword !== 'string') throw new Error('Invalid config.json. Check host, port, password, and guest settings.');
@@ -713,9 +920,53 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		throw lastError || new Error('Bridge password is unavailable.');
 	}
 	const password = await bridgePassword();
+	async function persistConfigPatch(patch) {
+		const latest = JSON.parse(await readFile(configPath, 'utf8'));
+		Object.assign(latest, patch);
+		const { writeFile, rename } = await import('node:fs/promises');
+		const tempPath = `${configPath}.tmp`;
+		await writeFile(tempPath, JSON.stringify(latest, null, '\t') + '\n', 'utf8');
+		try { await rename(tempPath, configPath); }
+		catch { await writeFile(configPath, JSON.stringify(latest, null, '\t') + '\n', 'utf8'); }
+	}
 	const server = createGateway({
 		password,
 		getPassword: bridgePassword,
+		host: config.host,
+		port: config.port,
+		async setHost(nextHost) {
+			try {
+				const res = await fetch(`http://127.0.0.1:${bridgeConfig.port}/gateway-config`, {
+					method: 'POST',
+					headers: { Authorization: `Bearer ${bridgeConfig.token}`, 'Content-Type': 'application/json' },
+					body: JSON.stringify({ host: nextHost }),
+					signal: AbortSignal.timeout(4000)
+				});
+				if (res.ok) return;
+			} catch { }
+			await persistConfigPatch({ host: nextHost });
+			setTimeout(() => {
+				try {
+					server.closeSockets();
+					server.close(() => {
+						try { server.listen(config.port, nextHost); } catch { }
+					});
+					server.closeAllConnections();
+				} catch { }
+			}, 150);
+		},
+		async setOwnerPassword(nextPassword) {
+			try {
+				const res = await fetch(`http://127.0.0.1:${bridgeConfig.port}/gateway-config`, {
+					method: 'POST',
+					headers: { Authorization: `Bearer ${bridgeConfig.token}`, 'Content-Type': 'application/json' },
+					body: JSON.stringify({ password: nextPassword }),
+					signal: AbortSignal.timeout(4000)
+				});
+				if (res.ok) return;
+			} catch { }
+			await persistConfigPatch({ password: nextPassword });
+		},
 		guestEnabled: config.guestEnabled,
 		guestPassword: config.guestPassword,
 		sessionPath: resolve(userDataDir, 'sessions.json'),
@@ -723,6 +974,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		orderPreferences: createSellPreferences(resolve(userDataDir, 'order-preferences.json')),
 		touchLayoutPreferences: createSellPreferences(resolve(userDataDir, 'touch-layouts.json')),
 		settingsPreferences: createSellPreferences(resolve(userDataDir, 'settings.json')),
+		p2pIdentityPreferences: createP2pIdentityStore(p2pIdentityPath),
 		blockedIpsPreferences: createSellPreferences(resolve(userDataDir, 'blocked-ips.json')),
 		auctionHistoryPreferences: createSellPreferences(resolve(userDataDir, 'auction-history.json')),
 		marketStore: createMarketStore(resolve(userDataDir, 'market'), resolve(cacheDir, 'market-icons')),

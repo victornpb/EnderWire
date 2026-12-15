@@ -10,8 +10,7 @@ export const DEFAULT_P2P_WEB_URL = 'https://victornpb.github.io/EnderWire/';
 export const DEFAULT_P2P_TRACKERS = Object.freeze([
 	'wss://tracker.openwebtorrent.com',
 	'wss://tracker.webtorrent.dev',
-	'wss://tracker.btorrent.xyz',
-	'wss://tracker.files.fm:7073/announce'
+	'wss://tracker.novage.com.ua:443/announce'
 ]);
 export const DEFAULT_P2P_ICE_SERVERS = Object.freeze([
 	{ urls: 'stun:stun.l.google.com:19302' },

@@ -22,6 +22,9 @@ const HANDSHAKE_TIMEOUT_MS = 20_000;
 const MIN_ANNOUNCE_INTERVAL_MS = 20_000;
 const MAX_ANNOUNCE_INTERVAL_MS = 120_000;
 const DEFAULT_ANNOUNCE_INTERVAL_MS = 60_000;
+const INITIAL_RETRY_BACKOFF_MS = 2_000;
+const MAX_RETRY_BACKOFF_MS = 30 * 60 * 1000; // 30 minutes
+const TRACKER_HANDSHAKE_TIMEOUT_MS = 10_000;
 
 function extractRemoteIpFromSdp(sdp) {
 	if (typeof sdp !== 'string') return '';
@@ -333,7 +336,7 @@ export function createP2pHost({
 
 	function connectTracker(url, runGeneration) {
 		if (!enabled || runGeneration !== generation || !secrets) return;
-		const state = trackerStates.get(url) || { url, ws: null, connected: false, lastError: '', backoffMs: 2000, reconnectTimer: null, announceTimer: null };
+		const state = trackerStates.get(url) || { url, ws: null, connected: false, lastError: '', failures: 0, backoffMs: INITIAL_RETRY_BACKOFF_MS, reconnectTimer: null, announceTimer: null };
 		trackerStates.set(url, state);
 		clearTimeout(state.reconnectTimer);
 		clearTimeout(state.announceTimer);
@@ -356,9 +359,12 @@ export function createP2pHost({
 
 		let ws;
 		try {
-			ws = new WebSocketImpl(url);
+			ws = WebSocketImpl === WebSocket
+				? new WebSocketImpl(url, { handshakeTimeout: TRACKER_HANDSHAKE_TIMEOUT_MS })
+				: new WebSocketImpl(url);
 		} catch (error) {
-			lastError = error?.message || `Could not connect to ${url}`;
+			state.lastError = error?.message || `Could not connect to ${url}`;
+			lastError = state.lastError;
 			scheduleReconnect();
 			return;
 		}
@@ -367,8 +373,10 @@ export function createP2pHost({
 		function scheduleReconnect() {
 			clearTimeout(state.announceTimer);
 			if (!enabled || runGeneration !== generation) return;
-			const wait = state.backoffMs;
-			state.backoffMs = Math.min(state.backoffMs * 2, 30_000);
+			state.failures++;
+			const jitter = 0.85 + Math.random() * 0.3;
+			const wait = Math.round(state.backoffMs * jitter);
+			state.backoffMs = Math.min(state.backoffMs * 2, MAX_RETRY_BACKOFF_MS);
 			state.reconnectTimer = setTimeout(() => connectTracker(url, runGeneration), wait);
 		}
 
@@ -376,7 +384,8 @@ export function createP2pHost({
 			if (!enabled || runGeneration !== generation) { try { ws.close(); } catch { } return; }
 			state.connected = true;
 			state.lastError = '';
-			state.backoffMs = 2000;
+			state.failures = 0;
+			state.backoffMs = INITIAL_RETRY_BACKOFF_MS;
 			lastError = '';
 			sendAnnounce();
 			clearTimeout(state.announceTimer);

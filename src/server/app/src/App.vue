@@ -34,7 +34,11 @@
 						<label for="p2p-room">Room code</label>
 						<span class="login-help-tip" tabindex="0" role="button" aria-label="Where to find your room code" aria-describedby="p2p-room-tip">
 							<span class="login-help-mark" aria-hidden="true">?</span>
-							<span id="p2p-room-tip" class="login-help-bubble" role="tooltip">Run <code>/enderwire p2p enable</code> in Minecraft chat, or open Settings &rarr; Remote P2P on your local gateway to get your room code.</span>
+							<span id="p2p-room-tip" class="login-help-bubble" role="tooltip">
+								<strong class="login-help-title">Where to find your room code</strong>
+								<span class="login-help-item"><strong>Minecraft:</strong> run <code>/enderwire p2p enable</code></span>
+								<span class="login-help-item"><strong>Web UI:</strong> Settings &rarr; Remote P2P</span>
+							</span>
 						</span>
 					</div>
 					<div class="login-input-wrap">
@@ -4231,19 +4235,34 @@ img { image-rendering: pixelated; }
 	right: 0;
 	bottom: calc(100% + 7px);
 	z-index: 20;
-	width: 240px;
-	padding: 8px 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	width: 245px;
+	padding: 9px 11px;
 	border-radius: 5px;
 	background: #141414;
 	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
 	box-shadow: 0 6px 20px #00000070;
-	color: var(--text);
+	color: var(--muted);
 	font-size: 11px;
-	line-height: 1.45;
+	line-height: 1.4;
+	text-align: left;
 	pointer-events: none;
 	opacity: 0;
 	transform: translateY(3px);
 	transition: opacity .12s ease, transform .12s ease;
+}
+.login-help-title {
+	color: var(--white);
+	font-size: 11.5px;
+	margin-bottom: 2px;
+}
+.login-help-item {
+	display: block;
+}
+.login-help-item strong {
+	color: var(--text);
 }
 .login-help-bubble code {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

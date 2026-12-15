@@ -200,7 +200,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 	const settings = {
 		snapshot(isGuest = false) { return isGuest ? redactSettings(globalSettings) : structuredClone(globalSettings); },
 		subscribe(listener) { settingsListeners.add(listener); listener(structuredClone(globalSettings)); return () => settingsListeners.delete(listener); },
-		update(patch) {
+		update(patch, { beforeP2pRestart } = {}) {
 			if (!patch || Array.isArray(patch) || typeof patch !== 'object') { const error = new Error('Invalid settings payload.'); error.status = 400; error.publicMessage = error.message; throw error; }
 			const previous = globalSettings;
 			const next = structuredClone(globalSettings);
@@ -272,6 +272,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			const value = structuredClone(globalSettings);
 			for (const listener of [...settingsListeners]) listener(value);
 			if (previous.p2pEnabled !== next.p2pEnabled || previous.p2pRoomCode !== next.p2pRoomCode || previous.p2pWebUrl !== next.p2pWebUrl) {
+				try { beforeP2pRestart?.(value); } catch { }
 				syncP2pFromSettings();
 			}
 			if (previous.networkScope !== next.networkScope) {
@@ -382,8 +383,16 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		if (method === 'p2p-status') return { status: 200, body: p2p.snapshot() };
 		if (method === 'p2p-rotate') {
 			const nextCode = generateP2pRoomCode();
-			settings.update({ p2pRoomCode: nextCode });
-			return { status: 200, body: p2p.snapshot() };
+			let rotationFinished = false;
+			settings.update({ p2pRoomCode: nextCode }, {
+				beforeP2pRestart: () => {
+					if (typeof context.p2pAdapter?.finishRotation !== 'function' || typeof context.requestId !== 'string') return;
+					context.p2pAdapter.finishRotation(JSON.stringify({ type: 'response', id: context.requestId, status: 200, body: { roomCode: nextCode } }));
+					rotationFinished = true;
+				}
+			});
+			if (rotationFinished) return { status: 200, body: { roomCode: nextCode }, rotationFinished: true };
+			return { status: 200, body: { ...p2p.snapshot(), roomCode: nextCode } };
 		}
 		if (method === 'network-config') {
 			return { status: 200, body: { host: liveHost, port: livePort, canChangeHost: Boolean(setHost), canChangePassword: Boolean(setOwnerPassword) } };

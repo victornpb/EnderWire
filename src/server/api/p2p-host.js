@@ -10,6 +10,7 @@ import {
 	createChannelEncoder,
 	decryptSignalPayload,
 	deriveRoomSecrets,
+	gatherIceAfter,
 	encryptSignalPayload,
 	normalizeP2pRoomCode,
 	normalizeP2pWebUrl,
@@ -17,7 +18,6 @@ import {
 } from '../shared/p2p.js';
 
 const MAX_P2P_PEERS = 8;
-const ICE_GATHER_TIMEOUT_MS = 2500;
 const HANDSHAKE_TIMEOUT_MS = 20_000;
 const MIN_ANNOUNCE_INTERVAL_MS = 20_000;
 const MAX_ANNOUNCE_INTERVAL_MS = 120_000;
@@ -25,6 +25,8 @@ const DEFAULT_ANNOUNCE_INTERVAL_MS = 60_000;
 const INITIAL_RETRY_BACKOFF_MS = 2_000;
 const MAX_RETRY_BACKOFF_MS = 30 * 60 * 1000; // 30 minutes
 const TRACKER_HANDSHAKE_TIMEOUT_MS = 10_000;
+const DISCONNECT_GRACE_MS = 5_000;
+const ROTATION_CHANNEL_TIMEOUT_MS = 3_000;
 
 function extractRemoteIpFromSdp(sdp) {
 	if (typeof sdp !== 'string') return '';
@@ -36,43 +38,12 @@ function extractRemoteIpFromSdp(sdp) {
 	return '';
 }
 
-async function gatherIceAfter(pc, action, timeoutMs = ICE_GATHER_TIMEOUT_MS, idleMs = 250) {
-	let done = false;
-	let idleTimer;
-	let timer;
-	let resolveGather;
-	const gathered = new Promise(resolve => { resolveGather = resolve; });
-	const finish = () => {
-		if (done) return;
-		done = true;
-		clearTimeout(timer);
-		clearTimeout(idleTimer);
-		resolveGather();
-	};
-	const prev = pc.onicegatheringstatechange;
-	pc.onicegatheringstatechange = event => {
-		try { prev?.(event); } catch { }
-		if (pc.iceGatheringState === 'complete') finish();
-	};
-	const prevCand = pc.onicecandidate;
-	pc.onicecandidate = event => {
-		try { prevCand?.(event); } catch { }
-		if (!event?.candidate) finish();
-		else {
-			clearTimeout(idleTimer);
-			idleTimer = setTimeout(finish, idleMs);
-		}
-	};
-	await action();
-	if (pc.iceGatheringState === 'complete') finish();
-	else timer = setTimeout(finish, timeoutMs);
-	await gathered;
-}
-
 function createDataChannelAdapter(dc) {
 	const emitter = new EventEmitter();
 	const encode = createChannelEncoder();
 	let closed = false;
+	let rotationTimer = null;
+	let rotationFinished = false;
 	const stateMap = { connecting: 0, open: 1, closing: 2, closed: 3 };
 	Object.defineProperties(emitter, {
 		readyState: {
@@ -89,6 +60,7 @@ function createDataChannelAdapter(dc) {
 			}
 		}
 	});
+	Object.defineProperty(emitter, 'rotationFinished', { enumerable: true, get: () => rotationFinished });
 	const adapter = Object.assign(emitter, {
 		isP2p: true,
 		send(data, options) {
@@ -105,6 +77,7 @@ function createDataChannelAdapter(dc) {
 		close(code = 1000, reason = '') {
 			if (closed) return;
 			closed = true;
+			clearTimeout(rotationTimer);
 			try {
 				if (dc.readyState === 'open') {
 					const notice = encode(JSON.stringify({ type: '__p2p_close', code, reason }), false);
@@ -117,8 +90,24 @@ function createDataChannelAdapter(dc) {
 		terminate() {
 			if (closed) return;
 			closed = true;
+			clearTimeout(rotationTimer);
 			try { dc.close(); } catch { }
 			emitter.emit('close', 1006, 'Terminated');
+		},
+		finishRotation(payload) {
+			if (closed || typeof payload !== 'string') return;
+			try {
+				if (adapter.readyState === 1) {
+					for (const chunk of encode(payload, false)) dc.send(Buffer.from(chunk));
+				}
+			} catch { }
+			closed = true;
+			rotationFinished = true;
+			emitter.emit('close', 1000, 'Rotated');
+			rotationTimer = setTimeout(() => {
+				try { dc.close(); } catch { }
+				emitter.emit('rotationEnd');
+			}, ROTATION_CHANNEL_TIMEOUT_MS);
 		}
 	});
 	const decode = createChannelDecoder((payload, isBinary) => {
@@ -144,6 +133,11 @@ function createDataChannelAdapter(dc) {
 		}
 	};
 	dc.onclose = () => {
+		if (rotationFinished) {
+			clearTimeout(rotationTimer);
+			emitter.emit('rotationEnd');
+			return;
+		}
 		if (closed) return;
 		closed = true;
 		emitter.emit('close', 1000, '');
@@ -180,7 +174,7 @@ export function createP2pHost({
 	function connectedTrackerCount() {
 		let count = 0;
 		for (const item of trackerStates.values()) {
-			if (item.connected) count++;
+			if (item.ready) count++;
 		}
 		return count;
 	}
@@ -195,7 +189,7 @@ export function createP2pHost({
 		}
 		const trackers = trackerUrls.map(url => {
 			const st = trackerStates.get(url);
-			const status = !enabled ? 'disabled' : st?.connected ? 'connected' : st?.ws ? 'connecting' : 'disconnected';
+			const status = !enabled ? 'disabled' : st?.ready ? 'connected' : st?.ws ? 'connecting' : 'disconnected';
 			return { url, status, error: st?.lastError || '' };
 		});
 		return {
@@ -225,10 +219,20 @@ export function createP2pHost({
 
 	function pruneSeenOffers() {
 		const now = Date.now();
-		for (const [key, expires] of seenOffers) {
-			if (expires <= now) seenOffers.delete(key);
+		for (const [key, value] of seenOffers) {
+			if (value.expires <= now) seenOffers.delete(key);
 		}
 		if (seenOffers.size > 200) seenOffers.clear();
+	}
+
+	function sendAnswerToOffer(offer, runGeneration) {
+		if (!offer?.answer || runGeneration !== generation) return;
+		const payload = JSON.stringify(offer.answer);
+		for (const ws of offer.targets) {
+			if (offer.sent.has(ws)) continue;
+			if (ws.readyState !== WebSocketImpl.OPEN) continue;
+			try { ws.send(payload); offer.sent.add(ws); } catch { }
+		}
 	}
 
 	async function handleOffer(trackerState, message, runGeneration) {
@@ -237,15 +241,30 @@ export function createP2pHost({
 		if (message.peer_id === peerId) return;
 		pruneSeenOffers();
 		const offerKey = `${message.peer_id}:${message.offer_id}`;
-		if (seenOffers.has(offerKey)) return;
-		seenOffers.set(offerKey, Date.now() + 60_000);
+		const existingOffer = seenOffers.get(offerKey);
+		if (existingOffer) {
+			if (trackerState.ws) existingOffer.targets.add(trackerState.ws);
+			sendAnswerToOffer(existingOffer, runGeneration);
+			return;
+		}
 		if (peers.size >= MAX_P2P_PEERS) return;
+		const offeringSocket = trackerState.ws;
+		const offerRecord = { expires: Date.now() + 60_000, targets: new Set(offeringSocket ? [offeringSocket] : []), sent: new Set(), answer: null };
+		seenOffers.set(offerKey, offerRecord);
 
 		let remoteSdp;
 		try {
 			remoteSdp = await decryptSignalPayload(secrets.aesKey, message.offer.sdp);
 		} catch {
+			seenOffers.delete(offerKey);
 			return;
+		}
+		if (runGeneration !== generation || !enabled) return;
+		if (trackerState.ws === offeringSocket && offeringSocket?.readyState === WebSocketImpl.OPEN) {
+			trackerState.ready = true;
+			trackerState.lastError = '';
+			lastError = '';
+			notify();
 		}
 
 		const remoteIp = extractRemoteIpFromSdp(remoteSdp) || 'p2p';
@@ -256,6 +275,7 @@ export function createP2pHost({
 			remoteIp,
 			channels: new Set(),
 			handshakeTimer: null,
+			disconnectedTimer: null,
 			closed: false
 		};
 		peers.set(offerKey, entry);
@@ -264,6 +284,7 @@ export function createP2pHost({
 			if (entry.closed) return;
 			entry.closed = true;
 			clearTimeout(entry.handshakeTimer);
+			clearTimeout(entry.disconnectedTimer);
 			for (const adapter of entry.channels) {
 				try { adapter.terminate(); } catch { }
 			}
@@ -278,7 +299,13 @@ export function createP2pHost({
 
 		pc.onconnectionstatechange = () => {
 			const state = pc.connectionState;
-			if (state === 'failed' || state === 'closed' || state === 'disconnected') cleanupPeer();
+			if (state === 'failed' || state === 'closed') cleanupPeer();
+			else if (state === 'disconnected') {
+				clearTimeout(entry.disconnectedTimer);
+				entry.disconnectedTimer = setTimeout(() => {
+					if (!entry.closed && pc.connectionState === 'disconnected') cleanupPeer();
+				}, DISCONNECT_GRACE_MS);
+			} else clearTimeout(entry.disconnectedTimer);
 		};
 
 		pc.ondatachannel = event => {
@@ -294,8 +321,12 @@ export function createP2pHost({
 			const adapter = createDataChannelAdapter(dc);
 			entry.channels.add(adapter);
 			adapter.on('close', () => {
+				if (!adapter.rotationFinished) entry.channels.delete(adapter);
+				if (label === 'control' && !adapter.rotationFinished && ![...entry.channels].some(item => item.rotationFinished)) cleanupPeer();
+			});
+			adapter.on('rotationEnd', () => {
 				entry.channels.delete(adapter);
-				if (label === 'control') cleanupPeer();
+				cleanupPeer();
 			});
 			attachClient(adapter, {
 				path,
@@ -317,18 +348,18 @@ export function createP2pHost({
 			}
 			const localSdp = pc.localDescription?.sdp || answer.sdp;
 			const encryptedAnswer = await encryptSignalPayload(secrets.aesKey, localSdp);
-			if (trackerState.ws && trackerState.ws.readyState === WebSocketImpl.OPEN) {
-				trackerState.ws.send(JSON.stringify({
+			offerRecord.answer = {
 					action: 'announce',
 					info_hash: secrets.infoHash,
 					peer_id: peerId,
 					to_peer_id: message.peer_id,
 					offer_id: message.offer_id,
 					answer: { type: 'answer', sdp: encryptedAnswer }
-				}));
-			}
+			};
+			sendAnswerToOffer(offerRecord, runGeneration);
 		} catch (error) {
 			cleanupPeer();
+			if (runGeneration !== generation) return;
 			lastError = error?.message || 'WebRTC answer failed';
 			onError(lastError);
 		}
@@ -336,7 +367,7 @@ export function createP2pHost({
 
 	function connectTracker(url, runGeneration) {
 		if (!enabled || runGeneration !== generation || !secrets) return;
-		const state = trackerStates.get(url) || { url, ws: null, connected: false, lastError: '', failures: 0, backoffMs: INITIAL_RETRY_BACKOFF_MS, reconnectTimer: null, announceTimer: null };
+		const state = trackerStates.get(url) || { url, ws: null, connected: false, ready: false, lastError: '', failures: 0, backoffMs: INITIAL_RETRY_BACKOFF_MS, reconnectTimer: null, announceTimer: null, ackTimer: null };
 		trackerStates.set(url, state);
 		clearTimeout(state.reconnectTimer);
 		clearTimeout(state.announceTimer);
@@ -354,7 +385,29 @@ export function createP2pHost({
 					downloaded: 0,
 					left: 1
 				}));
-			} catch { }
+				clearTimeout(state.ackTimer);
+				state.ackTimer = setTimeout(() => {
+					if (runGeneration !== generation || state.ws !== ws || state.ready) return;
+					state.lastError = 'Tracker announce acknowledgement timed out';
+					state.ready = false;
+					if (connectedTrackerCount() === 0) lastError = state.lastError;
+					notify();
+					try { ws.close(); } catch { }
+				}, TRACKER_HANDSHAKE_TIMEOUT_MS);
+			} catch (error) {
+				state.lastError = error?.message || 'Tracker announce failed';
+				lastError = state.lastError;
+				notify();
+				try { ws.close(); } catch { }
+			}
+		}
+
+		function scheduleAnnounce(delay) {
+			clearTimeout(state.announceTimer);
+			state.announceTimer = setTimeout(function tick() {
+				sendAnnounce();
+				if (enabled && runGeneration === generation && state.connected) scheduleAnnounce(delay);
+			}, delay);
 		}
 
 		let ws;
@@ -382,19 +435,10 @@ export function createP2pHost({
 
 		ws.on('open', () => {
 			if (!enabled || runGeneration !== generation) { try { ws.close(); } catch { } return; }
-			state.connected = true;
-			state.lastError = '';
-			state.failures = 0;
-			state.backoffMs = INITIAL_RETRY_BACKOFF_MS;
-			lastError = '';
+				state.connected = true;
 			sendAnnounce();
 			clearTimeout(state.announceTimer);
-			state.announceTimer = setTimeout(function tick() {
-				sendAnnounce();
-				if (enabled && runGeneration === generation && state.connected) {
-					state.announceTimer = setTimeout(tick, DEFAULT_ANNOUNCE_INTERVAL_MS);
-				}
-			}, DEFAULT_ANNOUNCE_INTERVAL_MS);
+			scheduleAnnounce(DEFAULT_ANNOUNCE_INTERVAL_MS);
 			notify();
 		});
 
@@ -404,10 +448,30 @@ export function createP2pHost({
 			try { message = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8')); }
 			catch { return; }
 			if (!message || typeof message !== 'object') return;
+			if (message['failure reason'] || message.error) {
+				state.ready = false;
+				state.lastError = String(message['failure reason'] || message.error);
+				lastError = state.lastError;
+				clearTimeout(state.ackTimer);
+				notify();
+				try { ws.close(); } catch { }
+				return;
+			}
+			const matchingRoom = !message.info_hash || message.info_hash === secrets?.infoHash;
+			const hasAnnounceAck = Number.isFinite(message.interval) || Number.isFinite(message.complete) || Number.isFinite(message.incomplete) || Array.isArray(message.peers);
+			if (!message.offer && matchingRoom && hasAnnounceAck) {
+				state.ready = true;
+				state.lastError = '';
+				state.failures = 0;
+				state.backoffMs = INITIAL_RETRY_BACKOFF_MS;
+				clearTimeout(state.ackTimer);
+				lastError = '';
+				notify();
+			}
 			if (Number.isFinite(message.interval) && message.interval > 0) {
 				const nextMs = Math.max(MIN_ANNOUNCE_INTERVAL_MS, Math.min(MAX_ANNOUNCE_INTERVAL_MS, message.interval * 1000));
 				clearTimeout(state.announceTimer);
-				state.announceTimer = setTimeout(() => sendAnnounce(), nextMs);
+				scheduleAnnounce(nextMs);
 			}
 			if (message.offer && message.offer_id && message.peer_id) {
 				void handleOffer(state, message, runGeneration);
@@ -417,7 +481,8 @@ export function createP2pHost({
 		ws.on('error', error => {
 			if (!enabled || runGeneration !== generation) return;
 			state.lastError = error?.message || 'Connection failed';
-			if (connectedTrackerCount() === 0) lastError = error?.message || `Tracker error (${url})`;
+			state.ready = false;
+			if (connectedTrackerCount() === 0) lastError = state.lastError || `Tracker error (${url})`;
 			notify();
 		});
 
@@ -425,8 +490,14 @@ export function createP2pHost({
 			const wasConnected = state.connected;
 			state.connected = false;
 			state.ws = null;
+			clearTimeout(state.ackTimer);
 			clearTimeout(state.announceTimer);
-			if (wasConnected) notify();
+			state.ready = false;
+			if (wasConnected) {
+				if (!state.lastError) state.lastError = 'Tracker connection closed';
+				if (connectedTrackerCount() === 0) lastError = state.lastError || `Tracker disconnected (${url})`;
+				notify();
+			}
 			scheduleReconnect();
 		});
 	}
@@ -435,21 +506,29 @@ export function createP2pHost({
 		for (const state of trackerStates.values()) {
 			clearTimeout(state.reconnectTimer);
 			clearTimeout(state.announceTimer);
+			clearTimeout(state.ackTimer);
 			state.connected = false;
 			try { state.ws?.terminate?.(); } catch { try { state.ws?.close?.(); } catch { } }
 			state.ws = null;
 		}
 		trackerStates.clear();
 		for (const entry of [...peers.values()]) {
-			entry.closed = true;
 			clearTimeout(entry.handshakeTimer);
+			clearTimeout(entry.disconnectedTimer);
+			const rotating = [...entry.channels].some(adapter => adapter.rotationFinished);
 			for (const adapter of entry.channels) {
+				if (adapter.rotationFinished) continue;
 				try { adapter.terminate(); } catch { }
 			}
-			entry.channels.clear();
-			try { entry.pc.close(); } catch { }
+			if (!rotating) {
+				entry.closed = true;
+				entry.channels.clear();
+				try { entry.pc.close(); } catch { }
+				peers.delete(entry.id);
+			} else {
+				peers.delete(entry.id);
+			}
 		}
-		peers.clear();
 		seenOffers.clear();
 	}
 

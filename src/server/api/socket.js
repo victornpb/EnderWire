@@ -226,9 +226,9 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 					});
 					inputTail = input.catch(() => {});
 					result = await input;
-				} else result = await dispatch(message.method, message.body, { clientIp: ws.ip, userAgent: ws.userAgent });
+				} else result = await dispatch(message.method, message.body, { clientIp: ws.ip, userAgent: ws.userAgent, ...(ws.isP2p ? { p2pAdapter: ws } : {}), requestId: message.id });
 				const stateBody = message.method === 'state' && result.status < 400;
-				const data = stateBody ? result.body : result.body.state;
+				const data = stateBody ? result.body : ['p2p-status', 'p2p-rotate'].includes(message.method) ? undefined : result.body.state;
 				let body = result.body;
 				let stateUpdate;
 				if (data) {
@@ -243,7 +243,7 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 					}
 				}
 				if (guest && message.method === 'settings' && redactSettings) body = redactSettings(body);
-				send({ type: 'response', id: message.id, status: result.status, body, stateUpdate });
+				if (!result.rotationFinished) send({ type: 'response', id: message.id, status: result.status, body, stateUpdate });
 			} catch (error) { send({ type: 'response', id: message.id, status: error.status || 503, body: { error: error.publicMessage || BRIDGE_UNAVAILABLE_MESSAGE } }); }
 			finally { pending--; }
 		});

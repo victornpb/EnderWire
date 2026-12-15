@@ -981,7 +981,19 @@ async function rotateP2pRoom() {
 	if (ui.guest || !ui.remote) return;
 	ui.error = '';
 	try {
-		applyP2p(await ui.remote.rotateP2pRoom());
+		const result = await ui.remote.rotateP2pRoom();
+		applyP2p(result);
+		if (ui.remote.isP2p && result?.roomCode) {
+			ui.p2pMode = true;
+			ui.p2pRoomInput = result.roomCode;
+			ui.p2pEditingRoom = false;
+			const url = new URL(location.href);
+			url.searchParams.delete('p2p');
+			url.hash = `#/?p2p=${encodeURIComponent(result.roomCode)}`;
+			history.replaceState(null, '', url);
+			await disconnect(true);
+			return;
+		}
 		ui.notice = 'Generated a new P2P room code.';
 	} catch (error) {
 		ui.error = error.message;
@@ -2174,9 +2186,9 @@ async function resumeSelling() {
 	catch (error) { ui.error = error.message; }
 	finally { ui.sell.starting = false; ui.busy = false; }
 }
-async function disconnect() {
+async function disconnect(skipStop = false) {
 	setPip(false);
-	await stop();
+	if (skipStop !== true) await stop();
 	escapeInput?.close();
 	escapeInput = undefined;
 	try {

@@ -7,6 +7,7 @@ import {
 	createChannelEncoder,
 	decryptSignalPayload,
 	deriveRoomSecrets,
+	gatherIceAfter,
 	encryptSignalPayload,
 	normalizeP2pRoomCode,
 	randomOfferId,
@@ -15,41 +16,7 @@ import {
 import { createRequestId } from './request-id.js';
 import { decodeFrame } from './frame.js';
 
-const ICE_GATHER_TIMEOUT_MS = 2500;
 const CONNECT_TIMEOUT_MS = 18_000;
-
-async function gatherIceAfter(pc, action, timeoutMs = ICE_GATHER_TIMEOUT_MS, idleMs = 250) {
-	let done = false;
-	let idleTimer;
-	let timer;
-	let resolveGather;
-	const gathered = new Promise(resolve => { resolveGather = resolve; });
-	const finish = () => {
-		if (done) return;
-		done = true;
-		clearTimeout(timer);
-		clearTimeout(idleTimer);
-		resolveGather();
-	};
-	const prev = pc.onicegatheringstatechange;
-	pc.onicegatheringstatechange = event => {
-		try { prev?.(event); } catch { }
-		if (pc.iceGatheringState === 'complete') finish();
-	};
-	const prevCand = pc.onicecandidate;
-	pc.onicecandidate = event => {
-		try { prevCand?.(event); } catch { }
-		if (!event?.candidate) finish();
-		else {
-			clearTimeout(idleTimer);
-			idleTimer = setTimeout(finish, idleMs);
-		}
-	};
-	await action();
-	if (pc.iceGatheringState === 'complete') finish();
-	else timer = setTimeout(finish, timeoutMs);
-	await gathered;
-}
 
 function sendEncoded(dc, encode, data, isBinary = false) {
 	if (!dc || dc.readyState !== 'open') return false;
@@ -98,6 +65,8 @@ export function createP2pTransport({
 	let resolveReady;
 	let rejectReady;
 	const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
+	let attemptTimer;
+	let disconnectTimer;
 	const deadline = setTimeout(() => {
 		rejectReady(new Error('Could not reach host over P2P. Make sure Minecraft is running, P2P remote access is enabled, and the room code is correct.'));
 	}, CONNECT_TIMEOUT_MS);
@@ -119,9 +88,13 @@ export function createP2pTransport({
 
 	async function connect() {
 		if (closed || !normalizedRoom || typeof RTCPeerConnectionImpl !== 'function') return;
+		clearTimeout(retry);
+		clearTimeout(attemptTimer);
+		clearTimeout(disconnectTimer);
 		closeTrackers();
-		try { pc?.close(); } catch { }
+		const previousPc = pc;
 		pc = null;
+		try { previousPc?.close(); } catch { }
 		controlDc = null;
 		closeCode = 0;
 		closeReason = '';
@@ -155,9 +128,23 @@ export function createP2pTransport({
 		}
 		if (closed) return;
 
-		const currentPc = new RTCPeerConnectionImpl({ iceServers: [...iceServers] });
-		pc = currentPc;
-		const dc = currentPc.createDataChannel('control', { ordered: true });
+		let currentPc;
+		let dc;
+		try {
+			currentPc = new RTCPeerConnectionImpl({ iceServers: [...iceServers] });
+			pc = currentPc;
+			dc = currentPc.createDataChannel('control', { ordered: true });
+		} catch {
+			if (currentPc && pc === currentPc) {
+				pc = null;
+				try { currentPc.close(); } catch { }
+			}
+			if (!closed) {
+				onStatus(false, 'P2P setup failed — retrying...');
+				retry = setTimeout(() => { void connect(); }, 1500);
+			}
+			return;
+		}
 		dc.binaryType = 'arraybuffer';
 		controlDc = dc;
 		controlEncode = createChannelEncoder();
@@ -167,6 +154,9 @@ export function createP2pTransport({
 		function handleDisconnect() {
 			if (handledClose || pc !== currentPc) return;
 			handledClose = true;
+			clearTimeout(attemptTimer);
+			clearTimeout(disconnectTimer);
+			pc = null;
 			closeTrackers();
 			authenticated = false;
 			online = false;
@@ -186,6 +176,8 @@ export function createP2pTransport({
 			onStatus(false, 'P2P connection lost — reconnecting...');
 			retry = setTimeout(() => { void connect(); }, 1500);
 		}
+
+		attemptTimer = setTimeout(handleDisconnect, CONNECT_TIMEOUT_MS);
 
 		const decode = createChannelDecoder((payload, isBinary) => {
 			if (isBinary || typeof payload !== 'string') return;
@@ -214,6 +206,7 @@ export function createP2pTransport({
 				return;
 			}
 			if (message.type === 'state') {
+				clearTimeout(attemptTimer);
 				online = true;
 				latest = apply('state', message);
 				onState(latest);
@@ -265,6 +258,9 @@ export function createP2pTransport({
 		dc.onclose = handleDisconnect;
 		dc.onerror = () => {};
 		currentPc.onconnectionstatechange = () => {
+			if (closed || pc !== currentPc) return;
+			clearTimeout(disconnectTimer);
+			if (currentPc.connectionState === 'disconnected') disconnectTimer = setTimeout(handleDisconnect, 5000);
 			if (currentPc.connectionState === 'failed' || currentPc.connectionState === 'closed') handleDisconnect();
 		};
 
@@ -276,11 +272,12 @@ export function createP2pTransport({
 			const localSdp = currentPc.localDescription?.sdp || offer.sdp;
 			encryptedOffer = await encryptSignalPayload(secrets.aesKey, localSdp);
 		} catch (error) {
-			if (!closed) rejectReady(error);
+			if (closed || pc !== currentPc) return;
 			handleDisconnect();
 			return;
 		}
 
+		if (closed || pc !== currentPc) return;
 		const clientPeerId = randomPeerId('-EWCLI1-');
 		const offerId = randomOfferId();
 		const announcePayload = JSON.stringify({
@@ -440,6 +437,8 @@ export function createP2pTransport({
 			closed = true;
 			clearTimeout(deadline);
 			clearTimeout(retry);
+			clearTimeout(attemptTimer);
+			clearTimeout(disconnectTimer);
 			closeTrackers();
 			for (const close of frameSubscriptions) close();
 			for (const entry of pending.values()) { entry.cleanup(); entry.reject(new Error('Connection closed')); }

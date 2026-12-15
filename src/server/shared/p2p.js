@@ -36,6 +36,37 @@ function base64ToBytes(encoded) {
 	return out;
 }
 
+// Both peers send a single SDP, so late STUN candidates cannot be added later.
+export async function gatherIceAfter(pc, action) {
+	let timer;
+	let finish;
+	let settled = false;
+	const gathered = new Promise(resolve => {
+		finish = () => {
+			if (settled) return;
+			settled = true;
+			resolve();
+		};
+	});
+	const timeout = new Promise((_, reject) => {
+		timer = setTimeout(() => reject(new Error('ICE gathering timed out.')), 7000);
+	});
+	pc.onicegatheringstatechange = () => {
+		if (pc.iceGatheringState === 'complete') finish();
+	};
+	pc.onicecandidate = event => {
+		if (!event?.candidate) finish();
+	};
+	try {
+		await Promise.race([action(), timeout]);
+		if (pc.iceGatheringState !== 'complete') await Promise.race([gathered, timeout.catch(() => {})]);
+	} finally {
+		clearTimeout(timer);
+		pc.onicegatheringstatechange = null;
+		pc.onicecandidate = null;
+	}
+}
+
 export function normalizeP2pRoomCode(value) {
 	if (typeof value !== 'string') return '';
 	const normalized = value.trim().toLowerCase().replace(/\s+/g, '');

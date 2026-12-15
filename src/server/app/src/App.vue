@@ -21,6 +21,7 @@
 						<span>Guest</span>
 					</button>
 				</div>
+				<p v-if="ui.guest" class="login-guest-note">Read-only view of inventory, chat, and market. Game controls are disabled.</p>
 				<div v-if="ui.p2pMode && ui.p2pRoomInput && !ui.p2pEditingRoom" class="login-room-pill">
 					<div class="login-room-info">
 						<UiIcon name="globe" class="login-room-icon" />
@@ -35,9 +36,10 @@
 						<span class="login-help-tip" tabindex="0" role="button" aria-label="Where to find your room code" aria-describedby="p2p-room-tip">
 							<span class="login-help-mark" aria-hidden="true">?</span>
 							<span id="p2p-room-tip" class="login-help-bubble" role="tooltip">
-								<strong class="login-help-title">Where to find your room code</strong>
-								<span class="login-help-item"><strong>Minecraft:</strong> run <code>/enderwire p2p enable</code></span>
-								<span class="login-help-item"><strong>Web UI:</strong> Settings &rarr; Remote P2P</span>
+								<strong class="login-help-title">Find your room code</strong>
+								<span class="login-help-item">Run in Minecraft chat:</span>
+								<code class="login-help-cmd">/enderwire p2p enable</code>
+								<span class="login-help-item">Or open <strong>Settings &rarr; Remote P2P</strong></span>
 							</span>
 						</span>
 					</div>
@@ -69,18 +71,14 @@
 						<UiIcon name="arrow" />
 					</template>
 				</button>
-				<div class="login-session-meta">
-					<span class="login-session-badge" :class="{ 'has-tip': ui.guest }" :tabindex="ui.guest ? 0 : undefined" :aria-describedby="ui.guest ? 'login-guest-tip' : undefined">
-						<span class="login-session-dot" :class="{ 'is-guest': ui.guest, 'is-p2p': ui.p2pMode && !ui.guest }" aria-hidden="true"></span>
-						<span class="login-session-label">{{ ui.p2pMode ? 'Remote P2P' : 'Local gateway' }}<template v-if="ui.guest"> &middot; Read-only</template></span>
-						<span v-if="ui.guest" id="login-guest-tip" class="login-session-tip" role="tooltip">Read-only view of inventory, chat, and market. Controls are disabled.</span>
+				<div class="login-session-meta" :class="{ 'has-toggle': !ui.staticHost }">
+					<span class="login-session-badge">
+						<span class="login-session-dot" :class="{ 'is-p2p': ui.p2pMode }" aria-hidden="true"></span>
+						<span class="login-session-label">{{ ui.p2pMode ? 'Remote P2P' : 'Local gateway' }}</span>
 					</span>
-					<template v-if="!ui.staticHost">
-						<span class="login-meta-sep" aria-hidden="true">&middot;</span>
-						<button type="button" class="login-mode-link" @click="setP2pMode(!ui.p2pMode)">
-							{{ ui.p2pMode ? 'Switch to Local' : 'Switch to P2P' }}
-						</button>
-					</template>
+					<button v-if="!ui.staticHost" type="button" class="login-mode-link" @click="setP2pMode(!ui.p2pMode)">
+						{{ ui.p2pMode ? 'Use local gateway instead' : 'Connect remotely via P2P' }}
+					</button>
 				</div>
 			</form>
 			<footer class="login-footer">
@@ -4138,16 +4136,22 @@ img { image-rendering: pixelated; }
 	border-color: #666;
 	background: #ffffff0a;
 }
-.login-meta-sep {
-	color: color-mix(in srgb, var(--muted) 55%, transparent);
+.login-guest-note {
+	margin: -6px 0 0;
+	padding: 7px 10px;
+	border-radius: 4px;
+	background: #101010;
+	border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	color: var(--muted);
 	font-size: 11px;
+	line-height: 1.4;
 }
 .login-mode-link {
 	padding: 0;
 	border: 0;
 	background: transparent;
 	color: var(--muted);
-	font-size: 11.5px;
+	font-size: 11px;
 	text-decoration: underline;
 	text-underline-offset: 2px;
 	cursor: pointer;
@@ -4233,17 +4237,18 @@ img { image-rendering: pixelated; }
 .login-help-bubble {
 	position: absolute;
 	right: 0;
-	bottom: calc(100% + 7px);
+	bottom: calc(100% + 8px);
 	z-index: 20;
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
-	width: 245px;
-	padding: 9px 11px;
+	gap: 6px;
+	width: max-content;
+	max-width: 280px;
+	padding: 10px 12px;
 	border-radius: 5px;
 	background: #141414;
 	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
-	box-shadow: 0 6px 20px #00000070;
+	box-shadow: 0 8px 24px #00000080;
 	color: var(--muted);
 	font-size: 11px;
 	line-height: 1.4;
@@ -4256,18 +4261,25 @@ img { image-rendering: pixelated; }
 .login-help-title {
 	color: var(--white);
 	font-size: 11.5px;
-	margin-bottom: 2px;
+	font-weight: normal;
 }
 .login-help-item {
 	display: block;
 }
 .login-help-item strong {
 	color: var(--text);
+	font-weight: normal;
 }
-.login-help-bubble code {
+.login-help-cmd {
+	display: block;
+	padding: 5px 8px;
+	border-radius: 4px;
+	background: #0b0b0b;
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
 	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-	font-size: 10.5px;
+	font-size: 11px;
 	color: var(--accent);
+	white-space: nowrap;
 }
 .login-help-tip:hover .login-help-bubble,
 .login-help-tip:focus-visible .login-help-bubble {
@@ -4376,6 +4388,9 @@ img { image-rendering: pixelated; }
 	border-top: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
 	font-size: 11px;
 	color: var(--muted);
+}
+.login-session-meta.has-toggle {
+	justify-content: space-between;
 }
 .login-session-badge {
 	position: relative;

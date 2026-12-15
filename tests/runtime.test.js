@@ -33,7 +33,25 @@ for (const mode of ['node-production', 'node-development', 'bun-production']) {
 			env: { ...process.env, ENDERWIRE_CONFIG_PATH: configPath },
 			stdio: ['ignore', 'pipe', 'pipe']
 		});
-		t.after(async () => { child.kill(); bridge.close(); await rm(temporary, { recursive: true, force: true }); });
+		t.after(async () => {
+			const closed = new Promise(resolve => child.once('close', resolve));
+			if (child.exitCode === null && child.signalCode === null) {
+				child.kill('SIGTERM');
+				let timer;
+				const stopped = await Promise.race([
+					closed.then(() => true),
+					new Promise(resolve => { timer = setTimeout(() => resolve(false), 1000); })
+				]);
+				clearTimeout(timer);
+				if (!stopped) {
+					child.kill('SIGKILL');
+					await closed;
+				}
+			}
+			bridge.closeAllConnections();
+			await new Promise(resolve => bridge.close(resolve));
+			await rm(temporary, { recursive: true, force: true });
+		});
 		let errors = '';
 		child.stderr.on('data', chunk => { errors += chunk; });
 		await new Promise((resolve, reject) => {

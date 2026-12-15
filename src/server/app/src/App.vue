@@ -669,13 +669,56 @@ function extractInitialP2pRoom() {
 	try {
 		const hash = (window.location.hash || '').replace(/^#/, '');
 		if (hash) {
-			const params = new URLSearchParams(hash);
-			const fromHash = normalizeP2pRoomCode(params.get('p2p') || '');
-			if (fromHash) return fromHash;
+			const queryPart = hash.startsWith('/') ? (hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '') : hash;
+			if (queryPart) {
+				const params = new URLSearchParams(queryPart);
+				const fromHash = normalizeP2pRoomCode(params.get('p2p') || '');
+				if (fromHash) return fromHash;
+			}
 		}
 		const search = new URLSearchParams(window.location.search || '');
 		return normalizeP2pRoomCode(search.get('p2p') || '');
 	} catch { return ''; }
+}
+function useHashRouting() {
+	return ui.staticHost || baseUrl !== '/';
+}
+function buildRouteUrl(routePath, routeSearch = '') {
+	const url = new URL(location.href);
+	const cleanSearch = String(routeSearch || '').replace(/^\?/, '');
+	if (useHashRouting()) {
+		const params = new URLSearchParams(cleanSearch);
+		params.delete('p2p');
+		const room = normalizeP2pRoomCode(ui.p2pRoomInput || '');
+		if (room) params.set('p2p', room);
+		const qs = params.toString();
+		url.hash = `#${routePath}${qs ? `?${qs}` : ''}`;
+		return url;
+	}
+	url.pathname = routePath;
+	url.search = cleanSearch ? `?${cleanSearch}` : '';
+	return url;
+}
+function commitRouteUrl(url, { push = false } = {}) {
+	if (useHashRouting()) {
+		if (url.hash === location.hash) return;
+	} else {
+		if (url.pathname === location.pathname && url.search === location.search) return;
+	}
+	if (push) history.pushState(null, '', url);
+	else history.replaceState(null, '', url);
+}
+function readRouteLocation() {
+	if (!useHashRouting()) return { pathname: location.pathname, search: location.search };
+	const raw = (location.hash || '').replace(/^#/, '');
+	if (!raw.startsWith('/')) return { pathname: '/', search: '' };
+	const qIndex = raw.indexOf('?');
+	if (qIndex === -1) return { pathname: raw, search: '' };
+	const pathname = raw.slice(0, qIndex) || '/';
+	const params = new URLSearchParams(raw.slice(qIndex + 1));
+	params.delete('p2p');
+	const qs = params.toString();
+	return { pathname, search: qs ? `?${qs}` : '' };
 }
 const initialP2pRoom = extractInitialP2pRoom();
 const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, p2pEditingRoom: !initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, networkScope: 'all', p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, network: { host: '0.0.0.0', port: 3000, canChangeHost: false, canChangePassword: false }, savingHost: false, savingPassword: false, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
@@ -1142,18 +1185,13 @@ ui.orders = { selected: null, run: { id: null, version: -1, phase: 'idle', runni
 ui.buyRoute = { query: '', search: '', version: 0 };
 let buyUrlState = { query: '', search: '' };
 function buyUrlForState() {
-	const url = new URL(location.href);
-	url.pathname = buyUrlState.query ? `/donutsmp/buy/${encodeURIComponent(buyUrlState.query)}` : '/donutsmp/buy';
-	url.search = buyUrlState.search ? `?${buyUrlState.search}` : '';
-	return url;
+	const routePath = buyUrlState.query ? `/donutsmp/buy/${encodeURIComponent(buyUrlState.query)}` : '/donutsmp/buy';
+	return buildRouteUrl(routePath, buyUrlState.search);
 }
 function syncBuyUrl({ query = '', search = '', push = false } = {}) {
 	buyUrlState = { query: String(query || '').trim(), search: String(search || '') };
 	if (ui.tab !== 'donutsmp' || ui.donutTab !== 'buy' || !ui.remote) return;
-	const url = buyUrlForState();
-	if (url.pathname === location.pathname && url.search === location.search) return;
-	if (push) history.pushState(null, '', url);
-	else history.replaceState(null, '', url);
+	commitRouteUrl(buyUrlForState(), { push });
 }
 function defaultMarketView() {
 	return { catalogSearch: '', librarySort: 'active', libraryPriceBasis: 'item', libraryCategory: 'all', watchlist: [], hideFilledShulkers: true, hideEnchanted: false, libraryPageSize: 50, compareSize: 64, distributionScope: 'all', distributionQuantity: 1, distributionBuyQuantity: 64, distributionSellQuantity: 1, distributionRange: 'typical', distributionAxis: 'units', distributionScale: 'auto', distributionGrouping: 'exact', distributionPlot: 'scatter', distributionPriceBasis: 'item', distributionPriceFrom: 0, distributionPriceTo: 100, distributionTrimPercentile: 0, heatmapQuantity: null, period: 'all', from: '', to: '', fee: 2, grouped: true, onlyDeals: false, pageSize: 50, variant: null };
@@ -1194,12 +1232,12 @@ function variantNeedsParam(variant) {
 	} catch { return true; }
 }
 function marketUrlForState() {
-	const url = new URL(location.href);
 	const view = ui.market.view;
 	const params = new URLSearchParams();
+	let routePath = '/donutsmp/market';
 	if (ui.market.historyMode && ui.market.form.query) {
 		const slug = ui.market.form.query.replace(/^minecraft:/, '');
-		url.pathname = `/donutsmp/market/${encodeURIComponent(slug)}`;
+		routePath = `/donutsmp/market/${encodeURIComponent(slug)}`;
 		if (variantNeedsParam(view.variant)) params.set('variant', view.variant);
 		if (view.period && view.period !== 'all') params.set('period', view.period);
 		if (view.period === 'custom') {
@@ -1212,7 +1250,6 @@ function marketUrlForState() {
 		if (view.distributionScope === 'latest') params.set('scope', 'latest');
 		if (view.distributionScale && view.distributionScale !== 'auto') params.set('scale', view.distributionScale);
 	} else {
-		url.pathname = '/donutsmp/market';
 		if (view.catalogSearch.trim()) params.set('q', view.catalogSearch.trim());
 		if (view.libraryCategory && view.libraryCategory !== 'all') params.set('cat', view.libraryCategory);
 		const normalizedSort = view.librarySort === 'increase' ? 'rise' : view.librarySort === 'discount' ? 'drop' : view.librarySort === 'observations' ? 'active' : view.librarySort;
@@ -1224,16 +1261,11 @@ function marketUrlForState() {
 		}
 		if (view.libraryPriceBasis === 'stack') params.set('basis', 'stack');
 	}
-	const qs = params.toString();
-	url.search = qs ? `?${qs}` : '';
-	return url;
+	return buildRouteUrl(routePath, params.toString());
 }
 function syncMarketUrl({ push = false } = {}) {
 	if (ui.tab !== 'donutsmp' || ui.donutTab !== 'market' || !ui.remote) return;
-	const url = marketUrlForState();
-	if (url.pathname === location.pathname && url.search === location.search) return;
-	if (push) history.pushState(null, '', url);
-	else history.replaceState(null, '', url);
+	commitRouteUrl(marketUrlForState(), { push });
 }
 function applyMarketRoute(route) {
 	const params = route.params || new URLSearchParams();
@@ -1534,22 +1566,23 @@ function openLiveFromPip() {
 	changeTab('live');
 }
 function readTabRoute() {
-	const path = location.pathname.replace(/\/$/, '');
+	const current = readRouteLocation();
+	const path = current.pathname.replace(/\/$/, '');
 	const segments = path.slice(1).split('/').filter(Boolean);
 	const [tab, donutTab = 'buy', subSlug] = segments;
 	if (tab === 'donutsmp') {
 		if (segments.length <= 2 && donutTabs.some(view => view.id === donutTab)) {
-			return { tab, donutTab, marketItem: null, buyQuery: '', params: new URLSearchParams(location.search) };
+			return { tab, donutTab, marketItem: null, buyQuery: '', params: new URLSearchParams(current.search) };
 		}
 		if (segments.length === 3 && donutTab === 'market' && subSlug) {
 			let marketItem = '';
 			try { marketItem = decodeURIComponent(subSlug); } catch { return null; }
-			if (marketItem) return { tab, donutTab: 'market', marketItem, buyQuery: '', params: new URLSearchParams(location.search) };
+			if (marketItem) return { tab, donutTab: 'market', marketItem, buyQuery: '', params: new URLSearchParams(current.search) };
 		}
 		if (segments.length === 3 && donutTab === 'buy' && subSlug) {
 			let buyQuery = '';
 			try { buyQuery = decodeURIComponent(subSlug); } catch { return null; }
-			if (buyQuery) return { tab, donutTab: 'buy', marketItem: null, buyQuery, params: new URLSearchParams(location.search) };
+			if (buyQuery) return { tab, donutTab: 'buy', marketItem: null, buyQuery, params: new URLSearchParams(current.search) };
 		}
 		return null;
 	}
@@ -1617,7 +1650,7 @@ function changeTab(tab, { donutTab = ui.donutTab, settingsSection = ui.settingsS
 	ui.confirmDrop = false;
 	ui.confirmResetPrefs = false;
 	cancelStopConfirm();
-	if (fromHistory || ui.staticHost) return;
+	if (fromHistory) return;
 	if (tab === 'donutsmp' && donutTab === 'buy' && (buyUrlState.query || buyUrlState.search)) {
 		ui.buyRoute = { ...buyUrlState, version: ui.buyRoute.version + 1 };
 	}
@@ -1625,19 +1658,15 @@ function changeTab(tab, { donutTab = ui.donutTab, settingsSection = ui.settingsS
 		? marketUrlForState()
 		: tab === 'donutsmp' && donutTab === 'buy'
 			? buyUrlForState()
-			: (() => {
-				const next = new URL(location.href);
-				next.pathname = tab === 'donutsmp'
+			: buildRouteUrl(
+				tab === 'donutsmp'
 					? `/donutsmp/${donutTab}`
 					: tab === 'settings'
 						? (settingsSection === 'general' ? '/settings' : `/settings/${settingsSection}`)
-						: `/${tab}`;
-				next.search = '';
-				return next;
-			})();
-	if ((url.pathname === location.pathname && url.search === location.search) || (location.pathname === '/' && !location.search && tab === 'inventory')) return;
-	if (automatic) history.replaceState(null, '', url);
-	else history.pushState(null, '', url);
+						: `/${tab}`
+			);
+	if (!useHashRouting() && location.pathname === '/' && !location.search && tab === 'inventory') return;
+	commitRouteUrl(url, { push: !automatic });
 }
 function setMode(mode) { ui.gesture = null; ui.mode = mode; }
 function applyState(state) {
@@ -2478,6 +2507,7 @@ onMounted(async () => {
 	window.visualViewport?.addEventListener('resize', resizeViewport);
 	document.addEventListener('focusout', handleFocusOut);
 	window.addEventListener('popstate', restoreTab);
+	window.addEventListener('hashchange', restoreTab);
 	chatTimer = setInterval(() => {
 		const now = Date.now();
 		ui.chatOverlay = ui.chatOverlay.filter(message => message.expires > now);
@@ -2502,7 +2532,7 @@ onMounted(async () => {
 	}
 	finally { ui.connecting = false; }
 });
-onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('orientationchange', handleOrientationChange); window.visualViewport?.removeEventListener('resize', resizeViewport); document.removeEventListener('focusout', handleFocusOut); clearTimeout(viewportResetTimer); document.body.classList.remove('landscape-scroll-collapse'); document.documentElement.style.removeProperty('--app-height'); window.removeEventListener('popstate', restoreTab); clearInterval(chatTimer); clearTimeout(stopConfirmTimer); escapeInput?.close(); ui.remote?.close(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
+onUnmounted(() => { window.removeEventListener('resize', resizeViewport); window.removeEventListener('orientationchange', handleOrientationChange); window.visualViewport?.removeEventListener('resize', resizeViewport); document.removeEventListener('focusout', handleFocusOut); clearTimeout(viewportResetTimer); document.body.classList.remove('landscape-scroll-collapse'); document.documentElement.style.removeProperty('--app-height'); window.removeEventListener('popstate', restoreTab); window.removeEventListener('hashchange', restoreTab); clearInterval(chatTimer); clearTimeout(stopConfirmTimer); escapeInput?.close(); ui.remote?.close(); desktop?.cancel(); window.removeEventListener('pointermove', movePointer); window.removeEventListener('pointerup', endGesture); window.removeEventListener('pointercancel', cancelGesture); window.removeEventListener('blur', cancelGesture); window.removeEventListener('keydown', containerKey); });
 </script>
 
 <style>

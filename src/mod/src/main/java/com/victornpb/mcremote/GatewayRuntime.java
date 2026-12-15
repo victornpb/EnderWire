@@ -52,7 +52,7 @@ import java.util.zip.ZipInputStream;
 
 public final class GatewayRuntime implements AutoCloseable {
 	private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
-	private static final HttpClient HTTP = HttpClient.newHttpClient();
+	private static final HttpClient HTTP = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
 	private static final int MAX_AUTO_RETRIES = 3;
 	private static final long RETRY_DELAY_MS = 3_000L;
 	private static final long STABLE_UPTIME_MS = 30_000L;

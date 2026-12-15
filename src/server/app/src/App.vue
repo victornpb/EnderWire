@@ -4010,12 +4010,7 @@ img { image-rendering: pixelated; }
 	display: grid;
 	place-items: center;
 	padding: max(clamp(16px, 4vw, 32px), env(safe-area-inset-top)) max(clamp(16px, 4vw, 32px), env(safe-area-inset-right)) max(clamp(16px, 4vw, 32px), env(safe-area-inset-bottom)) max(clamp(16px, 4vw, 32px), env(safe-area-inset-left));
-	background:
-		radial-gradient(640px 320px at 50% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 72%),
-		linear-gradient(rgb(255 255 255 / 2.2%) 1px, transparent 1px),
-		linear-gradient(90deg, rgb(255 255 255 / 2.2%) 1px, transparent 1px),
-		#121212;
-	background-size: 100% 100%, 28px 28px, 28px 28px, 100% 100%;
+	background: #141414;
 }
 .login-shell {
 	width: min(100%, 400px);
@@ -4028,21 +4023,10 @@ img { image-rendering: pixelated; }
 	display: flex;
 	flex-direction: column;
 	gap: 16px;
-	padding: 24px 22px 22px;
-	background: #161616;
-	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-	border-radius: 6px;
-	box-shadow: 0 18px 48px rgb(0 0 0 / 55%);
-}
-.login-card::before {
-	content: '';
-	position: absolute;
-	inset: 0 0 auto 0;
-	height: 2px;
-	border-radius: 6px 6px 0 0;
-	background: linear-gradient(90deg, transparent, var(--accent-dim) 25%, var(--accent) 50%, var(--accent-dim) 75%, transparent);
-	opacity: .85;
-	pointer-events: none;
+	padding: 22px 20px 20px;
+	background: #1a1a1a;
+	border: 1px solid var(--line);
+	border-radius: 4px;
 }
 .login-brand {
 	display: flex;
@@ -4053,21 +4037,19 @@ img { image-rendering: pixelated; }
 	position: relative;
 	display: grid;
 	place-items: center;
-	width: 40px;
-	height: 40px;
+	width: 38px;
+	height: 38px;
 	flex: none;
 	margin-top: 2px;
-	border-radius: 5px;
-	background: linear-gradient(145deg, #1f1f19, #121212);
-	border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
-	box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+	border-radius: 4px;
+	background: #121212;
+	border: 1px solid var(--line);
 }
 .login-emblem-core {
-	width: 14px;
-	height: 14px;
-	border-radius: 2px;
+	width: 13px;
+	height: 13px;
+	border-radius: 1px;
 	background: var(--accent);
-	box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent), 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
 	transform: rotate(45deg);
 }
 .login-heading {

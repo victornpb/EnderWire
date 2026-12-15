@@ -10,32 +10,34 @@
 		<div class="cp-card-body cp-settings-list">
 			<div class="cp-setting-row">
 				<span class="cp-setting-info">
-					<span class="cp-setting-title" id="cp-host-mode-label">Gateway listener</span>
-					<span class="cp-setting-desc">Choose whether the local gateway accepts connections only from this PC (Localhost) or from other devices on your Wi-Fi/LAN.</span>
+					<span class="cp-setting-title" id="cp-network-scope-label">Direct HTTP access</span>
+					<span class="cp-setting-desc">Control which IP addresses can reach the gateway directly (including port-forwarded or proxied connections). Independent of Remote P2P.</span>
 				</span>
-				<div class="cp-segmented" role="group" aria-labelledby="cp-host-mode-label">
-					<button type="button" class="cp-seg-btn" :class="{ active: network.host === '127.0.0.1' }" :aria-pressed="network.host === '127.0.0.1'" :disabled="savingHost || !network.canChangeHost" @click="requestHostChange('127.0.0.1')">Localhost</button>
-					<button type="button" class="cp-seg-btn" :class="{ active: network.host !== '127.0.0.1' }" :aria-pressed="network.host !== '127.0.0.1'" :disabled="savingHost || !network.canChangeHost" @click="requestHostChange('0.0.0.0')">LAN</button>
+				<div class="cp-segmented" role="group" aria-labelledby="cp-network-scope-label">
+					<button type="button" class="cp-seg-btn" :class="{ active: currentScope === 'localhost' }" :aria-pressed="currentScope === 'localhost'" :disabled="saving" @click="requestScopeChange('localhost')">Localhost</button>
+					<button type="button" class="cp-seg-btn" :class="{ active: currentScope === 'lan' }" :aria-pressed="currentScope === 'lan'" :disabled="saving" @click="requestScopeChange('lan')">LAN</button>
+					<button type="button" class="cp-seg-btn" :class="{ active: currentScope === 'all' }" :aria-pressed="currentScope === 'all'" :disabled="saving" @click="requestScopeChange('all')">All</button>
 				</div>
 			</div>
 
-			<div v-if="pendingHost" class="sec-confirm-wrap">
+			<div v-if="pendingScope" class="sec-confirm-wrap">
 				<div class="sec-confirm-bar" role="alert">
 					<span class="sec-confirm-text">
-						<template v-if="pendingHost === '127.0.0.1'">Switching to <strong>Localhost only</strong> restarts the gateway and disconnects any LAN devices. If you lose access, run <code>/enderwire host lan</code> in Minecraft.</template>
-						<template v-else>Switching to <strong>LAN</strong> restarts the gateway and allows other devices on your local network to connect.</template>
+						<template v-if="pendingScope === 'localhost'">Restricting to <strong>Localhost only</strong> immediately disconnects any LAN or external HTTP clients. If you lose access, run <code>/enderwire host lan</code> in Minecraft.</template>
+						<template v-else-if="pendingScope === 'lan'">Restricting to <strong>LAN</strong> immediately disconnects any external/port-forwarded HTTP clients while keeping this PC and local Wi-Fi devices allowed.</template>
+						<template v-else>Allowing <strong>All</strong> permits external IPs (e.g. port-forwarded or reverse-proxied connections) to reach the gateway.</template>
 					</span>
 					<div class="sec-confirm-actions">
-						<button type="button" class="sec-btn sec-btn-sm" :disabled="savingHost" @click="pendingHost = ''">Cancel</button>
-						<button type="button" class="sec-btn sec-btn-sm sec-btn-danger" :disabled="savingHost" @click="confirmHostChange">{{ savingHost ? 'Applying...' : 'Apply & restart' }}</button>
+						<button type="button" class="sec-btn sec-btn-sm" :disabled="saving" @click="pendingScope = ''">Cancel</button>
+						<button type="button" class="sec-btn sec-btn-sm" :class="pendingScope === 'all' ? 'sec-btn-primary' : 'sec-btn-danger'" :disabled="saving" @click="confirmScopeChange">{{ saving ? 'Saving...' : 'Confirm' }}</button>
 					</div>
 				</div>
 			</div>
 
 			<label class="cp-setting-row cp-toggle-row" for="cp-sec-p2p-enabled">
 				<span class="cp-setting-info">
-					<span class="cp-setting-title">External access (Remote P2P)</span>
-					<span class="cp-setting-desc">Allow connecting over the internet without port forwarding using encrypted WebRTC P2P.</span>
+					<span class="cp-setting-title">Remote P2P access</span>
+					<span class="cp-setting-desc">Connect over the internet via encrypted WebRTC P2P without port forwarding. Works independently of direct HTTP access.</span>
 				</span>
 				<span class="cp-switch-wrap">
 					<input id="cp-sec-p2p-enabled" class="cp-toggle-input" type="checkbox" :checked="settings.p2pEnabled" :disabled="saving" @change="$emit('update-settings', { p2pEnabled: $event.target.checked })">
@@ -52,7 +54,7 @@
 			</div>
 
 			<div class="sec-warning-box" role="note">
-				<strong>Heads up:</strong> Restricting network access (switching to Localhost or turning off Remote P2P while connected remotely) will disconnect your current session. You can always re-enable access in Minecraft chat with <code>/enderwire host lan</code> or <code>/enderwire p2p enable</code>.
+				<strong>Heads up:</strong> Restricting direct HTTP access or turning off Remote P2P while connected remotely will disconnect your current session. You can always re-enable access from Minecraft chat with <code>/enderwire host lan</code> or <code>/enderwire p2p enable</code>.
 			</div>
 		</div>
 	</div>
@@ -69,12 +71,12 @@
 			<form class="sec-password-form" @submit.prevent="submitPassword">
 				<div class="sec-password-row">
 					<div class="sec-password-input-wrap">
-						<input id="cp-owner-password-input" v-model="passwordDraft" class="sec-password-input" :type="showPassword ? 'text' : 'password'" minlength="4" maxlength="128" placeholder="Enter new owner password" autocomplete="new-password" spellcheck="false" :disabled="savingPassword || !network.canChangePassword">
+						<input id="cp-owner-password-input" v-model="passwordDraft" class="sec-password-input" :type="showPassword ? 'text' : 'password'" minlength="4" maxlength="128" placeholder="Enter new owner password" autocomplete="new-password" spellcheck="false" :disabled="savingPassword">
 						<button type="button" class="sec-reveal-btn" :aria-label="showPassword ? 'Hide password' : 'Show password'" :title="showPassword ? 'Hide password' : 'Show password'" :aria-pressed="showPassword" @click="showPassword = !showPassword">
 							<UiIcon :name="showPassword ? 'eye-off' : 'eye'" />
 						</button>
 					</div>
-					<button type="submit" class="sec-btn sec-btn-primary" :disabled="!passwordValid || savingPassword || !network.canChangePassword">
+					<button type="submit" class="sec-btn sec-btn-primary" :disabled="!passwordValid || savingPassword">
 						{{ savingPassword ? 'Saving...' : 'Update password' }}
 					</button>
 				</div>
@@ -99,15 +101,20 @@ const props = defineProps({
 
 const emit = defineEmits(['update-settings', 'change-host', 'change-password', 'open-remote']);
 
-const pendingHost = ref('');
+const pendingScope = ref('');
 const passwordDraft = ref('');
 const showPassword = ref(false);
 const passwordError = ref('');
 
+const currentScope = computed(() => {
+	const s = props.settings.networkScope;
+	if (s === 'localhost' || s === 'lan' || s === 'all') return s;
+	return props.network.host === '127.0.0.1' ? 'localhost' : 'all';
+});
+
 const accessSummary = computed(() => {
-	const parts = [props.network.host === '127.0.0.1' ? 'Localhost' : 'LAN'];
-	if (props.settings.p2pEnabled) parts.push('Remote P2P');
-	return parts.join(' + ');
+	const label = currentScope.value === 'localhost' ? 'Localhost' : currentScope.value === 'lan' ? 'LAN' : 'All IPs';
+	return props.settings.p2pEnabled ? `${label} + P2P` : label;
 });
 
 const passwordValid = computed(() => {
@@ -115,16 +122,16 @@ const passwordValid = computed(() => {
 	return trimmed.length >= 4 && trimmed.length <= 128;
 });
 
-function requestHostChange(targetHost) {
-	if (targetHost === props.network.host || props.savingHost) return;
-	pendingHost.value = targetHost;
+function requestScopeChange(targetScope) {
+	if (targetScope === currentScope.value || props.saving) return;
+	pendingScope.value = targetScope;
 }
 
-function confirmHostChange() {
-	if (!pendingHost.value || props.savingHost) return;
-	const next = pendingHost.value;
-	pendingHost.value = '';
-	emit('change-host', next);
+function confirmScopeChange() {
+	if (!pendingScope.value || props.saving) return;
+	const next = pendingScope.value;
+	pendingScope.value = '';
+	emit('update-settings', { networkScope: next });
 }
 
 function submitPassword() {

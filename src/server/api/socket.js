@@ -11,7 +11,7 @@ function sessionTag(id) {
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
 }
 
-export function attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled = () => false, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp = request => request.socket.remoteAddress || '', request: dispatch, channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, onConnection = () => {} }) {
+export function attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled = () => false, isNetworkAllowed = () => true, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp = request => request.socket.remoteAddress || '', request: dispatch, channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, onConnection = () => {} }) {
 	const sockets = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
 	const clients = new Set();
 	function syncStreamStatus() {
@@ -270,6 +270,10 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 			catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return; }
 		}
 		const upgradeIp = resolveClientIp(request);
+		if (!isNetworkAllowed(upgradeIp)) {
+			socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+			return;
+		}
 		if (ipGuard?.isBlocked(upgradeIp)) {
 			if (ipGuard.shouldLogBlocked(upgradeIp)) {
 				accessLog?.record({ role: guestSession(request) ? 'guest' : 'owner', event: 'ws-failed', ip: upgradeIp, userAgent: request.headers['user-agent'] || '', channel: path === '/api/screenshots' ? 'stream' : 'control', detail: 'Blocked IP' });
@@ -313,6 +317,15 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 		if (!targetIp) return;
 		for (const ws of [...clients]) {
 			if (ws.ip === targetIp) {
+				ws.closeDetail = detail;
+				ws.close(4403, detail);
+			}
+		}
+	};
+	close.revokeDisallowedNetwork = (isAllowed, detail = 'Network access restricted') => {
+		if (typeof isAllowed !== 'function') return;
+		for (const ws of [...clients]) {
+			if (!ws.isP2p && !isAllowed(ws.ip)) {
 				ws.closeDetail = detail;
 				ws.close(4403, detail);
 			}

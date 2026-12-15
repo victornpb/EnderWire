@@ -155,17 +155,32 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		return [...seen];
 	}
 	function normalizeSettings(raw) {
+		const scope = raw?.networkScope;
 		return {
 			autoSellEnabled: raw?.autoSellEnabled === true,
 			guestEnabled: typeof raw?.guestEnabled === 'boolean' ? raw.guestEnabled : Boolean(guestEnabled),
 			guestPassword: typeof raw?.guestPassword === 'string' ? raw.guestPassword : String(guestPassword || ''),
 			guestStreamEnabled: typeof raw?.guestStreamEnabled === 'boolean' ? raw.guestStreamEnabled : true,
+			networkScope: scope === 'localhost' || scope === 'lan' || scope === 'all' ? scope : (host === '127.0.0.1' ? 'localhost' : 'all'),
 			p2pEnabled: raw?.p2pEnabled === true,
 			p2pRoomCode: normalizeP2pRoomCode(raw?.p2pRoomCode || ''),
 			p2pWebUrl: normalizeP2pWebUrl(raw?.p2pWebUrl || DEFAULT_P2P_WEB_URL),
 			ipProtection: normalizeIpProtection(raw?.ipProtection),
 			knownIps: normalizeKnownIps(raw?.knownIps)
 		};
+	}
+	function isNetworkAllowed(ip) {
+		const scope = globalSettings.networkScope;
+		if (scope === 'all') return true;
+		const clientScope = classifyIpScope(ip);
+		if (scope === 'localhost') return clientScope === 'localhost';
+		if (scope === 'lan') return clientScope === 'localhost' || clientScope === 'lan';
+		return true;
+	}
+	function networkBlockMessage() {
+		return globalSettings.networkScope === 'localhost'
+			? 'Access is restricted to Localhost only. Run /enderwire host lan in Minecraft to re-enable.'
+			: 'Access is restricted to Localhost and LAN only. Change Network Access in Settings or Minecraft to allow external IPs.';
 	}
 	let globalSettings = normalizeSettings(settingsPreferences?.read());
 	const ipGuard = createIpGuard({ preferences: blockedIpsPreferences, getPolicy: () => globalSettings.ipProtection });
@@ -204,6 +219,10 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			if (Object.hasOwn(patch, 'guestPassword')) {
 				if (typeof patch.guestPassword !== 'string' || patch.guestPassword.length > 200) { const error = new Error('guestPassword must be a string up to 200 characters.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.guestPassword = patch.guestPassword;
+			}
+			if (Object.hasOwn(patch, 'networkScope')) {
+				if (patch.networkScope !== 'localhost' && patch.networkScope !== 'lan' && patch.networkScope !== 'all') { const error = new Error('networkScope must be localhost, lan, or all.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.networkScope = patch.networkScope;
 			}
 			if (Object.hasOwn(patch, 'p2pEnabled')) {
 				if (typeof patch.p2pEnabled !== 'boolean') { const error = new Error('p2pEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
@@ -254,6 +273,12 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			for (const listener of [...settingsListeners]) listener(value);
 			if (previous.p2pEnabled !== next.p2pEnabled || previous.p2pRoomCode !== next.p2pRoomCode || previous.p2pWebUrl !== next.p2pWebUrl) {
 				syncP2pFromSettings();
+			}
+			if (previous.networkScope !== next.networkScope) {
+				server?.closeSockets?.revokeDisallowedNetwork(isNetworkAllowed, networkBlockMessage());
+				if (next.networkScope !== 'localhost' && liveHost === '127.0.0.1' && setHost) {
+					void Promise.resolve(setHost('0.0.0.0')).then(() => { liveHost = '0.0.0.0'; }).catch(() => {});
+				}
 			}
 			if (previous.guestEnabled && !next.guestEnabled) {
 				if (guests.size) {
@@ -612,6 +637,10 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 				}
 				const clientIp = resolveClientIp(request);
 				const clientUa = request.headers['user-agent'] || '';
+				if (!isNetworkAllowed(clientIp)) {
+					json(403, { error: networkBlockMessage() });
+					return;
+				}
 				if (ipGuard.isBlocked(clientIp)) {
 					const blockCheck = ipGuard.check(clientIp);
 					if (ipGuard.shouldLogBlocked(clientIp)) {
@@ -821,7 +850,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		}
 	});
 	server.p2p = p2p;
-	server.closeSockets = attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled: () => globalSettings.guestEnabled === true, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, onConnection: postBridgeMessage });
+	server.closeSockets = attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled: () => globalSettings.guestEnabled === true, isNetworkAllowed, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, onConnection: postBridgeMessage });
 	server.on('listening', () => { if (getPassword) void watchPassword(); syncP2pFromSettings(); journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
 	server.on('close', () => { clearTimeout(passwordWatch); p2p.stop(); recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
 	return server;

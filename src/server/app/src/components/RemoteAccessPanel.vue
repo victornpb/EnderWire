@@ -166,7 +166,7 @@ const trackerList = computed(() => {
 	if (Array.isArray(props.p2p.trackers) && props.p2p.trackers.length) return props.p2p.trackers;
 	return DEFAULT_P2P_TRACKERS.map(url => ({
 		url,
-		status: props.p2p.state === 'ready' ? 'connected' : props.p2p.state === 'connecting' ? 'connecting' : 'disconnected',
+		status: 'unknown',
 		error: ''
 	}));
 });
@@ -175,6 +175,7 @@ function formatTrackerStatus(status) {
 	if (status === 'connected') return 'Connected';
 	if (status === 'connecting') return 'Connecting';
 	if (status === 'disabled') return 'Disabled';
+	if (status === 'unknown') return 'Reload gateway';
 	return 'Offline';
 }
 

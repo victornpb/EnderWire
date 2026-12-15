@@ -11,19 +11,6 @@
 						<p class="login-tagline">{{ appTagline }}</p>
 					</div>
 				</div>
-				<div v-if="!ui.staticHost" class="login-mode" role="group" aria-label="Connection mode">
-					<button type="button" class="login-mode-btn" :class="{ active: !ui.p2pMode }" :aria-pressed="!ui.p2pMode" @click="setP2pMode(false)">Local network</button>
-					<button type="button" class="login-mode-btn" :class="{ active: ui.p2pMode }" :aria-pressed="ui.p2pMode" @click="setP2pMode(true)">Remote (P2P)</button>
-				</div>
-				<div v-if="ui.p2pMode" class="login-field">
-					<div class="login-label-row">
-						<label for="p2p-room">Room code</label>
-					</div>
-					<div class="login-input-wrap">
-						<UiIcon name="globe" class="login-input-icon" />
-						<input id="p2p-room" v-model="ui.p2pRoomInput" type="text" placeholder="ew-xxxx-xxxx-xxxx" autocomplete="off" spellcheck="false" required>
-					</div>
-				</div>
 				<div class="login-role" role="group" aria-label="Access level">
 					<button type="button" class="login-role-btn" :class="{ active: !ui.guest }" :aria-pressed="!ui.guest" @click="setLoginRole(false)">
 						<UiIcon name="controls" />
@@ -33,6 +20,24 @@
 						<UiIcon name="users" />
 						<span>Guest</span>
 					</button>
+				</div>
+				<div v-if="ui.p2pMode && ui.p2pRoomInput && !ui.p2pEditingRoom" class="login-room-pill">
+					<div class="login-room-info">
+						<UiIcon name="globe" class="login-room-icon" />
+						<span class="login-room-label">Room</span>
+						<code class="login-room-code">{{ ui.p2pRoomInput }}</code>
+					</div>
+					<button type="button" class="login-room-edit" @click="ui.p2pEditingRoom = true">Change</button>
+				</div>
+				<div v-else-if="ui.p2pMode" class="login-field">
+					<div class="login-label-row">
+						<label for="p2p-room">Room code</label>
+						<span class="login-optional">From Minecraft or Settings</span>
+					</div>
+					<div class="login-input-wrap">
+						<UiIcon name="globe" class="login-input-icon" />
+						<input id="p2p-room" v-model="ui.p2pRoomInput" type="text" placeholder="ew-xxxx-xxxx-xxxx" autocomplete="off" spellcheck="false" required>
+					</div>
 				</div>
 				<div v-if="!ui.guest || ui.p2pMode || ui.guestAccess.passwordRequired" class="login-field">
 					<div class="login-label-row">
@@ -63,6 +68,9 @@
 						<span class="login-session-label">{{ ui.guest ? 'Read-only session' : ui.p2pMode ? 'Direct WebRTC P2P' : 'Local network gateway' }}</span>
 						<span v-if="ui.guest" id="login-guest-tip" class="login-session-tip" role="tooltip">Read-only view of inventory, chat, and market. Controls are disabled.</span>
 					</span>
+					<button v-if="!ui.staticHost" type="button" class="login-mode-link" @click="setP2pMode(!ui.p2pMode)">
+						{{ ui.p2pMode ? 'Use local network' : 'Connect via P2P' }}
+					</button>
 				</div>
 			</form>
 			<footer class="login-footer">
@@ -660,7 +668,7 @@ function extractInitialP2pRoom() {
 	} catch { return ''; }
 }
 const initialP2pRoom = extractInitialP2pRoom();
-const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, p2pEditingRoom: !initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -1840,6 +1848,7 @@ async function loadGuestAccess() {
 }
 function setP2pMode(enabled) {
 	ui.p2pMode = Boolean(enabled);
+	if (ui.p2pMode && !ui.p2pRoomInput) ui.p2pEditingRoom = true;
 	ui.loginError = '';
 }
 async function setLoginRole(guest) {
@@ -4026,29 +4035,66 @@ img { image-rendering: pixelated; }
 	line-height: 1.45;
 	color: var(--muted);
 }
-.login-mode {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 4px;
-	padding: 3px;
+.login-room-pill {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 10px;
+	border-radius: 4px;
 	background: #0e0e0e;
 	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-	border-radius: 4px;
 }
-.login-mode-btn {
-	min-height: 28px;
-	padding: 4px 10px;
-	border: 1px solid transparent;
+.login-room-info {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+}
+.login-room-icon {
+	width: 14px;
+	height: 14px;
+	color: var(--online);
+	flex: none;
+}
+.login-room-label {
+	font-size: 11px;
+	color: var(--muted);
+}
+.login-room-code {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 12px;
+	color: var(--accent);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.login-room-edit {
+	padding: 2px 7px;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
 	border-radius: 3px;
 	background: transparent;
 	color: var(--muted);
-	font-size: 12px;
+	font-size: 11px;
+	cursor: pointer;
+	flex: none;
+}
+.login-room-edit:hover {
+	color: var(--white);
+	border-color: #666;
+	background: #ffffff0a;
+}
+.login-mode-link {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--muted);
+	font-size: 11.5px;
+	text-decoration: underline;
+	text-underline-offset: 2px;
 	cursor: pointer;
 }
-.login-mode-btn:hover { color: var(--white); background: var(--market-hover); }
-.login-mode-btn.active {
-	background: color-mix(in srgb, var(--accent) 13%, #191919);
-	border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+.login-mode-link:hover {
 	color: var(--accent);
 }
 .login-role {

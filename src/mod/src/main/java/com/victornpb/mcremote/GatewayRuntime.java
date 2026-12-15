@@ -520,6 +520,17 @@ public final class GatewayRuntime implements AutoCloseable {
 		return config.get("password").getAsString();
 	}
 
+	public void updateGatewayConfig(String nextHost, String nextPassword) throws IOException {
+		if (nextHost != null) {
+			if (!nextHost.equals("127.0.0.1") && !nextHost.equals("0.0.0.0")) throw new IllegalArgumentException("Host must be 127.0.0.1 or 0.0.0.0");
+			setConfig("host", nextHost, true);
+		}
+		if (nextPassword != null) {
+			if (nextPassword.length() < 4 || nextPassword.length() > 128) throw new IllegalArgumentException("Password must be 4-128 characters.");
+			setConfig("password", nextPassword, true);
+		}
+	}
+
 	private void stopInternal() {
 		Process current = process;
 		process = null;

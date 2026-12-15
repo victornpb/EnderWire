@@ -1,5 +1,5 @@
 <template>
-	<div v-if="section === 'all' || section === 'guests'" id="cp-guest-access" class="cp-card">
+	<div v-if="section === 'all' || section === 'guests' || section === 'security'" id="cp-guest-access" class="cp-card">
 		<div class="cp-card-header">
 			<div class="cp-card-title">
 				<UiIcon name="users" class="cp-card-icon" />
@@ -46,45 +46,17 @@
 				</div>
 				<span class="cp-setting-desc">Leave blank to allow guests without a password. Saving a new password disconnects active guests.</span>
 			</form>
-			<div class="guest-active-section">
-				<div class="guest-section-head">
-					<span class="guest-section-title">{{ activeFilter === 'guests' ? 'Connected guests' : 'Active connections' }}</span>
-					<div class="active-head-controls">
-						<div class="cp-segmented" role="group" aria-label="Filter active connections">
-							<button type="button" class="cp-seg-btn" :class="{ active: activeFilter === 'all' }" :aria-pressed="activeFilter === 'all'" @click="activeFilter = 'all'">All ({{ activeAll.length }})</button>
-							<button type="button" class="cp-seg-btn" :class="{ active: activeFilter === 'guests' }" :aria-pressed="activeFilter === 'guests'" @click="activeFilter = 'guests'">Guests ({{ activeGuests.length }})</button>
-						</div>
-						<button v-if="activeGuests.length > 1" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-all-guests')">Disconnect all guests</button>
-					</div>
-				</div>
-				<p v-if="!filteredActive.length" class="guest-empty">{{ activeFilter === 'guests' ? 'No guests currently connected.' : 'No active connections.' }}</p>
-				<ul v-else class="guest-active-list" :aria-label="activeFilter === 'guests' ? 'Connected guests' : 'Active connections'">
-					<li v-for="conn in filteredActive" :key="conn.id" class="guest-active-row">
-						<div class="guest-active-top">
-							<div class="guest-active-primary">
-								<span class="guest-live-dot" aria-hidden="true"></span>
-								<button type="button" class="history-ip-btn" :class="{ active: ipPopover.open && ipPopover.ip === conn.ip }" :title="'Inspect ' + conn.ip" @click.stop="openIpPopover($event, conn.ip)">{{ conn.ip }}</button>
-								<span v-if="isKnownIp(conn.ip)" class="ip-known-pill">Known</span>
-							</div>
-							<div class="guest-row-actions">
-								<span v-if="yourConnId && conn.id === yourConnId" class="history-self-tag">You</span>
-								<button v-if="canBlockIp(conn.ip) && !isBlocked(conn.ip)" type="button" class="inv-btn inv-btn-sm" :aria-label="'Block IP ' + conn.ip" @click="$emit('block-ip', conn.ip, { reason: 'Blocked from active connections' })">Block IP</button>
-								<button v-if="conn.role === 'guest'" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-guest', conn.sessionId)">Disconnect</button>
-							</div>
-						</div>
-						<div class="guest-active-meta">
-							<span class="history-role-text" :class="conn.role">{{ conn.role === 'guest' ? 'Guest' : 'Owner' }}</span>
-							<span v-if="formatAgent(conn.userAgent)" class="guest-agent">{{ formatAgent(conn.userAgent) }}</span>
-							<span class="guest-since">since {{ formatTime(conn.connectedAt) }}</span>
-							<span v-if="conn.watchingStream" class="guest-stream-badge">Watching stream</span>
-						</div>
-					</li>
-				</ul>
+			<div class="guest-connections-link-row">
+				<span class="cp-setting-desc">
+					<template v-if="activeGuests.length">{{ activeGuests.length }} {{ activeGuests.length === 1 ? 'guest' : 'guests' }} currently connected.</template>
+					<template v-else>No guests currently connected.</template>
+				</span>
+				<button type="button" class="inv-btn inv-btn-sm" @click="$emit('open-connections')">View in Connections &rarr;</button>
 			</div>
 		</div>
 	</div>
 
-	<div v-if="section === 'security'" id="cp-active-connections" class="cp-card">
+	<div v-if="section === 'connections'" id="cp-active-connections" class="cp-card">
 		<div class="cp-card-header">
 			<div class="cp-card-title">
 				<UiIcon name="users" class="cp-card-icon" />
@@ -125,7 +97,7 @@
 		</div>
 	</div>
 
-	<div v-if="section === 'all' || section === 'security'" id="cp-connection-history" class="cp-card">
+	<div v-if="section === 'all' || section === 'connections'" id="cp-connection-history" class="cp-card">
 		<div class="cp-card-header">
 			<div class="cp-card-title">
 				<UiIcon name="history" class="cp-card-icon" />
@@ -408,7 +380,7 @@ const props = defineProps({
 	saving: Boolean,
 	lookupIp: { type: Function, default: null }
 });
-const emit = defineEmits(['update', 'disconnect-guest', 'disconnect-all-guests', 'block-ip', 'unblock-ip', 'load-more', 'update:history-search', 'filter-history-ip']);
+const emit = defineEmits(['update', 'disconnect-guest', 'disconnect-all-guests', 'block-ip', 'unblock-ip', 'load-more', 'update:history-search', 'filter-history-ip', 'open-connections']);
 
 const passwordDraft = ref(props.settings.guestPassword ?? '');
 const showPassword = ref(false);
@@ -968,6 +940,16 @@ function formatTime(value) {
 .guest-reveal-btn :deep(svg) { width: 14px; height: 14px; }
 .guest-reveal-btn:hover { color: var(--white); background: var(--market-hover); }
 
+.guest-connections-link-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	padding: 10px 14px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
+	background: #101010;
+}
 .guest-active-section {
 	display: flex;
 	flex-direction: column;

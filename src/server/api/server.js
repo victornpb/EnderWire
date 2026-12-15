@@ -97,7 +97,7 @@ function sessionTag(id) {
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
 }
 
-export function createGateway({ password, getPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, blockedIpsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog(), p2pTrackers, p2pIceServers, p2pWebSocketImpl, p2pPeerConnectionImpl }) {
+export function createGateway({ password, getPassword, host = '0.0.0.0', port = 3000, setHost, setOwnerPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, blockedIpsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog(), p2pTrackers, p2pIceServers, p2pWebSocketImpl, p2pPeerConnectionImpl }) {
 	if (typeof password !== 'string' || password.length === 0) throw new Error('The gateway password must be a nonempty string. Set it in config.json.');
 	const guests = new Map();
 	const sessions = createSessions(sessionPath, password);
@@ -278,6 +278,8 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 	let recorder; let journalRecorder;
 	let passwordWatch;
 	let livePassword = password;
+	let liveHost = host;
+	const livePort = port;
 	async function watchPassword() {
 		if (!getPassword) return;
 		try {
@@ -357,6 +359,36 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 			const nextCode = generateP2pRoomCode();
 			settings.update({ p2pRoomCode: nextCode });
 			return { status: 200, body: p2p.snapshot() };
+		}
+		if (method === 'network-config') {
+			return { status: 200, body: { host: liveHost, port: livePort, canChangeHost: Boolean(setHost), canChangePassword: Boolean(setOwnerPassword) } };
+		}
+		if (method === 'save-network-config') {
+			const nextHost = body?.host;
+			if (nextHost !== '127.0.0.1' && nextHost !== '0.0.0.0') return { status: 400, body: { error: 'Host must be 127.0.0.1 (localhost) or 0.0.0.0 (LAN).' } };
+			if (!setHost) return { status: 501, body: { error: 'Changing gateway host is not supported in this runtime. Use /enderwire host local|lan in Minecraft.' } };
+			try {
+				await setHost(nextHost);
+				liveHost = nextHost;
+				return { status: 200, body: { ok: true, host: liveHost, port: livePort } };
+			} catch (error) {
+				return { status: error.status || 500, body: { error: error.publicMessage || error.message || 'Could not update gateway host.' } };
+			}
+		}
+		if (method === 'set-owner-password') {
+			const nextPassword = typeof body?.password === 'string' ? body.password.trim() : '';
+			if (nextPassword.length < 4 || nextPassword.length > 128) return { status: 400, body: { error: 'Password must be 4-128 characters.' } };
+			if (!setOwnerPassword) return { status: 501, body: { error: 'Changing owner password is not supported in this runtime. Use /enderwire password <pw> in Minecraft.' } };
+			try {
+				await setOwnerPassword(nextPassword);
+				livePassword = nextPassword;
+				for (const id of sessions.keys()) sessions.delete(id);
+				accessLog.record({ role: 'owner', event: 'revoked', ip: context.clientIp || '', userAgent: context.userAgent || '', channel: 'session', detail: 'Owner password changed' });
+				setTimeout(() => server?.closeSockets?.(), 150);
+				return { status: 200, body: { ok: true } };
+			} catch (error) {
+				return { status: error.status || 500, body: { error: error.publicMessage || error.message || 'Could not update owner password.' } };
+			}
 		}
 		if (method === 'disconnect-guest') {
 			const id = typeof body?.id === 'string' ? body.id : '';
@@ -828,9 +860,53 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		throw lastError || new Error('Bridge password is unavailable.');
 	}
 	const password = await bridgePassword();
+	async function persistConfigPatch(patch) {
+		const latest = JSON.parse(await readFile(configPath, 'utf8'));
+		Object.assign(latest, patch);
+		const { writeFile, rename } = await import('node:fs/promises');
+		const tempPath = `${configPath}.tmp`;
+		await writeFile(tempPath, JSON.stringify(latest, null, '\t') + '\n', 'utf8');
+		try { await rename(tempPath, configPath); }
+		catch { await writeFile(configPath, JSON.stringify(latest, null, '\t') + '\n', 'utf8'); }
+	}
 	const server = createGateway({
 		password,
 		getPassword: bridgePassword,
+		host: config.host,
+		port: config.port,
+		async setHost(nextHost) {
+			try {
+				const res = await fetch(`http://127.0.0.1:${bridgeConfig.port}/gateway-config`, {
+					method: 'POST',
+					headers: { Authorization: `Bearer ${bridgeConfig.token}`, 'Content-Type': 'application/json' },
+					body: JSON.stringify({ host: nextHost }),
+					signal: AbortSignal.timeout(4000)
+				});
+				if (res.ok) return;
+			} catch { }
+			await persistConfigPatch({ host: nextHost });
+			setTimeout(() => {
+				try {
+					server.closeSockets();
+					server.close(() => {
+						try { server.listen(config.port, nextHost); } catch { }
+					});
+					server.closeAllConnections();
+				} catch { }
+			}, 150);
+		},
+		async setOwnerPassword(nextPassword) {
+			try {
+				const res = await fetch(`http://127.0.0.1:${bridgeConfig.port}/gateway-config`, {
+					method: 'POST',
+					headers: { Authorization: `Bearer ${bridgeConfig.token}`, 'Content-Type': 'application/json' },
+					body: JSON.stringify({ password: nextPassword }),
+					signal: AbortSignal.timeout(4000)
+				});
+				if (res.ok) return;
+			} catch { }
+			await persistConfigPatch({ password: nextPassword });
+		},
 		guestEnabled: config.guestEnabled,
 		guestPassword: config.guestPassword,
 		sessionPath: resolve(userDataDir, 'sessions.json'),

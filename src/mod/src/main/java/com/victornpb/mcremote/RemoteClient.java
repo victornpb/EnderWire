@@ -689,6 +689,16 @@ public final class RemoteClient implements ClientModInitializer {
 				if (password.isBlank()) { reply(exchange, 503, failure("Gateway password is unavailable")); return; }
 				var response = new JsonObject(); response.addProperty("password", password); reply(exchange, 200, response); return;
 			}
+			if (path.equals("/gateway-config") && method.equals("POST")) {
+				if (gateway == null) { reply(exchange, 503, failure("Gateway runtime is unavailable")); return; }
+				byte[] bytes = exchange.getRequestBody().readNBytes(1025);
+				if (bytes.length > 1024) throw new IllegalArgumentException("Payload is too large");
+				JsonObject body = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+				String nextHost = body.has("host") && body.get("host").isJsonPrimitive() ? body.get("host").getAsString() : null;
+				String nextPassword = body.has("password") && body.get("password").isJsonPrimitive() ? body.get("password").getAsString().trim() : null;
+				gateway.updateGatewayConfig(nextHost, nextPassword);
+				var response = new JsonObject(); response.addProperty("ok", true); reply(exchange, 200, response); return;
+			}
 			if (path.equals("/message") && method.equals("POST")) {
 				byte[] bytes = exchange.getRequestBody().readNBytes(257);
 				if (bytes.length > 256) throw new IllegalArgumentException("Message is too long");

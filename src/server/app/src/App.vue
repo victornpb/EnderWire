@@ -482,11 +482,12 @@
 								</div>
 								<SellTimingSettings v-if="!ui.guest" :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
 							</div>
-							<div v-else-if="activeSettingsSection === 'guests' && !ui.guest" class="cp-group">
-								<GuestAccessPanel section="guests" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.settingsHistorySearch" :saving="ui.settingsSaving" :lookup-ip="lookupIp" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.settingsHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
+							<div v-else-if="activeSettingsSection === 'connections' && !ui.guest" class="cp-group">
+								<GuestAccessPanel section="connections" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.settingsHistorySearch" :saving="ui.settingsSaving" :lookup-ip="lookupIp" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.settingsHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
 							</div>
 							<div v-else-if="activeSettingsSection === 'security' && !ui.guest" class="cp-group">
-								<GuestAccessPanel section="security" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.settingsHistorySearch" :saving="ui.settingsSaving" :lookup-ip="lookupIp" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.settingsHistorySearch = $event" @filter-history-ip="filterHistoryIp" />
+								<SecurityAccessPanel :settings="ui.globalSettings" :network="ui.network" :saving="ui.settingsSaving" :saving-host="ui.savingHost" :saving-password="ui.savingPassword" @update-settings="saveGlobalSettings" @change-host="changeGatewayHost" @change-password="changeOwnerPassword" @open-remote="openSettings('remote')" />
+								<GuestAccessPanel section="security" :settings="ui.globalSettings" :access="ui.access" :ip-guard="ui.ipGuard" :your-ip="ui.yourIp" :your-conn-id="ui.yourConnId" :history-search="ui.settingsHistorySearch" :saving="ui.settingsSaving" :lookup-ip="lookupIp" @update="saveGlobalSettings" @disconnect-guest="disconnectGuest" @disconnect-all-guests="disconnectAllGuests" @block-ip="blockIp" @unblock-ip="unblockIp" @load-more="loadOlderAccess" @update:history-search="ui.settingsHistorySearch = $event" @filter-history-ip="filterHistoryIp" @open-connections="openSettings('connections')" />
 							</div>
 							<div v-else-if="activeSettingsSection === 'remote' && !ui.guest" class="cp-group">
 								<RemoteAccessPanel :settings="ui.globalSettings" :p2p="ui.p2p" :saving="ui.settingsSaving" @update="saveGlobalSettings" @rotate="rotateP2pRoom" />
@@ -613,6 +614,7 @@ import SellView from './components/SellView.vue';
 import SellTimingSettings from './components/SellTimingSettings.vue';
 import GuestAccessPanel from './components/GuestAccessPanel.vue';
 import RemoteAccessPanel from './components/RemoteAccessPanel.vue';
+import SecurityAccessPanel from './components/SecurityAccessPanel.vue';
 import { DEFAULT_P2P_WEB_URL, normalizeP2pRoomCode } from '../../shared/p2p.js';
 import { marketPeriods, marketPeriodBounds } from '../../shared/market-period.js';
 import { defaultSellTiming, restoreSellTiming } from '../../shared/sell-timing.js';
@@ -671,7 +673,7 @@ function extractInitialP2pRoom() {
 	} catch { return ''; }
 }
 const initialP2pRoom = extractInitialP2pRoom();
-const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, p2pEditingRoom: !initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, p2pEditingRoom: !initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, network: { host: '0.0.0.0', port: 3000, canChangeHost: false, canChangePassword: false }, savingHost: false, savingPassword: false, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -933,6 +935,42 @@ async function rotateP2pRoom() {
 		ui.notice = 'Generated a new P2P room code.';
 	} catch (error) {
 		ui.error = error.message;
+	}
+}
+async function loadNetworkConfig() {
+	if (ui.guest || !ui.remote) return;
+	try {
+		const cfg = await ui.remote.networkConfig();
+		if (cfg && typeof cfg === 'object') Object.assign(ui.network, cfg);
+	} catch { }
+}
+async function changeGatewayHost(nextHost) {
+	if (ui.guest || !ui.remote || ui.savingHost) return;
+	ui.savingHost = true;
+	ui.error = '';
+	try {
+		const result = await ui.remote.saveNetworkConfig({ host: nextHost });
+		if (result?.host) ui.network.host = result.host;
+		ui.notice = nextHost === '127.0.0.1'
+			? 'Switched gateway to Localhost only. Restarting gateway...'
+			: 'Switched gateway to LAN access. Restarting gateway...';
+	} catch (error) {
+		ui.error = error.message;
+	} finally {
+		ui.savingHost = false;
+	}
+}
+async function changeOwnerPassword(nextPassword) {
+	if (ui.guest || !ui.remote || ui.savingPassword) return;
+	ui.savingPassword = true;
+	ui.error = '';
+	try {
+		await ui.remote.setOwnerPassword(nextPassword);
+		ui.notice = 'Owner password updated. Signing out active sessions...';
+	} catch (error) {
+		ui.error = error.message;
+	} finally {
+		ui.savingPassword = false;
 	}
 }
 async function lookupIp(ip) {
@@ -1532,7 +1570,7 @@ function restoreTab() {
 		changeTab('donutsmp', { donutTab: 'buy', automatic: true });
 		return;
 	}
-	if (route?.tab === 'settings' && (route.settingsSection === 'remote' || route.settingsSection === 'guests' || route.settingsSection === 'security') && ui.guest) {
+	if (route?.tab === 'settings' && (route.settingsSection === 'remote' || route.settingsSection === 'connections' || route.settingsSection === 'security') && ui.guest) {
 		changeTab('settings', { settingsSection: 'general', automatic: true });
 		return;
 	}
@@ -1552,7 +1590,7 @@ function changeTab(tab, { donutTab = ui.donutTab, settingsSection = ui.settingsS
 	if (tab === 'donutsmp' && donutTab === 'sell' && !autoSellAvailable.value) donutTab = 'buy';
 	if (tab === 'settings') {
 		if (!settingsSections.has(settingsSection)) settingsSection = 'general';
-		if ((settingsSection === 'remote' || settingsSection === 'guests' || settingsSection === 'security') && ui.guest) settingsSection = 'general';
+		if ((settingsSection === 'remote' || settingsSection === 'connections' || settingsSection === 'security') && ui.guest) settingsSection = 'general';
 	}
 	if (tab === 'chat' && ui.tab !== 'chat') ui.lastView = ui.tab;
 	if (tab === 'live' && ui.tab !== 'live') {
@@ -1903,6 +1941,7 @@ async function connect(restore = false) {
 		}
 		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onIpGuard: applyIpGuard, onAccess: applyAccess, onSettings: applySettings, onJournal: applyJournal, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onP2p: applyP2p, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
 		ui.remote = markRaw(remote);
+		if (!ui.guest) void loadNetworkConfig();
 		if (legacySellDraft && !ui.sell.directives?.length && ui.sell.version === 0) {
 			try {
 				applySell(await remote.configureSell(legacySellDraft));
@@ -1926,17 +1965,17 @@ const settingsNavItems = computed(() => {
 		{ id: 'automation', label: 'Automation', subtitle: 'Auto Sell & delays', icon: 'hourglass' }
 	];
 	if (!ui.guest) {
-		const guestCount = (ui.access.active || []).filter(item => item.role === 'guest').length;
+		const activeCount = (ui.access.active || []).length;
 		const blockedCount = (ui.ipGuard.blocked || []).length;
 		items.push(
 			{ id: 'remote', label: 'Remote P2P', subtitle: 'Internet access', icon: 'globe', badge: ui.globalSettings.p2pEnabled ? 'On' : '', badgeClass: 'is-online' },
-			{ id: 'guests', label: 'Guests', subtitle: 'Access & viewers', icon: 'users', badge: guestCount ? String(guestCount) : '', badgeClass: 'is-online' },
-			{ id: 'security', label: 'Security', subtitle: 'Clients & IP guard', icon: 'lock', badge: blockedCount ? String(blockedCount) : '', badgeClass: 'is-error' }
+			{ id: 'connections', label: 'Connections', subtitle: 'Active & history', icon: 'users', badge: activeCount ? String(activeCount) : '', badgeClass: 'is-online' },
+			{ id: 'security', label: 'Security', subtitle: 'Access, passwords & IPs', icon: 'lock', badge: blockedCount ? String(blockedCount) : '', badgeClass: 'is-error' }
 		);
 	}
 	return items;
 });
-const settingsSections = new Set(['general', 'automation', 'remote', 'guests', 'security']);
+const settingsSections = new Set(['general', 'automation', 'remote', 'connections', 'security']);
 const activeSettingsSection = computed(() => settingsNavItems.value.some(item => item.id === ui.settingsSection) ? ui.settingsSection : 'general');
 function openSettings(section = 'general') {
 	changeTab('settings', { settingsSection: section });
@@ -1948,7 +1987,7 @@ function openSettingsFromMenu(section = 'general') {
 }
 function filterHistoryIp(ip) {
 	ui.settingsHistorySearch = ip || '';
-	openSettings('security');
+	openSettings('connections');
 	void nextTick(() => {
 		document.getElementById('cp-connection-history')?.scrollIntoView({ block: 'nearest' });
 	});
@@ -1960,7 +1999,7 @@ function closePopover(id) {
 function openConnections() {
 	closePopover('more-menu');
 	closePopover('app-menu');
-	openSettings('security');
+	openSettings('connections');
 }
 function openConnectionToast() {
 	ui.accessToasts = [];
@@ -1973,7 +2012,10 @@ function openConnectionToast() {
 async function openGuests() {
 	closePopover('more-menu');
 	closePopover('app-menu');
-	openSettings('guests');
+	openSettings('security');
+	void nextTick(() => {
+		document.getElementById('cp-guest-access')?.scrollIntoView({ block: 'nearest' });
+	});
 }
 async function disconnectGuest(id) {
 	try {

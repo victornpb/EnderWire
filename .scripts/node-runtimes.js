@@ -50,7 +50,11 @@ export async function prepareNodeRuntimes(destination, platformIds = downloads.m
 		mkdirSync(temporary, { recursive: true });
 		const distribution = `node-${version}-${item.id}`;
 		const binaryPath = item.binary === 'node.exe' ? `${distribution}/node.exe` : `${distribution}/bin/node`;
-		const extract = spawnSync('tar', ['-xf', archive, '-C', temporary, binaryPath, `${distribution}/LICENSE`], { stdio: 'inherit' });
+		const licensePath = `${distribution}/LICENSE`;
+		const isZip = item.file.endsWith('.zip');
+		const extract = isZip && process.platform !== 'win32'
+			? spawnSync('jar', ['--extract', '--file', archive, binaryPath, licensePath], { cwd: temporary, stdio: 'inherit' })
+			: spawnSync('tar', ['-xf', archive, '-C', temporary, binaryPath, licensePath], { stdio: 'inherit' });
 		if (extract.status !== 0) throw new Error(`Could not extract Node.js runtime ${item.id}.`);
 		const binary = join(temporary, binaryPath);
 		if (!existsSync(binary)) throw new Error(`Node.js runtime binary not found for ${item.id}.`);

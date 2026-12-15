@@ -2768,7 +2768,7 @@ img { image-rendering: pixelated; }
 	inset: 46px var(--gap-sm) auto auto;
 	margin: 0;
 	padding: 0;
-	width: min(248px, calc(100vw - 2 * var(--gap-sm)));
+	width: min(264px, calc(100vw - 2 * var(--gap-sm)));
 	border: 1px solid var(--line);
 	border-radius: var(--radius-sm);
 	background: #151515;
@@ -2826,7 +2826,7 @@ img { image-rendering: pixelated; }
 .menu-item.danger-item :deep(svg) { color: var(--error); }
 .menu-item.danger-item:hover:not(:disabled) { color: #ffd9d9; background: color-mix(in srgb, var(--danger) 25%, transparent); }
 .menu-item.danger-item:hover:not(:disabled) :deep(svg) { color: #ffd9d9; }
-.menu-footer { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; font-size: 10px; letter-spacing: .01em; color: color-mix(in srgb, var(--muted) 78%, transparent); background: color-mix(in srgb, var(--input) 40%, transparent); }
+.menu-footer { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; font-size: 10px; letter-spacing: .01em; white-space: nowrap; color: color-mix(in srgb, var(--muted) 78%, transparent); background: color-mix(in srgb, var(--input) 40%, transparent); }
 .menu-footer-sep { opacity: .45; }
 .settings-panel {
 	display: flex;

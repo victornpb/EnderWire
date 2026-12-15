@@ -124,6 +124,7 @@ The app serves HTTP. Do not forward its port directly to the internet; use a pri
 - [Development guide](docs/development.md): development setup, project layout, architecture, testing, and releases.
 - [Native bridge contract](docs/bridge.md): internal mod and gateway contract.
 - [Gateway protocol](docs/protocol.md): HTTP and WebSocket protocol reference.
+- [Remote P2P architecture](docs/p2p.md): room codes, WebTorrent tracker signaling, and WebRTC DataChannels.
 - [Release checklist](docs/release-checklist.md): distribution preparation.
 
 License: UNLICENSED. Author: Victor, https://github.com/victornpb.

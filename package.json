@@ -1,9 +1,9 @@
 {
 	"name": "enderwire",
-	"version": "0.0.100",
-	"description": "Remotely view and control your Minecraft client from a browser on your network.",
+	"version": "0.0.101",
+	"description": "Remotely view and control your Minecraft client from a browser.",
 	"prodName": "EnderWire",
-	"prodTagline": "Remotely view and control your Minecraft client from a browser on your network.",
+	"prodTagline": "Remotely view and control your Minecraft client from a browser.",
 	"private": true,
 	"license": "UNLICENSED",
 	"author": "Victor (https://github.com/victornpb)",

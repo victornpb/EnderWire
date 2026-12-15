@@ -67,13 +67,16 @@
 				</button>
 				<div class="login-session-meta">
 					<span class="login-session-badge" :class="{ 'has-tip': ui.guest }" :tabindex="ui.guest ? 0 : undefined" :aria-describedby="ui.guest ? 'login-guest-tip' : undefined">
-						<span class="login-session-dot" :class="{ 'is-guest': ui.guest }" aria-hidden="true"></span>
-						<span class="login-session-label">{{ ui.guest ? 'Read-only session' : ui.p2pMode ? 'Direct WebRTC P2P' : 'Local network gateway' }}</span>
+						<span class="login-session-dot" :class="{ 'is-guest': ui.guest, 'is-p2p': ui.p2pMode && !ui.guest }" aria-hidden="true"></span>
+						<span class="login-session-label">{{ ui.p2pMode ? 'Remote P2P' : 'Local gateway' }}<template v-if="ui.guest"> &middot; Read-only</template></span>
 						<span v-if="ui.guest" id="login-guest-tip" class="login-session-tip" role="tooltip">Read-only view of inventory, chat, and market. Controls are disabled.</span>
 					</span>
-					<button v-if="!ui.staticHost" type="button" class="login-mode-link" @click="setP2pMode(!ui.p2pMode)">
-						{{ ui.p2pMode ? 'Use local network' : 'Connect via P2P' }}
-					</button>
+					<template v-if="!ui.staticHost">
+						<span class="login-meta-sep" aria-hidden="true">&middot;</span>
+						<button type="button" class="login-mode-link" @click="setP2pMode(!ui.p2pMode)">
+							{{ ui.p2pMode ? 'Switch to Local' : 'Switch to P2P' }}
+						</button>
+					</template>
 				</div>
 			</form>
 			<footer class="login-footer">
@@ -4130,6 +4133,10 @@ img { image-rendering: pixelated; }
 	color: var(--white);
 	border-color: #666;
 	background: #ffffff0a;
+}
+.login-meta-sep {
+	color: color-mix(in srgb, var(--muted) 55%, transparent);
+	font-size: 11px;
 }
 .login-mode-link {
 	padding: 0;

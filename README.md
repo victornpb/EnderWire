@@ -1,6 +1,6 @@
 # EnderWire
 
-Remotely view and control your Minecraft client from a browser on your network.
+Remotely view and control your Minecraft client from a browser.
 
 EnderWire lets you see your live game, read chat and player state, and control movement and inventory from a browser.
 

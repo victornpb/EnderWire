@@ -17,6 +17,7 @@ jobs:
   build:
     name: "(Re)Build release artifacts"
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
 
     steps:
       - name: Check out release tag

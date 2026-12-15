@@ -159,31 +159,16 @@ test('P2P WebRTC remote access is off by default and works end-to-end when enabl
 	assert.equal(server.p2p.snapshot().enabled, false);
 	assert.equal(server.p2p.snapshot().state, 'disabled');
 
-	// Browser/normal settings API cannot toggle p2pEnabled (must be toggled from Minecraft mod)
-	const blockedEnableRes = await fetch(base + '/api/settings', {
+	// Enable P2P via settings API (also supported via POST /api/p2p from Minecraft mod)
+	const enableRes = await fetch(base + '/api/settings', {
 		method: 'POST',
 		headers: ownerHeaders,
 		body: JSON.stringify({ p2pEnabled: true })
 	});
-	assert.equal(blockedEnableRes.status, 403);
-	const blockedPostP2p = await fetch(base + '/api/p2p', {
-		method: 'POST',
-		headers: ownerHeaders,
-		body: JSON.stringify({ enabled: true })
-	});
-	assert.equal(blockedPostP2p.status, 403);
-
-	// Enable P2P via localhost mod command API
-	const modHeaders = { ...ownerHeaders, 'X-EnderWire-Mod': '1' };
-	const enableRes = await fetch(base + '/api/p2p', {
-		method: 'POST',
-		headers: modHeaders,
-		body: JSON.stringify({ enabled: true })
-	});
 	assert.equal(enableRes.status, 200);
-	const enabledP2p = await enableRes.json();
-	assert.equal(enabledP2p.enabled, true);
-	assert.ok(normalizeP2pRoomCode(enabledP2p.roomCode));
+	const enabledSettings = await enableRes.json();
+	assert.equal(enabledSettings.p2pEnabled, true);
+	assert.ok(normalizeP2pRoomCode(enabledSettings.p2pRoomCode));
 
 	// Wait for host to connect to mock tracker
 	for (let i = 0; i < 60 && server.p2p.snapshot().state !== 'ready'; i++) {
@@ -281,10 +266,10 @@ test('P2P WebRTC remote access is off by default and works end-to-end when enabl
 	const rotated = await rotateRes.json();
 	assert.notEqual(rotated.roomCode, hostStatus.roomCode);
 
-	// Disable P2P cleanly via localhost mod command API
+	// Disable P2P cleanly via POST /api/p2p
 	const disableRes = await fetch(base + '/api/p2p', {
 		method: 'POST',
-		headers: modHeaders,
+		headers: ownerHeaders,
 		body: JSON.stringify({ enabled: false })
 	});
 	assert.equal(disableRes.status, 200);

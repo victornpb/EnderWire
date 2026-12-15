@@ -4241,6 +4241,8 @@ img { image-rendering: pixelated; }
 	display: flex;
 	align-items: center;
 	justify-content: center;
+	gap: 10px;
+	flex-wrap: wrap;
 	margin-top: -2px;
 	padding-top: 12px;
 	border-top: 1px solid color-mix(in srgb, var(--line) 45%, transparent);

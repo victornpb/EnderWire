@@ -32,7 +32,10 @@
 				<div v-else-if="ui.p2pMode" class="login-field">
 					<div class="login-label-row">
 						<label for="p2p-room">Room code</label>
-						<span class="login-optional">From Minecraft or Settings</span>
+						<span class="login-help-tip" tabindex="0" role="button" aria-label="Where to find your room code" aria-describedby="p2p-room-tip">
+							<span class="login-help-mark" aria-hidden="true">?</span>
+							<span id="p2p-room-tip" class="login-help-bubble" role="tooltip">Run <code>/enderwire p2p enable</code> in Minecraft chat, or open Settings &rarr; Remote P2P on your local gateway to get your room code.</span>
+						</span>
 					</div>
 					<div class="login-input-wrap">
 						<UiIcon name="globe" class="login-input-icon" />
@@ -43,7 +46,7 @@
 					<div class="login-label-row">
 						<label for="password">Password</label>
 						<span v-if="ui.guest && !ui.p2pMode" class="login-optional">Required</span>
-						<span v-else-if="ui.guest && ui.p2pMode" class="login-optional">If set</span>
+						<span v-else-if="ui.guest && ui.p2pMode" class="login-optional">Optional</span>
 					</div>
 					<div class="login-input-wrap">
 						<UiIcon name="lock" class="login-input-icon" />
@@ -4145,6 +4148,61 @@ img { image-rendering: pixelated; }
 .login-optional {
 	font-size: 11px;
 	color: var(--muted);
+}
+.login-help-tip {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: help;
+}
+.login-help-mark {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+	background: #141414;
+	color: var(--muted);
+	font-size: 10.5px;
+	font-weight: 600;
+	line-height: 1;
+}
+.login-help-tip:hover .login-help-mark,
+.login-help-tip:focus-visible .login-help-mark {
+	color: var(--accent);
+	border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.login-help-bubble {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + 7px);
+	z-index: 20;
+	width: 240px;
+	padding: 8px 10px;
+	border-radius: 5px;
+	background: #141414;
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+	box-shadow: 0 6px 20px #00000070;
+	color: var(--text);
+	font-size: 11px;
+	line-height: 1.45;
+	pointer-events: none;
+	opacity: 0;
+	transform: translateY(3px);
+	transition: opacity .12s ease, transform .12s ease;
+}
+.login-help-bubble code {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 10.5px;
+	color: var(--accent);
+}
+.login-help-tip:hover .login-help-bubble,
+.login-help-tip:focus-visible .login-help-bubble {
+	opacity: 1;
+	transform: translateY(0);
 }
 .login-input-wrap {
 	display: flex;

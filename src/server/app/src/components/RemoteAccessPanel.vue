@@ -63,19 +63,20 @@
 										<UiIcon v-else name="copy" />
 									</button>
 								</div>
-								<div v-if="confirmRotate" class="p2p-confirm-group">
-									<button type="button" class="p2p-btn" :disabled="rotating" @click="confirmRotate = false">Cancel</button>
-									<button type="button" class="p2p-btn p2p-btn-danger" :disabled="saving || rotating" @click="confirmRotateCode">
-										<UiIcon name="refresh" />
-										<span>{{ rotating ? 'Rotating...' : 'Confirm' }}</span>
-									</button>
-								</div>
-								<button v-else type="button" class="p2p-btn" :disabled="saving || rotating" title="Generate a new room code" @click="confirmRotate = true">
+								<button type="button" class="p2p-btn" :disabled="saving || rotating || confirmRotate" title="Generate a new room code" @click="confirmRotate = true">
 									<UiIcon name="refresh" />
 									<span>Regenerate</span>
 								</button>
 							</div>
-							<span v-if="confirmRotate" class="p2p-confirm-hint">Regenerating creates a new room code and disconnects active P2P peers.</span>
+							<div v-if="confirmRotate" class="p2p-confirm-bar" role="alert">
+								<span class="p2p-confirm-hint">Disconnects active P2P peers and invalidates the old link.</span>
+								<div class="p2p-confirm-group">
+									<button type="button" class="p2p-btn p2p-btn-sm" :disabled="rotating" @click="confirmRotate = false">Cancel</button>
+									<button type="button" class="p2p-btn p2p-btn-sm p2p-btn-danger" :disabled="saving || rotating" @click="confirmRotateCode">
+										<span>{{ rotating ? 'Rotating...' : 'Confirm' }}</span>
+									</button>
+								</div>
+							</div>
 						</div>
 					</div>
 				</div>
@@ -420,6 +421,18 @@ async function copyText(value, kind) {
 	gap: 8px;
 	flex-wrap: wrap;
 }
+.p2p-confirm-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+	margin-top: 2px;
+	padding: 8px 10px;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--danger) 12%, #181212);
+	border: 1px solid color-mix(in srgb, var(--danger) 38%, transparent);
+}
 .p2p-confirm-group {
 	display: inline-flex;
 	align-items: center;
@@ -429,6 +442,12 @@ async function copyText(value, kind) {
 .p2p-confirm-hint {
 	font-size: 11px;
 	color: var(--error);
+	line-height: 1.35;
+}
+.p2p-btn-sm {
+	min-height: 26px;
+	padding: 3px 9px;
+	font-size: 11.5px;
 }
 .p2p-input-wrap {
 	position: relative;

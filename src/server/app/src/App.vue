@@ -71,6 +71,15 @@
 						<UiIcon name="arrow" />
 					</template>
 				</button>
+				<details v-if="loginDetails.steps.length" class="login-details" :open="loginDetails.open" @toggle="loginDetails.open = $event.target.open">
+					<summary>Connection details</summary>
+					<ol class="login-steps" aria-label="Connection progress">
+						<li v-for="(step, index) in loginDetails.steps" :key="index">
+							<time>{{ step.elapsed }}s</time>
+							<span>{{ step.message }}</span>
+						</li>
+					</ol>
+				</details>
 				<div class="login-session-meta" :class="{ 'has-toggle': !ui.staticHost }">
 					<span class="login-session-badge">
 						<span class="login-session-dot" :class="{ 'is-p2p': ui.p2pMode }" aria-hidden="true"></span>
@@ -1979,12 +1988,25 @@ async function setLoginRole(guest) {
 		ui.showPassword = false;
 	}
 }
+const loginDetails = reactive({ open: false, steps: [] });
+
 async function connect(restore = false) {
+	if (ui.connecting) return;
+	const started = performance.now();
+	let recording = true;
+	loginDetails.steps = [];
+	function onLoginStep(message) {
+		if (!recording) return;
+		const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+		loginDetails.steps.push({ elapsed, message });
+		if (loginDetails.steps.length > 80) loginDetails.steps.shift();
+	}
 	ui.connecting = true;
 	ui.loginError = '';
 	try {
 		let remote;
 		if (ui.p2pMode) {
+			onLoginStep('Checking the P2P room code.');
 			const code = normalizeP2pRoomCode(ui.p2pRoomInput);
 			if (!code) throw new Error('Enter a valid P2P room code (e.g. ew-xxxx-xxxx-xxxx).');
 			ui.p2pRoomInput = code;
@@ -1992,10 +2014,13 @@ async function connect(restore = false) {
 			remote = createRemote({ password: ui.password, p2p: { roomCode: code, identityPublicKey: code === ui.trustedP2pRoom ? ui.trustedP2pPin : '', role: ui.guest ? 'guest' : 'owner' } });
 		} else {
 			if (!restore) {
+				onLoginStep('Requesting a session from the local gateway.');
 				const response = await fetch('/api/session', { method: 'POST', headers: { 'X-Password': ui.password, 'X-Role': ui.guest ? 'guest' : 'owner' } });
+				onLoginStep('Gateway session response: HTTP ' + response.status + '.');
 				if (!response.ok) throw new Error((await response.json()).error);
 			}
 			if (restore) {
+				onLoginStep('Restoring the saved gateway session.');
 				const session = await (await fetch('/api/session')).json();
 				applyGuestAccess(session);
 				ui.guest = session.role === 'guest';
@@ -2003,7 +2028,7 @@ async function connect(restore = false) {
 			if (ui.guest) { ui.tab = 'inventory'; ui.mode = 'inspect'; }
 			remote = createRemote({});
 		}
-		await remote.connect({ onState(state) { if (!ui.desktopBusy) applyState(state); }, onIpGuard: applyIpGuard, onAccess: applyAccess, onSettings: applySettings, onJournal: applyJournal, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onP2p: applyP2p, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
+		await remote.connect({ onLoginStep, onState(state) { if (!ui.desktopBusy) applyState(state); }, onIpGuard: applyIpGuard, onAccess: applyAccess, onSettings: applySettings, onJournal: applyJournal, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onP2p: applyP2p, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
 		ui.remote = markRaw(remote);
 		if (!ui.guest) void loadNetworkConfig();
 		if (legacySellDraft && !ui.sell.directives?.length && ui.sell.version === 0) {
@@ -2020,8 +2045,14 @@ async function connect(restore = false) {
 		ui.showPassword = false;
 		ui.offline = false;
 		restoreTab();
-	} catch (error) { ui.loginError = error.message; }
-	finally { ui.connecting = false; }
+	} catch (error) {
+		onLoginStep('Sign-in failed. See the error above.');
+		loginDetails.open = true;
+		ui.loginError = error.message;
+	} finally {
+		recording = false;
+		ui.connecting = false;
+	}
 }
 const settingsNavItems = computed(() => {
 	const items = [
@@ -2657,6 +2688,31 @@ img { image-rendering: pixelated; }
 </style>
 
 <style scoped>
+.login-details {
+	color: var(--muted);
+	font-size: 0.875rem;
+}
+.login-details summary {
+	cursor: pointer;
+}
+.login-steps {
+	display: grid;
+	gap: 0.4em;
+	margin: 0.5em 0 0;
+	padding: 0;
+	max-block-size: 12em;
+	overflow-y: auto;
+	list-style: none;
+}
+.login-steps li {
+	display: grid;
+	grid-template-columns: 5ch 1fr;
+	gap: 0.75em;
+}
+.login-steps time {
+	font-variant-numeric: tabular-nums;
+}
+
 .app-shell { height: var(--app-height, 100dvh); display: grid; grid-template-areas: 'body' 'hud' 'chat'; grid-template-rows: minmax(0, 1fr) auto clamp(var(--dock-min-height), var(--chat-bottom), 60dvh); padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
 .app-shell.landscape-control { position: sticky; top: 0; }
 .app-shell.chat-collapsed { grid-template-rows: minmax(0, 1fr) auto 0; }

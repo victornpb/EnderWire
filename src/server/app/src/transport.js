@@ -3,7 +3,7 @@ import { BRIDGE_OFFLINE_MESSAGE } from '../../shared/bridge.js';
 import { createRequestId } from './request-id.js';
 import { decodeFrame } from './frame.js';
 
-export function createLiveTransport({ baseUrl, password, onState, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onP2p = () => {}, onStatus = () => {}, WebSocketImpl = globalThis.WebSocket }) {
+export function createLiveTransport({ baseUrl, password, onState, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onP2p = () => {}, onStatus = () => {}, onLoginStep = () => {}, WebSocketImpl = globalThis.WebSocket }) {
 	const endpoint = new URL(baseUrl || globalThis.location.origin);
 	endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
 	endpoint.pathname = '/api/control'; endpoint.search = ''; endpoint.hash = '';
@@ -18,7 +18,10 @@ export function createLiveTransport({ baseUrl, password, onState, onIpGuard = ()
 	let resolveReady;
 	let rejectReady;
 	const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
-	const deadline = setTimeout(() => { rejectReady(new Error(BRIDGE_OFFLINE_MESSAGE)); }, 6000);
+	const deadline = setTimeout(() => {
+		onLoginStep('Timed out waiting for the local gateway to finish sign-in.');
+		rejectReady(new Error(BRIDGE_OFFLINE_MESSAGE));
+	}, 6000);
 	function connect() {
 		if (closed) return;
 		const snapshots = new Map();
@@ -38,13 +41,17 @@ export function createLiveTransport({ baseUrl, password, onState, onIpGuard = ()
 			snapshots.set(type, value);
 			return value;
 		}
+		onLoginStep('Opening the local gateway WebSocket.');
 		socket = new WebSocketImpl(endpoint);
-		socket.addEventListener('open', () => socket.send(JSON.stringify({ type: 'auth', password })));
+		socket.addEventListener('open', () => {
+			onLoginStep('WebSocket open. Waiting for gateway authentication.');
+			socket.send(JSON.stringify({ type: 'auth', password }));
+		});
 		socket.addEventListener('message', event => {
 			let message;
 			try { message = JSON.parse(event.data); }
 			catch { socket.close(4400, 'Invalid response'); return; }
-			if (message.type === 'ready') { authenticated = true; return; }
+			if (message.type === 'ready') { authenticated = true; onLoginStep('Authenticated. Waiting for initial game state.'); return; }
 			if (message.type === 'ip-guard') { onIpGuard(apply('ip-guard', message)); return; }
 			if (message.type === 'access') { onAccess(apply('access', message)); return; }
 			if (message.type === 'settings') { onSettings(apply('settings', message)); return; }
@@ -54,6 +61,7 @@ export function createLiveTransport({ baseUrl, password, onState, onIpGuard = ()
 			if (message.type === 'sell') { onSell(apply('sell', message)); return; }
 			if (message.type === 'p2p') { onP2p(apply('p2p', message)); return; }
 			if (message.type === 'error' || message.type === 'offline') {
+			onLoginStep('The gateway reported a sign-in or game connection error.');
 				online = false;
 				onStatus(false, message.error); rejectReady(new Error(message.error)); return;
 			}
@@ -77,13 +85,14 @@ export function createLiveTransport({ baseUrl, password, onState, onIpGuard = ()
 				else entry.resolve(message.body);
 			}
 		});
-		socket.addEventListener('error', () => {});
+		socket.addEventListener('error', () => onLoginStep('The local WebSocket reported a connection error.'));
 		socket.addEventListener('close', event => {
 			authenticated = false;
 			online = false;
 			for (const entry of pending.values()) { entry.cleanup(); entry.reject(new Error('Connection lost; action outcome may be unknown. Review state before continuing.')); }
 			pending.clear();
 			if (closed) return;
+			onLoginStep('Local WebSocket closed (code ' + event.code + ').');
 			onStatus(false, 'Gateway connection lost — reconnecting... Possible causes: Minecraft closed or crashed, or the gateway stopped. Restart Minecraft or run /enderwire start in chat.');
 			if (event.code === 4401 || event.code === 4403) { closed = true; clearTimeout(deadline); rejectReady(new Error(event.code === 4403 ? 'Access from this IP address is blocked.' : 'Password is invalid')); return; }
 			retry = setTimeout(connect, 1000);

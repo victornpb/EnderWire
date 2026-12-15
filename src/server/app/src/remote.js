@@ -31,10 +31,10 @@ export function createRemote({ baseUrl = '', password, p2p = null, fetchImpl = g
 	}
 	const remote = {
 		isP2p: Boolean(p2p),
-		async connect({ onState = () => {}, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onP2p = () => {}, onStatus = () => {} } = {}) {
+		async connect({ onState = () => {}, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onP2p = () => {}, onStatus = () => {}, onLoginStep = () => {} } = {}) {
 			live?.close();
 			const callbacks = {
-				onIpGuard, onAccess, onSettings, onJournal, onSell, onOrders, onMarket, onP2p,
+				onIpGuard, onAccess, onSettings, onJournal, onSell, onOrders, onMarket, onP2p, onLoginStep,
 				onState(state) { onState(state); for (const listener of subscribers) listener(state); },
 				onStatus(online, error) { onStatus(online, error); if (!online) for (const listener of subscribers) listener(null); }
 			};

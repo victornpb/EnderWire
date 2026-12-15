@@ -46,6 +46,7 @@ export function createP2pTransport({
 	onMarket = () => {},
 	onP2p = () => {},
 	onStatus = () => {},
+	onLoginStep = () => {},
 	WebSocketImpl = globalThis.WebSocket,
 	RTCPeerConnectionImpl = globalThis.RTCPeerConnection
 }) {
@@ -70,6 +71,7 @@ export function createP2pTransport({
 	let attemptTimer;
 	let disconnectTimer;
 	const deadline = setTimeout(() => {
+		onLoginStep('P2P sign-in reached its time limit.');
 		rejectReady(new Error(identityPublicKey
 			? 'Could not verify the gateway identity from this trusted invite. Check that the correct gateway is running and that identity verification is enabled.'
 			: 'Could not reach host over P2P. Make sure Minecraft is running, P2P remote access is enabled, and the room code is correct.'));
@@ -121,6 +123,7 @@ export function createP2pTransport({
 			return value;
 		}
 
+		onLoginStep('Preparing encrypted P2P signaling.');
 		let secrets;
 		try {
 			secrets = await deriveRoomSecrets(normalizedRoom);
@@ -144,6 +147,7 @@ export function createP2pTransport({
 				try { currentPc.close(); } catch { }
 			}
 			if (!closed) {
+				onLoginStep('Could not create the WebRTC peer or data channel. Retrying.');
 				onStatus(false, 'P2P setup failed — retrying...');
 				retry = setTimeout(() => { void connect(); }, 1500);
 			}
@@ -181,7 +185,10 @@ export function createP2pTransport({
 			retry = setTimeout(() => { void connect(); }, 1500);
 		}
 
-		attemptTimer = setTimeout(handleDisconnect, CONNECT_TIMEOUT_MS);
+		attemptTimer = setTimeout(() => {
+			onLoginStep('This WebRTC attempt timed out.');
+			handleDisconnect();
+		}, CONNECT_TIMEOUT_MS);
 
 		const decode = createChannelDecoder((payload, isBinary) => {
 			if (isBinary || typeof payload !== 'string') return;
@@ -193,7 +200,7 @@ export function createP2pTransport({
 				closeReason = typeof message.reason === 'string' ? message.reason : '';
 				return;
 			}
-			if (message.type === 'ready') { authenticated = true; return; }
+			if (message.type === 'ready') { authenticated = true; onLoginStep('Authenticated. Waiting for initial game state.'); return; }
 			if (message.type === 'ip-guard') { onIpGuard(apply('ip-guard', message)); return; }
 			if (message.type === 'access') { onAccess(apply('access', message)); return; }
 			if (message.type === 'settings') { onSettings(apply('settings', message)); return; }
@@ -203,6 +210,7 @@ export function createP2pTransport({
 			if (message.type === 'sell') { onSell(apply('sell', message)); return; }
 			if (message.type === 'p2p') { onP2p(apply('p2p', message)); return; }
 			if (message.type === 'error' || message.type === 'offline') {
+				onLoginStep('The gateway reported a sign-in or game connection error.');
 				online = false;
 				if (!closeReason && typeof message.error === 'string') closeReason = message.error;
 				onStatus(false, message.error);
@@ -240,6 +248,7 @@ export function createP2pTransport({
 		dc.onopen = () => {
 			if (closed || pc !== currentPc) return;
 			closeTrackers();
+			onLoginStep('WebRTC data channel open. Waiting for gateway authentication.');
 			const userAgent = typeof globalThis.navigator?.userAgent === 'string' ? globalThis.navigator.userAgent : '';
 			sendEncoded(dc, controlEncode, JSON.stringify({ type: 'auth', password, role, userAgent }), false);
 		};
@@ -265,12 +274,16 @@ export function createP2pTransport({
 			if (closed || pc !== currentPc) return;
 			clearTimeout(disconnectTimer);
 			if (currentPc.connectionState === 'disconnected') disconnectTimer = setTimeout(handleDisconnect, 5000);
-			if (currentPc.connectionState === 'failed' || currentPc.connectionState === 'closed') handleDisconnect();
+			if (currentPc.connectionState === 'failed' || currentPc.connectionState === 'closed') {
+				onLoginStep('WebRTC connection state: ' + currentPc.connectionState + '.');
+				handleDisconnect();
+			}
 		};
 
 		let encryptedOffer;
 		let currentOfferSdp = '';
 		try {
+			onLoginStep('Gathering WebRTC network candidates.');
 			const offer = await currentPc.createOffer();
 			await gatherIceAfter(currentPc, () => currentPc.setLocalDescription(offer));
 			if (closed || pc !== currentPc) return;
@@ -296,14 +309,20 @@ export function createP2pTransport({
 			offers: [{ offer_id: offerId, offer: { type: 'offer', sdp: encryptedOffer } }]
 		});
 
-		for (const url of trackerUrls) {
+		onLoginStep('Contacting signaling trackers.');
+		for (const [index, url] of trackerUrls.entries()) {
 			let ws;
 			try { ws = new WebSocketImpl(url); }
-			catch { continue; }
+			catch { onLoginStep('Tracker ' + (index + 1) + ' could not be opened.'); continue; }
 			trackerSockets.push(ws);
 			const onOpen = () => {
 				if (closed || answerApplied || pc !== currentPc) { try { ws.close(); } catch { } return; }
-				try { ws.send(announcePayload); } catch { }
+				try {
+					ws.send(announcePayload);
+					onLoginStep('Offer sent to tracker ' + (index + 1) + '. Waiting for a gateway answer.');
+				} catch {
+					onLoginStep('Could not send the offer to tracker ' + (index + 1) + '.');
+				}
 			};
 			const onMessage = async event => {
 				if (closed || answerApplied || pc !== currentPc) return;
@@ -320,23 +339,32 @@ export function createP2pTransport({
 					catch { answerSdp = decoded; }
 				}
 				catch { return; }
-				if (identityPublicKey && !(await verifyP2pAnswer(identityPublicKey, signature, secrets.roomCode, offerId, currentOfferSdp, answerSdp))) return;
+				if (identityPublicKey && !(await verifyP2pAnswer(identityPublicKey, signature, secrets.roomCode, offerId, currentOfferSdp, answerSdp))) {
+					if (!closed && !answerApplied && pc === currentPc) onLoginStep('Gateway answer ignored because its identity signature could not be verified.');
+					return;
+				}
 				if (closed || answerApplied || pc !== currentPc) return;
 				answerApplied = true;
+				if (identityPublicKey) onLoginStep('Gateway identity signature verified.');
+				onLoginStep('Gateway answer received. Checking network paths.');
 				try {
 					await currentPc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
 				} catch {
 					answerApplied = false;
+					onLoginStep('WebRTC could not apply the gateway answer.');
 				}
+			};
+			const onError = () => {
+				if (!closed && !answerApplied && pc === currentPc) onLoginStep('Tracker ' + (index + 1) + ' reported a connection error.');
 			};
 			if (typeof ws.addEventListener === 'function') {
 				ws.addEventListener('open', onOpen);
 				ws.addEventListener('message', onMessage);
-				ws.addEventListener('error', () => {});
+				ws.addEventListener('error', onError);
 			} else if (typeof ws.on === 'function') {
 				ws.on('open', onOpen);
 				ws.on('message', onMessage);
-				ws.on('error', () => {});
+				ws.on('error', onError);
 			}
 		}
 	}

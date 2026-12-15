@@ -447,6 +447,32 @@ public final class GatewayRuntime implements AutoCloseable {
 			}
 		}
 		notice(message);
+		printP2pNotice();
+	}
+
+	private void printP2pNotice() {
+		try {
+			var body = JsonParser.parseString(gatewayRequest("GET", "/api/p2p", null)).getAsJsonObject();
+			boolean enabled = body.has("enabled") && body.get("enabled").getAsBoolean();
+			if (!enabled) {
+				notice(prefix()
+					.append(Component.literal("Remote P2P: Off ").withStyle(ChatFormatting.GRAY))
+					.append(Component.literal("(run ").withStyle(ChatFormatting.DARK_GRAY))
+					.append(commandLink("/enderwire p2p enable"))
+					.append(Component.literal(" for internet access)").withStyle(ChatFormatting.DARK_GRAY)));
+				return;
+			}
+			String shareUrl = body.has("shareUrl") ? body.get("shareUrl").getAsString() : "";
+			String roomCode = body.has("roomCode") ? body.get("roomCode").getAsString() : "";
+			MutableComponent p2pMsg = prefix().append(Component.literal("Remote P2P: ").withStyle(ChatFormatting.GREEN));
+			if (!shareUrl.isEmpty()) p2pMsg.append(link(shareUrl));
+			if (!roomCode.isEmpty()) {
+				p2pMsg.append(Component.literal(" (").withStyle(ChatFormatting.GRAY))
+					.append(Component.literal(roomCode).withStyle(ChatFormatting.YELLOW))
+					.append(Component.literal(")").withStyle(ChatFormatting.GRAY));
+			}
+			notice(p2pMsg);
+		} catch (Exception ignored) { }
 	}
 
 	private String lanAddress() {
@@ -567,7 +593,9 @@ public final class GatewayRuntime implements AutoCloseable {
 	private String gatewayRequest(String method, String path, String body) throws IOException, InterruptedException {
 		if (!gatewayResponds()) throw new IOException("Gateway is not running.");
 		var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + config.get("port").getAsInt() + path))
-			.timeout(Duration.ofSeconds(4)).header("X-Password", password());
+			.timeout(Duration.ofSeconds(4))
+			.header("X-Password", password())
+			.header("X-EnderWire-Mod", "1");
 		if (method.equals("POST")) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body == null ? "{}" : body));
 		else builder.GET();
 		var response = HTTP.send(builder.build(), HttpResponse.BodyHandlers.ofString());
@@ -595,7 +623,11 @@ public final class GatewayRuntime implements AutoCloseable {
 			var body = JsonParser.parseString(gatewayRequest("GET", "/api/p2p", null)).getAsJsonObject();
 			boolean enabled = body.has("enabled") && body.get("enabled").getAsBoolean();
 			if (!enabled) {
-				notice("P2P remote access is disabled. Run /enderwire p2p enable.");
+				notice(prefix()
+					.append(Component.literal("Remote P2P: Off ").withStyle(ChatFormatting.GRAY))
+					.append(Component.literal("(run ").withStyle(ChatFormatting.DARK_GRAY))
+					.append(commandLink("/enderwire p2p enable"))
+					.append(Component.literal(" for internet access)").withStyle(ChatFormatting.DARK_GRAY)));
 				return;
 			}
 			String state = body.has("state") ? body.get("state").getAsString() : "connecting";
@@ -603,10 +635,14 @@ public final class GatewayRuntime implements AutoCloseable {
 			int total = body.has("trackersTotal") ? body.get("trackersTotal").getAsInt() : 0;
 			int peers = body.has("peers") ? body.get("peers").getAsInt() : 0;
 			String shareUrl = body.has("shareUrl") ? body.get("shareUrl").getAsString() : "";
+			String roomCode = body.has("roomCode") ? body.get("roomCode").getAsString() : "";
 			MutableComponent message = prefix()
-				.append(Component.literal("P2P " + state + " (" + connected + "/" + total + " trackers, " + peers + " peers)").withStyle(state.equals("ready") ? ChatFormatting.GREEN : ChatFormatting.YELLOW));
-			if (!shareUrl.isEmpty()) {
-				message.append(Component.literal(" ").withStyle(ChatFormatting.GRAY)).append(link(shareUrl));
+				.append(Component.literal("Remote P2P (" + state + ", " + connected + "/" + total + " trackers, " + peers + " peers): ").withStyle(state.equals("ready") ? ChatFormatting.GREEN : ChatFormatting.YELLOW));
+			if (!shareUrl.isEmpty()) message.append(link(shareUrl));
+			if (!roomCode.isEmpty()) {
+				message.append(Component.literal(" (").withStyle(ChatFormatting.GRAY))
+					.append(Component.literal(roomCode).withStyle(ChatFormatting.YELLOW))
+					.append(Component.literal(")").withStyle(ChatFormatting.GRAY));
 			}
 			notice(message);
 		} catch (Exception error) { noticeError("Could not read P2P status: " + error.getMessage()); }
@@ -614,15 +650,23 @@ public final class GatewayRuntime implements AutoCloseable {
 
 	private void setP2pEnabled(boolean enabled) {
 		try {
-			var patch = new JsonObject();
-			patch.addProperty("p2pEnabled", enabled);
-			gatewayRequest("POST", "/api/settings", JSON.toJson(patch));
+			var payload = new JsonObject();
+			payload.addProperty("enabled", enabled);
+			var body = JsonParser.parseString(gatewayRequest("POST", "/api/p2p", JSON.toJson(payload))).getAsJsonObject();
 			if (!enabled) {
-				noticeOk("P2P remote access disabled.");
+				noticeOk("Remote P2P disabled.");
 				return;
 			}
-			noticeOk("P2P remote access enabled.");
-			showP2pStatus();
+			String shareUrl = body.has("shareUrl") ? body.get("shareUrl").getAsString() : "";
+			String roomCode = body.has("roomCode") ? body.get("roomCode").getAsString() : "";
+			MutableComponent message = prefix().append(Component.literal("Remote P2P enabled: ").withStyle(ChatFormatting.GREEN));
+			if (!shareUrl.isEmpty()) message.append(link(shareUrl));
+			if (!roomCode.isEmpty()) {
+				message.append(Component.literal(" (").withStyle(ChatFormatting.GRAY))
+					.append(Component.literal(roomCode).withStyle(ChatFormatting.YELLOW))
+					.append(Component.literal(")").withStyle(ChatFormatting.GRAY));
+			}
+			notice(message);
 		} catch (Exception error) { noticeError("Could not update P2P setting: " + error.getMessage()); }
 	}
 
@@ -678,6 +722,14 @@ public final class GatewayRuntime implements AutoCloseable {
 			.withUnderlined(true)
 			.withClickEvent(new ClickEvent.OpenUrl(URI.create(url)))
 			.withHoverEvent(new HoverEvent.ShowText(Component.literal("Open " + url))));
+	}
+
+	private static MutableComponent commandLink(String command) {
+		return Component.literal(command).withStyle(Style.EMPTY
+			.withColor(ChatFormatting.AQUA)
+			.withUnderlined(true)
+			.withClickEvent(new ClickEvent.SuggestCommand(command))
+			.withHoverEvent(new HoverEvent.ShowText(Component.literal("Click to run " + command))));
 	}
 
 	private void notice(Component message) { notices.add(message); }

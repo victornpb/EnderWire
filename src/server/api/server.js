@@ -185,7 +185,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 	const settings = {
 		snapshot(isGuest = false) { return isGuest ? redactSettings(globalSettings) : structuredClone(globalSettings); },
 		subscribe(listener) { settingsListeners.add(listener); listener(structuredClone(globalSettings)); return () => settingsListeners.delete(listener); },
-		update(patch) {
+		update(patch, { allowP2pToggle = false } = {}) {
 			if (!patch || Array.isArray(patch) || typeof patch !== 'object') { const error = new Error('Invalid settings payload.'); error.status = 400; error.publicMessage = error.message; throw error; }
 			const previous = globalSettings;
 			const next = structuredClone(globalSettings);
@@ -206,6 +206,7 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 				next.guestPassword = patch.guestPassword;
 			}
 			if (Object.hasOwn(patch, 'p2pEnabled')) {
+				if (!allowP2pToggle) { const error = new Error('P2P remote access can only be enabled or disabled from Minecraft chat (/enderwire p2p enable|disable).'); error.status = 403; error.publicMessage = error.message; throw error; }
 				if (typeof patch.p2pEnabled !== 'boolean') { const error = new Error('p2pEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.p2pEnabled = patch.p2pEnabled;
 				if (next.p2pEnabled && !next.p2pRoomCode) next.p2pRoomCode = generateP2pRoomCode();
@@ -664,6 +665,24 @@ export function createGateway({ password, getPassword, guestEnabled = false, gue
 				}
 				if (url.pathname === '/api/p2p' && request.method === 'GET') {
 					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
+					json(200, p2p.snapshot()); return;
+				}
+				if (url.pathname === '/api/p2p' && request.method === 'POST') {
+					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
+					const fromMod = request.headers['x-enderwire-mod'] === '1' && classifyIpScope(clientIp) === 'localhost';
+					if (!fromMod) { json(403, { error: 'P2P remote access can only be enabled or disabled from Minecraft chat (/enderwire p2p enable|disable).' }); return; }
+					const chunks = [];
+					let size = 0;
+					for await (const chunk of request) {
+						size += chunk.length;
+						if (size > 4096) { json(413, { error: 'Request too large' }); return; }
+						chunks.push(chunk);
+					}
+					let body;
+					try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+					catch { json(400, { error: 'Expected a JSON object' }); return; }
+					if (typeof body?.enabled !== 'boolean') { json(400, { error: 'enabled must be a boolean.' }); return; }
+					settings.update({ p2pEnabled: body.enabled }, { allowP2pToggle: true });
 					json(200, p2p.snapshot()); return;
 				}
 				if (url.pathname === '/api/p2p/rotate' && request.method === 'POST') {

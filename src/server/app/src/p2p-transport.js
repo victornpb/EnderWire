@@ -6,6 +6,7 @@ import {
 	createChannelDecoder,
 	createChannelEncoder,
 	decryptSignalPayload,
+	verifyP2pAnswer,
 	deriveRoomSecrets,
 	gatherIceAfter,
 	encryptSignalPayload,
@@ -30,6 +31,7 @@ function sendEncoded(dc, encode, data, isBinary = false) {
 
 export function createP2pTransport({
 	roomCode,
+	identityPublicKey = '',
 	password = '',
 	role = 'owner',
 	trackers = DEFAULT_P2P_TRACKERS,
@@ -68,7 +70,9 @@ export function createP2pTransport({
 	let attemptTimer;
 	let disconnectTimer;
 	const deadline = setTimeout(() => {
-		rejectReady(new Error('Could not reach host over P2P. Make sure Minecraft is running, P2P remote access is enabled, and the room code is correct.'));
+		rejectReady(new Error(identityPublicKey
+			? 'Could not verify the gateway identity from this trusted invite. Check that the correct gateway is running and that identity verification is enabled.'
+			: 'Could not reach host over P2P. Make sure Minecraft is running, P2P remote access is enabled, and the room code is correct.'));
 	}, CONNECT_TIMEOUT_MS);
 
 	if (!normalizedRoom) {
@@ -265,12 +269,13 @@ export function createP2pTransport({
 		};
 
 		let encryptedOffer;
+		let currentOfferSdp = '';
 		try {
 			const offer = await currentPc.createOffer();
 			await gatherIceAfter(currentPc, () => currentPc.setLocalDescription(offer));
 			if (closed || pc !== currentPc) return;
-			const localSdp = currentPc.localDescription?.sdp || offer.sdp;
-			encryptedOffer = await encryptSignalPayload(secrets.aesKey, localSdp);
+			currentOfferSdp = currentPc.localDescription?.sdp || offer.sdp;
+			encryptedOffer = await encryptSignalPayload(secrets.aesKey, identityPublicKey ? JSON.stringify({ sdp: currentOfferSdp, signed: true }) : currentOfferSdp);
 		} catch (error) {
 			if (closed || pc !== currentPc) return;
 			handleDisconnect();
@@ -308,9 +313,15 @@ export function createP2pTransport({
 				catch { return; }
 				if (!message || message.offer_id !== offerId || !message.answer || typeof message.answer.sdp !== 'string') return;
 				let answerSdp;
-				try { answerSdp = await decryptSignalPayload(secrets.aesKey, message.answer.sdp); }
+				let signature = '';
+				try {
+					const decoded = await decryptSignalPayload(secrets.aesKey, message.answer.sdp);
+					try { const payload = JSON.parse(decoded); answerSdp = payload.sdp; signature = payload.signature || ''; }
+					catch { answerSdp = decoded; }
+				}
 				catch { return; }
-				if (answerApplied || closed || pc !== currentPc) return;
+				if (identityPublicKey && !(await verifyP2pAnswer(identityPublicKey, signature, secrets.roomCode, offerId, currentOfferSdp, answerSdp))) return;
+				if (closed || answerApplied || pc !== currentPc) return;
 				answerApplied = true;
 				try {
 					await currentPc.setRemoteDescription({ type: 'answer', sdp: answerSdp });

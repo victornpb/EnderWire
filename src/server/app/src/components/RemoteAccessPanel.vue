@@ -28,6 +28,17 @@
 			</label>
 
 			<div v-if="settings.p2pEnabled" class="p2p-section">
+				<label class="cp-setting-row cp-toggle-row" for="cp-p2p-identity">
+					<span class="cp-setting-info">
+						<span class="cp-setting-title">Verify gateway identity in trusted links</span>
+						<span v-if="settings.p2pIdentityEnabled" class="cp-setting-desc">Enabled: this trusted link pins the gateway identity. The browser verifies the gateway signature before sending your password. Legacy unsigned signaling is rejected.</span>
+						<span v-else class="cp-setting-desc">Disabled: room encryption protects signaling, but does not prove which gateway answered. Manual room codes remain unsigned.</span>
+					</span>
+					<span class="cp-switch-wrap">
+						<input id="cp-p2p-identity" class="cp-toggle-input" type="checkbox" :checked="settings.p2pIdentityEnabled" :disabled="saving" @change="$emit('update', { p2pIdentityEnabled: $event.target.checked })">
+						<span class="cp-switch" aria-hidden="true"></span>
+					</span>
+				</label>
 				<div class="p2p-active-grid">
 					<div class="p2p-qr-col">
 						<div class="p2p-qr-frame" role="img" :aria-label="'QR code for ' + shareUrl" v-html="qrSvg"></div>
@@ -156,8 +167,12 @@ watch(() => props.settings.p2pEnabled, enabled => {
 	if (!enabled) confirmRotate.value = false;
 });
 
-const roomCode = computed(() => props.p2p.roomCode || props.settings.p2pRoomCode || '');
-const shareUrl = computed(() => props.p2p.shareUrl || buildP2pShareUrl(props.settings.p2pWebUrl || DEFAULT_P2P_WEB_URL, roomCode.value));
+const roomCode = computed(() => props.settings.p2pRoomCode || props.p2p.roomCode || '');
+const shareUrl = computed(() => {
+	const pin = props.settings.p2pIdentityEnabled ? props.p2p.identityPublicKey : '';
+	if (props.settings.p2pIdentityEnabled && !pin) return '';
+	return buildP2pShareUrl(props.settings.p2pWebUrl || DEFAULT_P2P_WEB_URL, roomCode.value, pin || '');
+});
 const webUrlDirty = computed(() => webUrlDraft.value.trim() !== (props.settings.p2pWebUrl || DEFAULT_P2P_WEB_URL));
 const qrSvg = computed(() => {
 	if (!shareUrl.value) return '';

@@ -22,6 +22,12 @@ Both the gateway and browser derive two independent values from the normalized r
 
 Encrypted signaling payloads use the format `ew1:<base64(12-byte IV || ciphertext)>`. Any tracker message that fails AES-GCM authentication is silently ignored.
 
+## Gateway identity verification
+
+Gateway identity verification is optional and off by default. When enabled, the gateway keeps an Ed25519 PKCS#8 private key in `userdata/private/p2p-identity.json`, separate from public settings and snapshots, with owner-only file permissions where supported. If the configured data directory is inside the static app directory, storage moves to a sibling `.enderwire-private` directory. The trusted invite includes the raw 32-byte public key as unpadded Base64URL in `#p2p=<room>&pk=<key>`; QR codes and copied direct links use the same URL. Keep this trusted link private. The browser pins that key and checks a domain-separated signature over the room code, offer ID, exact ICE-complete offer SDP, and answer SDP before applying the answer or sending any password. A missing or invalid signature fails closed, including if gateway signing is later disabled.
+
+With identity verification enabled, the gateway ignores legacy offers without the signed-mode marker. The marker identifies clients using the signed protocol; it is not a client credential. The official browser only sends a password after verifying the pin in the trusted invite. With verification disabled, the browser has no gateway identity proof: room-code encryption and WebRTC encryption do not authenticate the responding gateway. Do not enter a password after using an unsigned invite if gateway identity matters.
+
 ## 2. Signaling via Public BitTorrent WebSocket Trackers
 
 EnderWire uses free, public WebTorrent WebSocket trackers strictly for the initial ~1–2 second WebRTC handshake:
@@ -38,7 +44,7 @@ Public STUN servers (`stun.l.google.com:19302`, `stun1.l.google.com:19302`, `stu
 2. **Browser offers:** Creates an `RTCPeerConnection` and an ordered `control` DataChannel, gathers ICE candidates, encrypts its SDP offer with `aesKey`, and announces to the same trackers with `offers: [{ offer_id, offer: { type: "offer", sdp: "ew1:..." } }]`.
 3. **Tracker relays offer:** The first tracker seeing both peers forwards the encrypted offer to the gateway.
 4. **Gateway answers:** Decrypts the offer, creates a `werift` `RTCPeerConnection`, gathers its ICE candidates, encrypts its SDP answer with `aesKey`, and sends it back via the tracker (`to_peer_id` + `offer_id`).
-5. **Direct P2P established:** The browser decrypts the answer, calls `setRemoteDescription`, and ICE punches through both routers. As soon as the `control` DataChannel opens, the browser closes all tracker WebSockets — trackers never see any game traffic, passwords, or video frames.
+5. **Direct P2P established:** The browser decrypts the answer and, when the invite contains a pin, verifies the gateway signature before calling `setRemoteDescription`. ICE then punches through both routers. As soon as the `control` DataChannel opens, the browser closes all tracker WebSockets — trackers never see any game traffic, passwords, or video frames.
 
 ## 3. DataChannels & Chunked Framing
 
@@ -62,7 +68,7 @@ On the gateway, `createDataChannelAdapter` wraps each `werift` DataChannel in a 
 ## 4. Security Model
 
 - **Off by default:** No tracker connections or WebRTC listeners are opened until explicitly enabled.
-- **Encrypted signaling:** Trackers only see a SHA-256 `info_hash` and AES-256-GCM encrypted SDP blobs.
+- **Encrypted signaling:** Trackers only see a SHA-256 `info_hash` and AES-256-GCM encrypted SDP blobs. This does not authenticate the gateway; use a trusted signed invite when identity verification is enabled.
 - **Transport encryption:** All WebRTC DataChannel traffic is end-to-end encrypted with DTLS.
 - **Gateway auth still required:** Connecting to a room only opens the transport; the client must still authenticate with the owner or guest password inside the `control` channel.
 - **Redaction & rotation:** Guests never receive `p2pRoomCode` in settings. Rotating the room code (**Settings → Remote P2P → Regenerate** or `/enderwire p2p rotate`) immediately disconnects active P2P peers and invalidates old links.

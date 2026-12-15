@@ -1,10 +1,10 @@
 import { isDonutSmp } from '../shared/donutsmp.js';
 import { BRIDGE_UNAVAILABLE_MESSAGE } from '../shared/bridge.js';
 import { createServer } from 'node:http';
-import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
+import { createHash, timingSafeEqual, randomBytes, generateKeyPairSync } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve, extname, sep, dirname } from 'node:path';
+import { resolve, extname, sep, dirname, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { attachSockets, readEvents, readFrames } from './socket.js';
 import { createStreams } from './streams.js';
@@ -21,6 +21,7 @@ import { createIpGuard, normalizeIpProtection, parseValidIp, validateIpProtectio
 import { createSessions } from './sessions.js';
 import { normalizeIp, resolveClientIp } from './client-ip.js';
 import { createP2pHost } from './p2p-host.js';
+import { createP2pIdentityStore } from './p2p-identity-store.js';
 import { DEFAULT_P2P_WEB_URL, generateP2pRoomCode, normalizeP2pRoomCode, normalizeP2pWebUrl } from '../shared/p2p.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -97,7 +98,7 @@ function sessionTag(id) {
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
 }
 
-export function createGateway({ password, getPassword, host = '0.0.0.0', port = 3000, setHost, setOwnerPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, blockedIpsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog(), p2pTrackers, p2pIceServers, p2pWebSocketImpl, p2pPeerConnectionImpl }) {
+export function createGateway({ password, getPassword, host = '0.0.0.0', port = 3000, setHost, setOwnerPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, p2pIdentityPreferences, blockedIpsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog(), p2pTrackers, p2pIceServers, p2pWebSocketImpl, p2pPeerConnectionImpl }) {
 	if (typeof password !== 'string' || password.length === 0) throw new Error('The gateway password must be a nonempty string. Set it in config.json.');
 	const guests = new Map();
 	const sessions = createSessions(sessionPath, password);
@@ -165,6 +166,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			p2pEnabled: raw?.p2pEnabled === true,
 			p2pRoomCode: normalizeP2pRoomCode(raw?.p2pRoomCode || ''),
 			p2pWebUrl: normalizeP2pWebUrl(raw?.p2pWebUrl || DEFAULT_P2P_WEB_URL),
+			p2pIdentityEnabled: raw?.p2pIdentityEnabled === true,
 			ipProtection: normalizeIpProtection(raw?.ipProtection),
 			knownIps: normalizeKnownIps(raw?.knownIps)
 		};
@@ -183,6 +185,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			: 'Access is restricted to Localhost and LAN only. Change Network Access in Settings or Minecraft to allow external IPs.';
 	}
 	let globalSettings = normalizeSettings(settingsPreferences?.read());
+	let p2pIdentity = p2pIdentityPreferences?.read()?.privateKey || '';
 	const ipGuard = createIpGuard({ preferences: blockedIpsPreferences, getPolicy: () => globalSettings.ipProtection });
 	let p2p;
 	function syncP2pFromSettings() {
@@ -192,7 +195,12 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 				globalSettings = { ...globalSettings, p2pRoomCode: generateP2pRoomCode() };
 				settingsPreferences?.save(globalSettings);
 			}
-			void p2p.start({ roomCode: globalSettings.p2pRoomCode, webUrl: globalSettings.p2pWebUrl }).catch(() => {});
+			if (globalSettings.p2pIdentityEnabled && !p2pIdentity) {
+				const pair = generateKeyPairSync('ed25519');
+				p2pIdentity = pair.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
+				p2pIdentityPreferences?.save({ privateKey: p2pIdentity });
+			}
+			void p2p.start({ roomCode: globalSettings.p2pRoomCode, webUrl: globalSettings.p2pWebUrl, identityEnabled: globalSettings.p2pIdentityEnabled, identity: p2pIdentity }).catch(() => {});
 		} else {
 			p2p.stop();
 		}
@@ -228,6 +236,10 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 				if (typeof patch.p2pEnabled !== 'boolean') { const error = new Error('p2pEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.p2pEnabled = patch.p2pEnabled;
 				if (next.p2pEnabled && !next.p2pRoomCode) next.p2pRoomCode = generateP2pRoomCode();
+			}
+			if (Object.hasOwn(patch, 'p2pIdentityEnabled')) {
+				if (typeof patch.p2pIdentityEnabled !== 'boolean') { const error = new Error('p2pIdentityEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.p2pIdentityEnabled = patch.p2pIdentityEnabled;
 			}
 			if (Object.hasOwn(patch, 'p2pRoomCode')) {
 				if (typeof patch.p2pRoomCode !== 'string') { const error = new Error('p2pRoomCode must be a string.'); error.status = 400; error.publicMessage = error.message; throw error; }
@@ -271,7 +283,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			globalSettings = next;
 			const value = structuredClone(globalSettings);
 			for (const listener of [...settingsListeners]) listener(value);
-			if (previous.p2pEnabled !== next.p2pEnabled || previous.p2pRoomCode !== next.p2pRoomCode || previous.p2pWebUrl !== next.p2pWebUrl) {
+			if (previous.p2pEnabled !== next.p2pEnabled || previous.p2pRoomCode !== next.p2pRoomCode || previous.p2pWebUrl !== next.p2pWebUrl || previous.p2pIdentityEnabled !== next.p2pIdentityEnabled) {
 				try { beforeP2pRestart?.(value); } catch { }
 				syncP2pFromSettings();
 			}
@@ -872,6 +884,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 	const config = JSON.parse(await readFile(configPath, 'utf8'));
 	const userDataDir = resolve(process.env.ENDERWIRE_USERDATA_DIR || config.userDataDir || (dev ? resolve(process.cwd(), '.temp/userdata') : resolve(dirname(configPath), 'userdata')));
 	const cacheDir = resolve(userDataDir, 'cache');
+	const staticAppDir = resolve(process.env.ENDERWIRE_APP_DIR || resolve(root, 'app'));
+	let p2pIdentityPath = resolve(userDataDir, 'private', 'p2p-identity.json');
+	function isWithinStaticApp(path) {
+		const relativePath = relative(staticAppDir, path);
+		return relativePath === '' || (relativePath !== '..' && !relativePath.startsWith(`..${sep}`) && !isAbsolute(relativePath));
+	}
+	if (isWithinStaticApp(p2pIdentityPath)) {
+		p2pIdentityPath = resolve(dirname(staticAppDir), '.enderwire-private', 'p2p-identity.json');
+		if (isWithinStaticApp(p2pIdentityPath)) throw new Error('P2P identity storage must be outside the static app directory.');
+	}
 	if (typeof config.host !== 'string' || config.host.length === 0 || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535
 		|| typeof config.guestEnabled !== 'boolean'
 		|| typeof config.guestPassword !== 'string') throw new Error('Invalid config.json. Check host, port, password, and guest settings.');
@@ -952,6 +974,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		orderPreferences: createSellPreferences(resolve(userDataDir, 'order-preferences.json')),
 		touchLayoutPreferences: createSellPreferences(resolve(userDataDir, 'touch-layouts.json')),
 		settingsPreferences: createSellPreferences(resolve(userDataDir, 'settings.json')),
+		p2pIdentityPreferences: createP2pIdentityStore(p2pIdentityPath),
 		blockedIpsPreferences: createSellPreferences(resolve(userDataDir, 'blocked-ips.json')),
 		auctionHistoryPreferences: createSellPreferences(resolve(userDataDir, 'auction-history.json')),
 		marketStore: createMarketStore(resolve(userDataDir, 'market'), resolve(cacheDir, 'market-icons')),

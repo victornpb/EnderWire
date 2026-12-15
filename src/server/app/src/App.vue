@@ -680,6 +680,14 @@ function extractInitialP2pRoom() {
 		return normalizeP2pRoomCode(search.get('p2p') || '');
 	} catch { return ''; }
 }
+function extractInitialP2pPin() {
+	try {
+		const hash = (window.location.hash || '').replace(/^#/, '');
+		const query = hash.startsWith('/') ? (hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '') : hash;
+		const params = new URLSearchParams(query || window.location.search || '');
+		return params.has('pk') ? params.get('pk') || 'invalid-pin' : '';
+	} catch { return ''; }
+}
 function useHashRouting() {
 	return ui.staticHost || baseUrl !== '/';
 }
@@ -689,8 +697,10 @@ function buildRouteUrl(routePath, routeSearch = '') {
 	if (useHashRouting()) {
 		const params = new URLSearchParams(cleanSearch);
 		params.delete('p2p');
+		params.delete('pk');
 		const room = normalizeP2pRoomCode(ui.p2pRoomInput || '');
 		if (room) params.set('p2p', room);
+		if (room && room === ui.trustedP2pRoom && ui.trustedP2pPin) params.set('pk', ui.trustedP2pPin);
 		const qs = params.toString();
 		url.hash = `#${routePath}${qs ? `?${qs}` : ''}`;
 		return url;
@@ -717,11 +727,15 @@ function readRouteLocation() {
 	const pathname = raw.slice(0, qIndex) || '/';
 	const params = new URLSearchParams(raw.slice(qIndex + 1));
 	params.delete('p2p');
+	params.delete('pk');
 	const qs = params.toString();
 	return { pathname, search: qs ? `?${qs}` : '' };
 }
 const initialP2pRoom = extractInitialP2pRoom();
+const initialP2pPin = extractInitialP2pPin();
 const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, p2pEditingRoom: !initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, networkScope: 'all', p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, network: { host: '0.0.0.0', port: 3000, canChangeHost: false, canChangePassword: false }, savingHost: false, savingPassword: false, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+ui.trustedP2pPin = initialP2pPin;
+ui.trustedP2pRoom = initialP2pPin ? initialP2pRoom : '';
 let chatTimer;
 let stopConfirmTimer;
 const dockKey = `${__APP_SLUG_NAME__}:dock`;
@@ -851,6 +865,7 @@ function applySettings(value) {
 	if (Object.hasOwn(value, 'p2pEnabled')) ui.globalSettings.p2pEnabled = value.p2pEnabled === true;
 	if (Object.hasOwn(value, 'p2pRoomCode')) ui.globalSettings.p2pRoomCode = typeof value.p2pRoomCode === 'string' ? value.p2pRoomCode : '';
 	if (Object.hasOwn(value, 'p2pWebUrl')) ui.globalSettings.p2pWebUrl = typeof value.p2pWebUrl === 'string' ? value.p2pWebUrl : DEFAULT_P2P_WEB_URL;
+	if (Object.hasOwn(value, 'p2pIdentityEnabled')) ui.globalSettings.p2pIdentityEnabled = value.p2pIdentityEnabled === true;
 	if (value.ipProtection && typeof value.ipProtection === 'object') Object.assign(ui.globalSettings.ipProtection, value.ipProtection);
 	if (Array.isArray(value.knownIps)) ui.globalSettings.knownIps = value.knownIps.slice();
 	if (!autoSellAvailable.value && ui.donutTab === 'sell') {
@@ -986,10 +1001,11 @@ async function rotateP2pRoom() {
 		if (ui.remote.isP2p && result?.roomCode) {
 			ui.p2pMode = true;
 			ui.p2pRoomInput = result.roomCode;
+			if (ui.trustedP2pPin) ui.trustedP2pRoom = result.roomCode;
 			ui.p2pEditingRoom = false;
 			const url = new URL(location.href);
 			url.searchParams.delete('p2p');
-			url.hash = `#/?p2p=${encodeURIComponent(result.roomCode)}`;
+			url.hash = `#/?p2p=${encodeURIComponent(result.roomCode)}${ui.trustedP2pPin ? `&pk=${encodeURIComponent(ui.trustedP2pPin)}` : ''}`;
 			history.replaceState(null, '', url);
 			await disconnect(true);
 			return;
@@ -1973,7 +1989,7 @@ async function connect(restore = false) {
 			if (!code) throw new Error('Enter a valid P2P room code (e.g. ew-xxxx-xxxx-xxxx).');
 			ui.p2pRoomInput = code;
 			if (ui.guest) { ui.tab = 'inventory'; ui.mode = 'inspect'; }
-			remote = createRemote({ password: ui.password, p2p: { roomCode: code, role: ui.guest ? 'guest' : 'owner' } });
+			remote = createRemote({ password: ui.password, p2p: { roomCode: code, identityPublicKey: code === ui.trustedP2pRoom ? ui.trustedP2pPin : '', role: ui.guest ? 'guest' : 'owner' } });
 		} else {
 			if (!restore) {
 				const response = await fetch('/api/session', { method: 'POST', headers: { 'X-Password': ui.password, 'X-Role': ui.guest ? 'guest' : 'owner' } });

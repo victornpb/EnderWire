@@ -96,11 +96,27 @@ export function normalizeP2pWebUrl(value) {
 	}
 }
 
-export function buildP2pShareUrl(webUrl, roomCode) {
+export function buildP2pShareUrl(webUrl, roomCode, publicKey = '') {
 	const code = normalizeP2pRoomCode(roomCode);
 	const base = normalizeP2pWebUrl(webUrl);
 	if (!code) return base;
-	return `${base}#p2p=${encodeURIComponent(code)}`;
+	return `${base}#p2p=${encodeURIComponent(code)}${publicKey ? `&pk=${encodeURIComponent(publicKey)}` : ''}`;
+}
+
+export function buildP2pTranscript(roomCode, offerId, offerSdp, answerSdp) {
+	return textEncoder.encode(`enderwire:p2p:identity:v1\n${JSON.stringify([roomCode, offerId, offerSdp, answerSdp])}`);
+}
+
+export async function verifyP2pAnswer(publicKey, signature, roomCode, offerId, offerSdp, answerSdp) {
+	try {
+		const decode = value => {
+			const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+			const binary = atob(normalized + '='.repeat((4 - normalized.length % 4) % 4));
+			return Uint8Array.from(binary, char => char.charCodeAt(0));
+		};
+		const key = await crypto.subtle.importKey('raw', decode(publicKey), { name: 'Ed25519' }, false, ['verify']);
+		return await crypto.subtle.verify({ name: 'Ed25519' }, key, decode(signature), buildP2pTranscript(roomCode, offerId, offerSdp, answerSdp));
+	} catch { return false; }
 }
 
 export function randomPeerId(prefix = '-EW0001-') {

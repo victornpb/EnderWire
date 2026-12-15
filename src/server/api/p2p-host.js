@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { sign as signBytes, createPrivateKey } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { RTCPeerConnection } from 'werift';
 import {
@@ -158,6 +159,9 @@ export function createP2pHost({
 	onError = () => {}
 }) {
 	const trackerUrls = [...new Set((trackers || []).filter(url => typeof url === 'string' && /^wss?:\/\//.test(url)))];
+	let identity = null;
+	let identityEnabled = false;
+	let publicKey = '';
 	const listeners = new Set();
 	const trackerStates = new Map();
 	const peers = new Map();
@@ -197,7 +201,9 @@ export function createP2pHost({
 			state,
 			roomCode,
 			webUrl,
-			shareUrl: enabled && roomCode ? buildP2pShareUrl(webUrl, roomCode) : '',
+			shareUrl: enabled && roomCode ? buildP2pShareUrl(webUrl, roomCode, identityEnabled ? publicKey : '') : '',
+			identityEnabled,
+			identityPublicKey: identityEnabled ? publicKey : '',
 			trackersConnected: connected,
 			trackersTotal: trackerUrls.length,
 			trackers,
@@ -253,12 +259,18 @@ export function createP2pHost({
 		seenOffers.set(offerKey, offerRecord);
 
 		let remoteSdp;
+		let offerSigned = false;
 		try {
-			remoteSdp = await decryptSignalPayload(secrets.aesKey, message.offer.sdp);
+			const decryptedOffer = await decryptSignalPayload(secrets.aesKey, message.offer.sdp);
+			let offerPayload;
+			try { offerPayload = JSON.parse(decryptedOffer); } catch { offerPayload = null; }
+			remoteSdp = offerPayload && typeof offerPayload === 'object' ? offerPayload.sdp : decryptedOffer;
+			offerSigned = offerPayload?.signed === true;
 		} catch {
 			seenOffers.delete(offerKey);
 			return;
 		}
+		if (identityEnabled && (!identity || !offerSigned)) { seenOffers.delete(offerKey); return; }
 		if (runGeneration !== generation || !enabled) return;
 		if (trackerState.ws === offeringSocket && offeringSocket?.readyState === WebSocketImpl.OPEN) {
 			trackerState.ready = true;
@@ -347,7 +359,13 @@ export function createP2pHost({
 				return;
 			}
 			const localSdp = pc.localDescription?.sdp || answer.sdp;
-			const encryptedAnswer = await encryptSignalPayload(secrets.aesKey, localSdp);
+			let answerPayload = localSdp;
+			if (identityEnabled) {
+				const { buildP2pTranscript } = await import('../shared/p2p.js');
+				const transcript = buildP2pTranscript(secrets.roomCode, message.offer_id, remoteSdp, localSdp);
+				answerPayload = JSON.stringify({ sdp: localSdp, signature: signBytes(null, Buffer.from(transcript), createPrivateKey({ key: Buffer.from(identity, 'base64'), format: 'der', type: 'pkcs8' })).toString('base64url') });
+			}
+			const encryptedAnswer = await encryptSignalPayload(secrets.aesKey, answerPayload);
 			offerRecord.answer = {
 					action: 'announce',
 					info_hash: secrets.infoHash,
@@ -532,11 +550,11 @@ export function createP2pHost({
 		seenOffers.clear();
 	}
 
-	async function start({ roomCode: nextRoomCode, webUrl: nextWebUrl } = {}) {
+	async function start({ roomCode: nextRoomCode, webUrl: nextWebUrl, identityEnabled: nextIdentityEnabled = false, identity: nextIdentity = null } = {}) {
 		const normalizedCode = normalizeP2pRoomCode(nextRoomCode);
 		if (!normalizedCode) throw new Error('Invalid P2P room code.');
 		const normalizedUrl = normalizeP2pWebUrl(nextWebUrl);
-		if (enabled && roomCode === normalizedCode) {
+		if (enabled && roomCode === normalizedCode && identity === nextIdentity && identityEnabled === (nextIdentityEnabled === true)) {
 			if (webUrl !== normalizedUrl) {
 				webUrl = normalizedUrl;
 				notify();
@@ -548,6 +566,12 @@ export function createP2pHost({
 		teardownTrackersAndPeers();
 		enabled = true;
 		roomCode = normalizedCode;
+		identity = typeof nextIdentity === 'string' ? nextIdentity : null;
+		identityEnabled = nextIdentityEnabled === true;
+		if (identity) {
+			const { createPublicKey } = await import('node:crypto');
+			publicKey = createPublicKey(createPrivateKey({ key: Buffer.from(identity, 'base64'), format: 'der', type: 'pkcs8' })).export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64url');
+		} else publicKey = '';
 		webUrl = normalizedUrl;
 		lastError = '';
 		announcedReady = false;

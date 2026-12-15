@@ -16,6 +16,9 @@ permissions:
   actions: write
   contents: write
 
+concurrency:
+  group: create-release
+
 jobs:
   create-release:
     name: Create GitHub release
@@ -45,8 +48,27 @@ jobs:
             RELEASE_ARGS+=(--prerelease)
           fi
 
+          release_id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" | jq -r --arg tag "$RELEASE_TAG" '.[] | select(.tag_name == $tag) | .id')"
+          if [[ -n "$release_id" ]]; then
+            echo "A release already exists for $RELEASE_TAG." >&2
+            exit 1
+          fi
+
+          # Deleting a release can leave its tag behind.
+          tag_ref="refs/tags/$RELEASE_TAG"
+          remote_tags="$(git ls-remote origin "$tag_ref" "${tag_ref}^{}")"
+          old_sha="$(awk -v ref="$tag_ref" '$2 == ref { print $1 }' <<< "$remote_tags")"
+          tagged_commit="$(awk -v ref="${tag_ref}^{}" '$2 == ref { print $1 }' <<< "$remote_tags")"
+          if [[ -n "$old_sha" && "${tagged_commit:-$old_sha}" != "$GITHUB_SHA" ]]; then
+            git push --force-with-lease="$tag_ref:$old_sha" origin ":$tag_ref"
+            old_sha=''
+          fi
+          if [[ -z "$old_sha" ]]; then
+            git push --force-with-lease="$tag_ref:" origin "$GITHUB_SHA:$tag_ref"
+          fi
+
           gh release create "$RELEASE_TAG" \
-            --target "$GITHUB_SHA" \
+            --verify-tag \
             --title "EnderWire $RELEASE_TAG" \
             --generate-notes \
             "${RELEASE_ARGS[@]}"

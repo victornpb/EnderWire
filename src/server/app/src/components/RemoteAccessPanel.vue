@@ -47,20 +47,29 @@
 						</div>
 
 						<div class="p2p-field">
-							<div class="p2p-field-head">
-								<span class="p2p-label">Room code</span>
-								<button type="button" class="p2p-btn p2p-btn-ghost" :disabled="saving || rotating" @click="rotateCode">
-									<UiIcon name="refresh" />
-									<span>{{ rotating ? 'Rotating...' : 'Regenerate' }}</span>
-								</button>
-							</div>
+							<span class="p2p-label">Room code</span>
 							<div class="p2p-value-row">
-								<code class="p2p-code">{{ roomCode || 'Generating...' }}</code>
-								<button type="button" class="p2p-btn" :disabled="!roomCode" @click="copyText(roomCode, 'code')">
-									<UiIcon name="copy" />
-									<span>{{ copied === 'code' ? 'Copied' : 'Copy' }}</span>
+								<div v-if="confirmRotate" class="p2p-confirm-group">
+									<button type="button" class="p2p-btn" :disabled="rotating" @click="confirmRotate = false">Cancel</button>
+									<button type="button" class="p2p-btn p2p-btn-danger" :disabled="saving || rotating" @click="confirmRotateCode">
+										<UiIcon name="refresh" />
+										<span>{{ rotating ? 'Rotating...' : 'Confirm' }}</span>
+									</button>
+								</div>
+								<button v-else type="button" class="p2p-btn" :disabled="saving || rotating" title="Generate a new room code" @click="confirmRotate = true">
+									<UiIcon name="refresh" />
+									<span>Regenerate</span>
 								</button>
+
+								<div class="p2p-input-wrap">
+									<code class="p2p-code">{{ roomCode || 'Generating...' }}</code>
+									<button type="button" class="p2p-inline-copy" :disabled="!roomCode" :aria-label="copied === 'code' ? 'Copied room code' : 'Copy room code'" :title="copied === 'code' ? 'Copied!' : 'Copy room code'" @click="copyText(roomCode, 'code')">
+										<span v-if="copied === 'code'" class="p2p-copy-ok">Copied</span>
+										<UiIcon v-else name="copy" />
+									</button>
+								</div>
 							</div>
+							<span v-if="confirmRotate" class="p2p-confirm-hint">Regenerating creates a new room code and disconnects active P2P peers.</span>
 						</div>
 
 						<div class="p2p-field">
@@ -85,13 +94,42 @@
 			</div>
 		</div>
 	</div>
+
+	<div v-if="settings.p2pEnabled" id="cp-p2p-trackers" class="cp-card">
+		<button type="button" class="cp-card-header p2p-collapse-trigger" :aria-expanded="trackersOpen" @click="trackersOpen = !trackersOpen">
+			<div class="cp-card-title">
+				<UiIcon name="live" class="cp-card-icon" />
+				<h2>Tracker Status</h2>
+			</div>
+			<div class="p2p-collapse-right">
+				<span class="cp-card-meta">{{ p2p.trackersConnected }}/{{ p2p.trackersTotal || trackerList.length }} connected</span>
+				<UiIcon :name="trackersOpen ? 'collapse' : 'expand'" class="p2p-chevron" />
+			</div>
+		</button>
+		<div v-if="trackersOpen" class="cp-card-body p2p-trackers-body">
+			<ul class="p2p-tracker-list">
+				<li v-for="tracker in trackerList" :key="tracker.url" class="p2p-tracker-row">
+					<div class="p2p-tracker-main">
+						<span class="p2p-tracker-dot" :class="'is-' + tracker.status" aria-hidden="true"></span>
+						<code class="p2p-tracker-url">{{ tracker.url }}</code>
+					</div>
+					<span class="p2p-tracker-state" :class="'is-' + tracker.status">{{ formatTrackerStatus(tracker.status) }}</span>
+					<span v-if="tracker.error" class="p2p-tracker-err">{{ tracker.error }}</span>
+				</li>
+			</ul>
+			<div class="p2p-tracker-footer">
+				<span>Active P2P peers: <strong>{{ p2p.peers || 0 }}</strong></span>
+				<span>Signaling: encrypted WebTorrent WS</span>
+			</div>
+		</div>
+	</div>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { renderSVG } from 'uqr';
 import UiIcon from './UiIcon.vue';
-import { DEFAULT_P2P_WEB_URL, buildP2pShareUrl } from '../../../shared/p2p.js';
+import { DEFAULT_P2P_TRACKERS, DEFAULT_P2P_WEB_URL, buildP2pShareUrl } from '../../../shared/p2p.js';
 
 const props = defineProps({
 	settings: { type: Object, required: true },
@@ -104,10 +142,16 @@ const emit = defineEmits(['update', 'rotate']);
 const webUrlDraft = ref(props.settings.p2pWebUrl || DEFAULT_P2P_WEB_URL);
 const copied = ref('');
 const rotating = ref(false);
+const confirmRotate = ref(false);
+const trackersOpen = ref(false);
 let copyTimer;
 
 watch(() => props.settings.p2pWebUrl, value => {
 	webUrlDraft.value = value || DEFAULT_P2P_WEB_URL;
+});
+
+watch(() => props.settings.p2pEnabled, enabled => {
+	if (!enabled) confirmRotate.value = false;
 });
 
 const roomCode = computed(() => props.p2p.roomCode || props.settings.p2pRoomCode || '');
@@ -118,17 +162,36 @@ const qrSvg = computed(() => {
 	try { return renderSVG(shareUrl.value, { ecc: 'M', border: 2 }); }
 	catch { return ''; }
 });
+const trackerList = computed(() => {
+	if (Array.isArray(props.p2p.trackers) && props.p2p.trackers.length) return props.p2p.trackers;
+	return DEFAULT_P2P_TRACKERS.map(url => ({
+		url,
+		status: props.p2p.state === 'ready' ? 'connected' : props.p2p.state === 'connecting' ? 'connecting' : 'disconnected',
+		error: ''
+	}));
+});
+
+function formatTrackerStatus(status) {
+	if (status === 'connected') return 'Connected';
+	if (status === 'connecting') return 'Connecting';
+	if (status === 'disabled') return 'Disabled';
+	return 'Offline';
+}
 
 function saveWebUrl() {
 	if (!webUrlDirty.value || props.saving) return;
 	emit('update', { p2pWebUrl: webUrlDraft.value.trim() });
 }
 
-async function rotateCode() {
+async function confirmRotateCode() {
 	if (rotating.value) return;
 	rotating.value = true;
-	try { await emit('rotate'); }
-	finally { setTimeout(() => { rotating.value = false; }, 300); }
+	try {
+		await emit('rotate');
+		confirmRotate.value = false;
+	} finally {
+		setTimeout(() => { rotating.value = false; }, 300);
+	}
 }
 
 async function copyText(value, kind) {
@@ -350,12 +413,6 @@ async function copyText(value, kind) {
 	flex-direction: column;
 	gap: 5px;
 }
-.p2p-field-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-}
 .p2p-label {
 	font-size: 11px;
 	color: var(--muted);
@@ -364,19 +421,70 @@ async function copyText(value, kind) {
 	display: flex;
 	align-items: center;
 	gap: 8px;
+	flex-wrap: wrap;
+}
+.p2p-confirm-group {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+}
+.p2p-confirm-hint {
+	font-size: 11px;
+	color: var(--error);
+}
+.p2p-input-wrap {
+	position: relative;
+	flex: 1;
+	min-width: 190px;
+	display: flex;
+	align-items: center;
+	border-radius: 4px;
+	background: #0d0d0d;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
 }
 .p2p-code {
 	flex: 1;
 	min-width: 0;
-	padding: 7px 10px;
-	border-radius: 4px;
-	background: #0d0d0d;
-	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	padding: 6px 38px 6px 10px;
 	color: var(--accent);
 	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 	font-size: 12.5px;
 	letter-spacing: 0.03em;
 	user-select: all;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.p2p-inline-copy {
+	position: absolute;
+	right: 3px;
+	top: 50%;
+	transform: translateY(-50%);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 26px;
+	height: 24px;
+	padding: 0 6px;
+	border: 0;
+	border-radius: 3px;
+	background: transparent;
+	color: var(--muted);
+	cursor: pointer;
+}
+.p2p-inline-copy :deep(svg) {
+	width: 14px;
+	height: 14px;
+}
+.p2p-inline-copy:hover:not(:disabled) {
+	background: #ffffff12;
+	color: var(--white);
+}
+.p2p-copy-ok {
+	font-size: 10.5px;
+	font-weight: 600;
+	color: var(--online);
 }
 .p2p-link-box {
 	display: block;
@@ -435,18 +543,15 @@ async function copyText(value, kind) {
 	border-color: color-mix(in srgb, var(--accent) 70%, transparent);
 	color: var(--accent);
 }
-.p2p-btn-ghost {
-	min-height: 22px;
-	padding: 2px 7px;
-	font-size: 11px;
-	background: transparent;
-	border-color: transparent;
-	color: var(--muted);
+.p2p-btn-danger {
+	background: color-mix(in srgb, var(--danger) 28%, #221414);
+	border-color: color-mix(in srgb, var(--danger) 65%, transparent);
+	color: var(--error);
 }
-.p2p-btn-ghost:hover:not(:disabled) {
-	background: #ffffff0c;
-	border-color: var(--line);
-	color: var(--white);
+.p2p-btn-danger:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--danger) 40%, #2a1515);
+	border-color: var(--danger);
+	color: #fff;
 }
 .p2p-error {
 	margin: 0;
@@ -485,5 +590,101 @@ async function copyText(value, kind) {
 	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
 	color: var(--text);
 	font-size: 12px;
+}
+
+.p2p-collapse-trigger {
+	width: 100%;
+	border: 0;
+	border-bottom: 1px solid transparent;
+	text-align: left;
+	cursor: pointer;
+}
+.p2p-collapse-trigger[aria-expanded="true"] {
+	border-bottom-color: color-mix(in srgb, var(--line) 55%, transparent);
+}
+.p2p-collapse-trigger:hover {
+	background: #1d1d1d;
+}
+.p2p-collapse-right {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+.p2p-chevron {
+	width: 14px;
+	height: 14px;
+	color: var(--muted);
+}
+.p2p-trackers-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.p2p-tracker-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.p2p-tracker-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 4px 12px;
+	padding: 7px 10px;
+	border-radius: 4px;
+	background: #0d0d0d;
+	border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.p2p-tracker-main {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.p2p-tracker-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	flex: none;
+	background: var(--muted);
+}
+.p2p-tracker-dot.is-connected { background: var(--online); }
+.p2p-tracker-dot.is-connecting { background: var(--accent); }
+.p2p-tracker-dot.is-disconnected { background: var(--error); }
+.p2p-tracker-url {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 11.5px;
+	color: var(--text);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.p2p-tracker-state {
+	font-size: 11px;
+	color: var(--muted);
+}
+.p2p-tracker-state.is-connected { color: var(--online); }
+.p2p-tracker-state.is-connecting { color: var(--accent); }
+.p2p-tracker-state.is-disconnected { color: var(--error); }
+.p2p-tracker-err {
+	grid-column: 1 / -1;
+	font-size: 11px;
+	color: var(--error);
+	padding-left: 15px;
+}
+.p2p-tracker-footer {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	font-size: 11px;
+	color: var(--muted);
+	padding-top: 2px;
+}
+.p2p-tracker-footer strong {
+	color: var(--white);
 }
 </style>

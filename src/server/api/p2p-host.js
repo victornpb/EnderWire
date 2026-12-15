@@ -190,6 +190,11 @@ export function createP2pHost({
 			else if (trackerUrls.length > 0) state = 'connecting';
 			else state = 'error';
 		}
+		const trackers = trackerUrls.map(url => {
+			const st = trackerStates.get(url);
+			const status = !enabled ? 'disabled' : st?.connected ? 'connected' : st?.ws ? 'connecting' : 'disconnected';
+			return { url, status, error: st?.lastError || '' };
+		});
 		return {
 			enabled,
 			state,
@@ -198,6 +203,7 @@ export function createP2pHost({
 			shareUrl: enabled && roomCode ? buildP2pShareUrl(webUrl, roomCode) : '',
 			trackersConnected: connected,
 			trackersTotal: trackerUrls.length,
+			trackers,
 			peers: peers.size,
 			lastError
 		};
@@ -327,7 +333,7 @@ export function createP2pHost({
 
 	function connectTracker(url, runGeneration) {
 		if (!enabled || runGeneration !== generation || !secrets) return;
-		const state = trackerStates.get(url) || { url, ws: null, connected: false, backoffMs: 2000, reconnectTimer: null, announceTimer: null };
+		const state = trackerStates.get(url) || { url, ws: null, connected: false, lastError: '', backoffMs: 2000, reconnectTimer: null, announceTimer: null };
 		trackerStates.set(url, state);
 		clearTimeout(state.reconnectTimer);
 		clearTimeout(state.announceTimer);
@@ -369,6 +375,7 @@ export function createP2pHost({
 		ws.on('open', () => {
 			if (!enabled || runGeneration !== generation) { try { ws.close(); } catch { } return; }
 			state.connected = true;
+			state.lastError = '';
 			state.backoffMs = 2000;
 			lastError = '';
 			sendAnnounce();
@@ -400,7 +407,9 @@ export function createP2pHost({
 
 		ws.on('error', error => {
 			if (!enabled || runGeneration !== generation) return;
+			state.lastError = error?.message || 'Connection failed';
 			if (connectedTrackerCount() === 0) lastError = error?.message || `Tracker error (${url})`;
+			notify();
 		});
 
 		ws.on('close', () => {

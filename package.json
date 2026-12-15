@@ -1,6 +1,6 @@
 {
 	"name": "enderwire",
-	"version": "0.0.116",
+	"version": "0.0.117",
 	"description": "Remotely view and control your Minecraft client from a browser.",
 	"prodName": "EnderWire",
 	"prodTagline": "Remotely view and control your Minecraft client from a browser.",
@@ -17,7 +17,7 @@
 		"install-mod": "node .scripts/install-mod.js",
 		"start": "npm run build && node .scripts/start.js",
 		"dev": "node --watch-path=src/server/api --watch-path=src/server/shared src/server/api/server.js --dev",
-		"test": "node --test tests/*.test.js && npm run build && npm run test:ui",
+		"test": "npm run build && node --test tests/*.test.js && npm run test:ui",
 		"test:ui": "playwright test"
 	},
 	"dependencies": {

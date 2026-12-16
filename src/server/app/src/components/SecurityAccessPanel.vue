@@ -13,23 +13,36 @@
 					<span class="cp-setting-title" id="cp-network-scope-label">Direct HTTP access</span>
 					<span class="cp-setting-desc">Control which IP addresses can reach the gateway directly (including port-forwarded or proxied connections). Independent of Remote P2P.</span>
 				</span>
-				<div class="cp-segmented" role="group" aria-labelledby="cp-network-scope-label">
-					<button type="button" class="cp-seg-btn" :class="{ active: currentScope === 'localhost' }" :aria-pressed="currentScope === 'localhost'" :disabled="saving" @click="requestScopeChange('localhost')">Localhost</button>
-					<button type="button" class="cp-seg-btn" :class="{ active: currentScope === 'lan' }" :aria-pressed="currentScope === 'lan'" :disabled="saving" @click="requestScopeChange('lan')">LAN</button>
-					<button type="button" class="cp-seg-btn" :class="{ active: currentScope === 'all' }" :aria-pressed="currentScope === 'all'" :disabled="saving" @click="requestScopeChange('all')">All</button>
+				<div class="cp-segmented cp-segmented-cumulative" role="group" aria-labelledby="cp-network-scope-label">
+					<button
+						v-for="(level, idx) in SCOPE_LEVELS"
+						:key="level.value"
+						type="button"
+						class="cp-seg-btn"
+						:class="{
+							active: currentScope === level.value,
+							included: idx <= activeScopeIndex,
+							'included-start': idx === 0 && activeScopeIndex >= 0,
+							'included-end': idx === activeScopeIndex
+						}"
+						:aria-pressed="currentScope === level.value"
+						:disabled="saving"
+						@click="requestScopeChange(level.value)"
+					>{{ level.label }}</button>
 				</div>
 			</div>
 
 			<div v-if="pendingScope" class="sec-confirm-wrap">
 				<div class="sec-confirm-bar" role="alert">
 					<span class="sec-confirm-text">
-						<template v-if="pendingScope === 'localhost'">Restricting to <strong>Localhost only</strong> immediately disconnects any LAN or external HTTP clients. If you lose access, run <code>/enderwire host lan</code> in Minecraft.</template>
-						<template v-else-if="pendingScope === 'lan'">Restricting to <strong>LAN</strong> immediately disconnects any external/port-forwarded HTTP clients while keeping this PC and local Wi-Fi devices allowed.</template>
-						<template v-else>Allowing <strong>All</strong> permits external IPs (e.g. port-forwarded or reverse-proxied connections) to reach the gateway.</template>
+						<template v-if="pendingScope === 'localhost'">Restricting to <strong>Local</strong> only immediately disconnects any LAN or external HTTP clients. If you lose access, run <code>/enderwire host lan</code> in Minecraft.</template>
+						<template v-else-if="pendingScope === 'lan' && currentScope === 'all'">Restricting to <strong>Local + LAN</strong> immediately disconnects any external/port-forwarded HTTP clients while keeping this PC and local Wi-Fi devices allowed.</template>
+						<template v-else-if="pendingScope === 'lan'">Expanding to <strong>Local + LAN</strong> allows local network devices in addition to this PC.</template>
+						<template v-else>Expanding to <strong>External</strong> permits external IPs (e.g. port-forwarded or reverse-proxied connections) in addition to Local and LAN.</template>
 					</span>
 					<div class="sec-confirm-actions">
 						<button type="button" class="sec-btn sec-btn-sm" :disabled="saving" @click="pendingScope = ''">Cancel</button>
-						<button type="button" class="sec-btn sec-btn-sm" :class="pendingScope === 'all' ? 'sec-btn-primary' : 'sec-btn-danger'" :disabled="saving" @click="confirmScopeChange">{{ saving ? 'Saving...' : 'Confirm' }}</button>
+						<button type="button" class="sec-btn sec-btn-sm" :class="isPendingRestrict ? 'sec-btn-danger' : 'sec-btn-primary'" :disabled="saving" @click="confirmScopeChange">{{ saving ? 'Saving...' : 'Confirm' }}</button>
 					</div>
 				</div>
 			</div>
@@ -106,14 +119,27 @@ const passwordDraft = ref('');
 const showPassword = ref(false);
 const passwordError = ref('');
 
+const SCOPE_LEVELS = [
+	{ value: 'localhost', label: 'Local' },
+	{ value: 'lan', label: 'LAN' },
+	{ value: 'all', label: 'External' }
+];
+
 const currentScope = computed(() => {
 	const s = props.settings.networkScope;
 	if (s === 'localhost' || s === 'lan' || s === 'all') return s;
 	return props.network.host === '127.0.0.1' ? 'localhost' : 'all';
 });
 
+const activeScopeIndex = computed(() => SCOPE_LEVELS.findIndex((s) => s.value === currentScope.value));
+
+const isPendingRestrict = computed(() => {
+	const nextIdx = SCOPE_LEVELS.findIndex((s) => s.value === pendingScope.value);
+	return nextIdx >= 0 && nextIdx < activeScopeIndex.value;
+});
+
 const accessSummary = computed(() => {
-	const label = currentScope.value === 'localhost' ? 'Localhost' : currentScope.value === 'lan' ? 'LAN' : 'All IPs';
+	const label = currentScope.value === 'localhost' ? 'Local' : currentScope.value === 'lan' ? 'Local + LAN' : 'Local + LAN + External';
 	return props.settings.p2pEnabled ? `${label} + P2P` : label;
 });
 
@@ -282,22 +308,43 @@ function submitPassword() {
 	padding: 2px;
 	gap: 2px;
 }
+.cp-segmented-cumulative {
+	--seg-bg: color-mix(in srgb, var(--accent) 15%, #1c1c1c);
+	--seg-border: color-mix(in srgb, var(--accent) 42%, #1c1c1c);
+	gap: 0;
+}
 .cp-seg-btn {
 	min-height: 26px;
-	padding: 3px 10px;
-	border: 1px solid transparent;
-	border-radius: 3px;
+	padding: 4px 11px;
+	border: 0;
+	border-radius: 0;
 	background: transparent;
 	color: var(--muted);
 	font-size: 11.5px;
 	cursor: pointer;
+	transition: color .12s ease, background .12s ease;
 }
-.cp-seg-btn:hover:not(:disabled) { color: var(--white); }
-.cp-seg-btn.active {
-	background: color-mix(in srgb, var(--accent) 15%, #1c1c1c);
-	border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+.cp-seg-btn:hover:not(:disabled):not(.active) { color: var(--white); }
+.cp-seg-btn.included {
+	background: var(--seg-bg);
 	color: var(--accent);
+	box-shadow: inset 0 1px 0 0 var(--seg-border), inset 0 -1px 0 0 var(--seg-border);
 }
+.cp-seg-btn.included-start {
+	border-top-left-radius: 3px;
+	border-bottom-left-radius: 3px;
+	box-shadow: inset 1px 1px 0 0 var(--seg-border), inset 0 -1px 0 0 var(--seg-border);
+}
+.cp-seg-btn.included-end {
+	border-top-right-radius: 3px;
+	border-bottom-right-radius: 3px;
+	box-shadow: inset -1px 1px 0 0 var(--seg-border), inset 0 -1px 0 0 var(--seg-border);
+}
+.cp-seg-btn.included-start.included-end {
+	border-radius: 3px;
+	box-shadow: inset 0 0 0 1px var(--seg-border);
+}
+.cp-seg-btn.active { cursor: default; }
 .cp-seg-btn:disabled { opacity: .5; cursor: default; }
 
 .sec-confirm-wrap {

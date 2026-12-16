@@ -22,6 +22,7 @@ import { createSessions } from './sessions.js';
 import { normalizeIp, resolveClientIp } from './client-ip.js';
 import { createP2pHost } from './p2p-host.js';
 import { createP2pIdentityStore } from './p2p-identity-store.js';
+import { createUpdateChecker } from './update-checker.js';
 import { DEFAULT_P2P_WEB_URL, generateP2pRoomCode, normalizeP2pRoomCode, normalizeP2pWebUrl } from '../shared/p2p.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -98,7 +99,7 @@ function sessionTag(id) {
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
 }
 
-export function createGateway({ password, getPassword, host = '0.0.0.0', port = 3000, setHost, setOwnerPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, p2pIdentityPreferences, blockedIpsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog(), p2pTrackers, p2pIceServers, p2pWebSocketImpl, p2pPeerConnectionImpl }) {
+export function createGateway({ password, getPassword, host = '0.0.0.0', port = 3000, setHost, setOwnerPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, p2pIdentityPreferences, blockedIpsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog(), p2pTrackers, p2pIceServers, p2pWebSocketImpl, p2pPeerConnectionImpl, checkUpdatesOnStart = false, updateFetch, updateVersion }) {
 	if (typeof password !== 'string' || password.length === 0) throw new Error('The gateway password must be a nonempty string. Set it in config.json.');
 	const guests = new Map();
 	const sessions = createSessions(sessionPath, password);
@@ -163,6 +164,8 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			guestPassword: typeof raw?.guestPassword === 'string' ? raw.guestPassword : String(guestPassword || ''),
 			guestStreamEnabled: typeof raw?.guestStreamEnabled === 'boolean' ? raw.guestStreamEnabled : true,
 			networkScope: scope === 'localhost' || scope === 'lan' || scope === 'all' ? scope : (host === '127.0.0.1' ? 'localhost' : 'all'),
+			checkForUpdates: typeof raw?.checkForUpdates === 'boolean' ? raw.checkForUpdates : true,
+			includePrerelease: raw?.includePrerelease === true,
 			p2pEnabled: raw?.p2pEnabled === true,
 			p2pRoomCode: normalizeP2pRoomCode(raw?.p2pRoomCode || ''),
 			p2pWebUrl: normalizeP2pWebUrl(raw?.p2pWebUrl || DEFAULT_P2P_WEB_URL),
@@ -232,6 +235,14 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 				if (patch.networkScope !== 'localhost' && patch.networkScope !== 'lan' && patch.networkScope !== 'all') { const error = new Error('networkScope must be localhost, lan, or all.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.networkScope = patch.networkScope;
 			}
+			if (Object.hasOwn(patch, 'checkForUpdates')) {
+				if (typeof patch.checkForUpdates !== 'boolean') { const error = new Error('checkForUpdates must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.checkForUpdates = patch.checkForUpdates;
+			}
+			if (Object.hasOwn(patch, 'includePrerelease')) {
+				if (typeof patch.includePrerelease !== 'boolean') { const error = new Error('includePrerelease must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.includePrerelease = patch.includePrerelease;
+			}
 			if (Object.hasOwn(patch, 'p2pEnabled')) {
 				if (typeof patch.p2pEnabled !== 'boolean') { const error = new Error('p2pEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.p2pEnabled = patch.p2pEnabled;
@@ -292,6 +303,9 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 				if (next.networkScope !== 'localhost' && liveHost === '127.0.0.1' && setHost) {
 					void Promise.resolve(setHost('0.0.0.0')).then(() => { liveHost = '0.0.0.0'; }).catch(() => {});
 				}
+			}
+			if (previous.checkForUpdates !== next.checkForUpdates || previous.includePrerelease !== next.includePrerelease) {
+				updateChecker?.syncSettings(previous, next);
 			}
 			if (previous.guestEnabled && !next.guestEnabled) {
 				if (guests.size) {
@@ -406,6 +420,8 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			if (rotationFinished) return { status: 200, body: { roomCode: nextCode }, rotationFinished: true };
 			return { status: 200, body: { ...p2p.snapshot(), roomCode: nextCode } };
 		}
+		if (method === 'update-status') return { status: 200, body: updateChecker.snapshot() };
+		if (method === 'check-updates') return { status: 200, body: await updateChecker.check() };
 		if (method === 'network-config') {
 			return { status: 200, body: { host: liveHost, port: livePort, canChangeHost: Boolean(setHost), canChangePassword: Boolean(setOwnerPassword) } };
 		}
@@ -769,6 +785,14 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 					const result = await dispatch('p2p-rotate', {}, { clientIp, userAgent: clientUa });
 					json(result.status, result.body); return;
 				}
+				if (url.pathname === '/api/updates' && request.method === 'GET') {
+					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
+					json(200, updateChecker.snapshot()); return;
+				}
+				if (url.pathname === '/api/updates/check' && request.method === 'POST') {
+					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
+					json(200, await updateChecker.check()); return;
+				}
 				if (url.pathname === '/api/guests') {
 					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
 					if (request.method === 'GET') {
@@ -870,10 +894,22 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			}
 		}
 	});
+	const updateChecker = createUpdateChecker({
+		currentVersion: updateVersion || __APP_VERSION__,
+		slug: __APP_SLUG_NAME__,
+		...(updateFetch ? { fetchImpl: updateFetch } : {}),
+		getSettings: () => globalSettings,
+		onAvailable(status) {
+			if (process.env.ENDERWIRE_MINECRAFT_NOTICES === '1') {
+				console.log(`ENDERWIRE_UPDATE_AVAILABLE:${status.latestVersion}|${status.latestPrerelease ? 'beta' : 'stable'}|${status.releaseUrl}`);
+			}
+		}
+	});
 	server.p2p = p2p;
-	server.closeSockets = attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled: () => globalSettings.guestEnabled === true, isNetworkAllowed, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, onConnection: postBridgeMessage });
-	server.on('listening', () => { if (getPassword) void watchPassword(); syncP2pFromSettings(); journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
-	server.on('close', () => { clearTimeout(passwordWatch); p2p.stop(); recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
+	server.updateChecker = updateChecker;
+	server.closeSockets = attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled: () => globalSettings.guestEnabled === true, isNetworkAllowed, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, updateChecker, onConnection: postBridgeMessage });
+	server.on('listening', () => { if (getPassword) void watchPassword(); syncP2pFromSettings(); if (checkUpdatesOnStart) updateChecker.schedule(); journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
+	server.on('close', () => { clearTimeout(passwordWatch); updateChecker.stop(); p2p.stop(); recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
 	return server;
 }
 
@@ -979,6 +1015,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		auctionHistoryPreferences: createSellPreferences(resolve(userDataDir, 'auction-history.json')),
 		marketStore: createMarketStore(resolve(userDataDir, 'market'), resolve(cacheDir, 'market-icons')),
 		recordMarket: true,
+		checkUpdatesOnStart: true,
 		journal: createJournal(resolve(userDataDir, 'logs')),
 		accessLog: createAccessLog(resolve(userDataDir, 'logs', 'connections.jsonl')),
 		dev,

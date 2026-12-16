@@ -11,7 +11,7 @@ function sessionTag(id) {
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
 }
 
-export function attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled = () => false, isNetworkAllowed = () => true, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp = request => request.socket.remoteAddress || '', request: dispatch, channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, onConnection = () => {} }) {
+export function attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled = () => false, isNetworkAllowed = () => true, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp = request => request.socket.remoteAddress || '', request: dispatch, channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, updateChecker, onConnection = () => {} }) {
 	const sockets = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
 	const clients = new Set();
 	function syncStreamStatus() {
@@ -46,7 +46,7 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 		ws.authenticated = false;
 		ws.closeDetail = '';
 		let subscription;
-		let unsubscribeIpGuard; let unsubscribeAccess; let unsubscribeSettings; let unsubscribeJournal; let unsubscribeSell; let unsubscribeOrders; let unsubscribeMarket; let unsubscribeP2p;
+		let unsubscribeIpGuard; let unsubscribeAccess; let unsubscribeSettings; let unsubscribeJournal; let unsubscribeSell; let unsubscribeOrders; let unsubscribeMarket; let unsubscribeP2p; let unsubscribeUpdate;
 		let preview;
 		let nextFrame = 0;
 		let pending = 0;
@@ -174,6 +174,7 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 						unsubscribeAccess = accessLog?.subscribe(value => publish('access', { ...value, yourConnId: ws.connId }));
 						unsubscribeIpGuard = ipGuard?.subscribe(value => publish('ip-guard', { ...value, yourIp: ws.ip }));
 						unsubscribeP2p = p2p?.subscribe(value => publish('p2p', value));
+						unsubscribeUpdate = updateChecker?.subscribe(value => publish('update', value));
 					} else {
 						let lastGuestSummary = '';
 						unsubscribeAccess = accessLog?.subscribe(value => {
@@ -210,7 +211,7 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 				catch { send({ type: 'error', error: 'Could not configure preview settings' }); }
 				return;
 			}
-			if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'connect', 'disconnect', 'enable', 'stop', 'suggest', 'sell-start', 'sell-configure', 'sell-resume', 'sell-toggle', 'sell-refresh', 'sell-skip-cooldown', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings', 'save-settings', 'access', 'access-history', 'blocked-ips', 'block-ip', 'unblock-ip', 'touch-layouts', 'save-touch-layout', 'disconnect-guest', 'disconnect-all-guests', 'ip-lookup', 'p2p-status', 'p2p-rotate', 'network-config', 'save-network-config', 'set-owner-password'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'settings', 'access', 'blocked-ips', 'touch-layouts', 'disconnect-all-guests', 'p2p-status', 'p2p-rotate', 'network-config'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
+			if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'connect', 'disconnect', 'enable', 'stop', 'suggest', 'sell-start', 'sell-configure', 'sell-resume', 'sell-toggle', 'sell-refresh', 'sell-skip-cooldown', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings', 'save-settings', 'access', 'access-history', 'blocked-ips', 'block-ip', 'unblock-ip', 'touch-layouts', 'save-touch-layout', 'disconnect-guest', 'disconnect-all-guests', 'ip-lookup', 'p2p-status', 'p2p-rotate', 'network-config', 'save-network-config', 'set-owner-password', 'update-status', 'check-updates'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'settings', 'access', 'blocked-ips', 'touch-layouts', 'disconnect-all-guests', 'p2p-status', 'p2p-rotate', 'network-config', 'update-status', 'check-updates'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
 			if (guest && !['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings', 'touch-layouts'].includes(message.method)) { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
 			if (guest && message.method === 'auction-history' && message.body.operation !== 'list') { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
 			if (pending >= 32) { send({ type: 'response', id: message.id, status: 429, body: { error: 'Too many pending requests' } }); return; }
@@ -251,7 +252,7 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 			clients.delete(ws);
 			if (authenticated && path === '/api/control' && process.env.ENDERWIRE_MINECRAFT_NOTICES === '1') console.log(`ENDERWIRE_BROWSER_DISCONNECTED:${guest ? 'guest' : 'owner'}`);
 			clearTimeout(timeout); clearInterval(heartbeat);
-			subscription?.close(); unsubscribeIpGuard?.(); unsubscribeAccess?.(); unsubscribeSettings?.(); unsubscribeJournal?.(); unsubscribeSell?.(); unsubscribeOrders?.(); unsubscribeMarket?.(); unsubscribeP2p?.();
+			subscription?.close(); unsubscribeIpGuard?.(); unsubscribeAccess?.(); unsubscribeSettings?.(); unsubscribeJournal?.(); unsubscribeSell?.(); unsubscribeOrders?.(); unsubscribeMarket?.(); unsubscribeP2p?.(); unsubscribeUpdate?.();
 			if (authenticated && path === '/api/control') {
 				if (process.env.ENDERWIRE_MINECRAFT_NOTICES !== '1') onConnection(`[EnderWire] ${guest ? 'Guest' : 'Owner'} disconnected.`);
 				accessLog?.setActive(ws.connId, null);

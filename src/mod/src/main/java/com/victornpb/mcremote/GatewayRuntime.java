@@ -413,6 +413,21 @@ public final class GatewayRuntime implements AutoCloseable {
 							if (!shareUrl.isEmpty()) {
 								notice(prefix().append(Component.literal("P2P ready: ").withStyle(ChatFormatting.GREEN)).append(link(shareUrl)));
 							}
+						} else if (line.startsWith("ENDERWIRE_UPDATE_AVAILABLE:")) {
+							String payload = line.substring("ENDERWIRE_UPDATE_AVAILABLE:".length()).trim();
+							String[] parts = payload.split("\\|", 3);
+							String latest = parts.length > 0 ? parts[0].trim() : "";
+							boolean beta = parts.length > 1 && parts[1].trim().equals("beta");
+							String url = parts.length > 2 ? parts[2].trim() : "";
+							if (!latest.isEmpty()) {
+								MutableComponent updateMsg = prefix()
+									.append(Component.literal("Update available: ").withStyle(ChatFormatting.YELLOW))
+									.append(Component.literal("v" + latest + (beta ? " (Beta)" : "")).withStyle(ChatFormatting.GREEN));
+								if (!url.isEmpty()) {
+									updateMsg.append(Component.literal(" — ").withStyle(ChatFormatting.GRAY)).append(link(url));
+								}
+								notice(updateMsg);
+							}
 						} else {
 							logger.info("Gateway: {}", line);
 						}
@@ -693,6 +708,29 @@ public final class GatewayRuntime implements AutoCloseable {
 		} catch (Exception error) { noticeError("Could not rotate P2P room: " + error.getMessage()); }
 	}
 
+	private void checkUpdatesCommand() {
+		try {
+			var body = JsonParser.parseString(gatewayRequest("POST", "/api/updates/check", "{}")).getAsJsonObject();
+			if (body.has("error") && !body.get("error").isJsonNull()) {
+				noticeWarn("Update check: " + body.get("error").getAsString());
+				return;
+			}
+			boolean available = body.has("available") && body.get("available").getAsBoolean();
+			String latest = body.has("latestVersion") && !body.get("latestVersion").isJsonNull() ? body.get("latestVersion").getAsString() : "";
+			boolean beta = body.has("latestPrerelease") && body.get("latestPrerelease").getAsBoolean();
+			String url = body.has("releaseUrl") && !body.get("releaseUrl").isJsonNull() ? body.get("releaseUrl").getAsString() : "";
+			if (available && !latest.isEmpty()) {
+				MutableComponent updateMsg = prefix()
+					.append(Component.literal("Update available: ").withStyle(ChatFormatting.YELLOW))
+					.append(Component.literal("v" + latest + (beta ? " (Beta)" : "")).withStyle(ChatFormatting.GREEN));
+				if (!url.isEmpty()) updateMsg.append(Component.literal(" — ").withStyle(ChatFormatting.GRAY)).append(link(url));
+				notice(updateMsg);
+			} else {
+				noticeOk("EnderWire v" + version + " is up to date.");
+			}
+		} catch (Exception error) { noticeError("Could not check for updates: " + error.getMessage()); }
+	}
+
 	private void reloadConfig() {
 		try {
 			synchronized (this) {
@@ -758,7 +796,8 @@ public final class GatewayRuntime implements AutoCloseable {
 	private void registerCommands() {
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(ClientCommands.literal("enderwire")
 			.executes(context -> { context.getSource().sendFeedback(statusComponent()); return 1; })
-			.then(ClientCommands.literal("help").executes(context -> { context.getSource().sendFeedback(msg("Commands: start|stop [both|bridge|gateway], status, setup, connections, port <port>, host local|lan, password <pw>, guest enable|disable|password|clear, p2p enable|disable|status|rotate, reload, disconnect, update, clear-cache, clear-logs, reset-userdata, version", ChatFormatting.GRAY)); return 1; }))
+			.then(ClientCommands.literal("help").executes(context -> { context.getSource().sendFeedback(msg("Commands: start|stop [both|bridge|gateway], status, setup, connections, port <port>, host local|lan, password <pw>, guest enable|disable|password|clear, p2p enable|disable|status|rotate, check-update, reload, disconnect, update, clear-cache, clear-logs, reset-userdata, version", ChatFormatting.GRAY)); return 1; }))
+			.then(ClientCommands.literal("check-update").executes(context -> { worker.execute(this::checkUpdatesCommand); return 1; }))
 			.then(ClientCommands.literal("version").executes(context -> { context.getSource().sendFeedback(msg("v" + version + " (bridge API v1)", ChatFormatting.GRAY)); return 1; }))
 			.then(ClientCommands.literal("connections").executes(context -> { worker.execute(this::showConnections); return 1; }))
 			.then(ClientCommands.literal("reload").executes(context -> { worker.execute(this::reloadConfig); return 1; }))

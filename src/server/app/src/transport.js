@@ -3,7 +3,7 @@ import { BRIDGE_OFFLINE_MESSAGE } from '../../shared/bridge.js';
 import { createRequestId } from './request-id.js';
 import { decodeFrame } from './frame.js';
 
-export function createLiveTransport({ baseUrl, password, onState, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onP2p = () => {}, onStatus = () => {}, onLoginStep = () => {}, WebSocketImpl = globalThis.WebSocket }) {
+export function createLiveTransport({ baseUrl, password, onState, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onP2p = () => {}, onUpdate = () => {}, onStatus = () => {}, onLoginStep = () => {}, WebSocketImpl = globalThis.WebSocket }) {
 	const endpoint = new URL(baseUrl || globalThis.location.origin);
 	endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
 	endpoint.pathname = '/api/control'; endpoint.search = ''; endpoint.hash = '';
@@ -60,6 +60,7 @@ export function createLiveTransport({ baseUrl, password, onState, onIpGuard = ()
 			if (message.type === 'orders') { onOrders(apply('orders', message)); return; }
 			if (message.type === 'sell') { onSell(apply('sell', message)); return; }
 			if (message.type === 'p2p') { onP2p(apply('p2p', message)); return; }
+			if (message.type === 'update') { onUpdate(apply('update', message)); return; }
 			if (message.type === 'error' || message.type === 'offline') {
 			onLoginStep('The gateway reported a sign-in or game connection error.');
 				online = false;

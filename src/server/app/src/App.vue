@@ -129,6 +129,11 @@
 				<span v-if="ui.state.player" class="telemetry-divider" aria-hidden="true"></span>
 				<div class="top-money" aria-label="Money"><strong v-if="moneyBalance">{{ moneyBalance }}</strong><strong v-else>Unavailable</strong></div>
 			</div>
+			<a v-if="!ui.guest && ui.globalSettings.checkForUpdates && ui.update.available" class="top-update-pill" :href="ui.update.releaseUrl" target="_blank" rel="noopener noreferrer" :title="`Update available: v${ui.update.latestVersion}${ui.update.latestPrerelease ? ' (Beta)' : ''}`" data-local-keys>
+				<span class="top-update-dot" aria-hidden="true"></span>
+				<span>v{{ ui.update.latestVersion }}</span>
+				<span v-if="ui.update.latestPrerelease" class="update-beta-tag">Beta</span>
+			</a>
 			<button v-if="!ui.guest && activeConnectionCount > 1" class="top-connections" :class="{ 'has-guests': activeGuestCount > 0 }" type="button" :aria-label="connectionIndicatorLabel" :title="connectionIndicatorTitle" @click="openConnections" data-local-keys>
 				<UiIcon name="users" />
 				<span class="top-connections-count">{{ activeConnectionCount }}</span>
@@ -470,6 +475,62 @@
 										</div>
 									</div>
 								</div>
+								<div v-if="!ui.guest" id="cp-updates" class="cp-card">
+									<div class="cp-card-header">
+										<div class="cp-card-title">
+											<UiIcon name="refresh" class="cp-card-icon" />
+											<h2>Updates</h2>
+										</div>
+										<span v-if="ui.update.available && ui.globalSettings.checkForUpdates" class="update-status-pill">Update available</span>
+										<span v-else-if="ui.update.latestVersion && !ui.update.available" class="cp-card-meta">Up to date</span>
+										<span v-else class="cp-card-meta">GitHub Releases</span>
+									</div>
+									<div class="cp-card-body cp-settings-list">
+										<label class="cp-setting-row cp-toggle-row" for="cp-check-updates">
+											<span class="cp-setting-info">
+												<span class="cp-setting-title">Check for updates</span>
+												<span class="cp-setting-desc">Check GitHub Releases for new versions on startup and show a link when an update is available.</span>
+											</span>
+											<span class="cp-switch-wrap">
+												<input id="cp-check-updates" class="cp-toggle-input" type="checkbox" :checked="ui.globalSettings.checkForUpdates" :disabled="ui.settingsSaving" @change="saveGlobalSettings({ checkForUpdates: $event.target.checked })">
+												<span class="cp-switch" aria-hidden="true"></span>
+											</span>
+										</label>
+										<label class="cp-setting-row cp-toggle-row cp-nested-row" for="cp-include-prerelease">
+											<span class="cp-setting-info">
+												<span class="cp-setting-title">Include pre-release (beta) versions</span>
+												<span class="cp-setting-desc">Include beta pre-releases when checking for updates.</span>
+											</span>
+											<span class="cp-switch-wrap">
+												<input id="cp-include-prerelease" class="cp-toggle-input" type="checkbox" :checked="ui.globalSettings.includePrerelease" :disabled="ui.settingsSaving || !ui.globalSettings.checkForUpdates" @change="saveGlobalSettings({ includePrerelease: $event.target.checked })">
+												<span class="cp-switch" aria-hidden="true"></span>
+											</span>
+										</label>
+										<div class="update-details-block">
+											<div class="update-detail-row">
+												<span>Current version</span>
+												<strong>v{{ ui.update.currentVersion || appVersion }}</strong>
+											</div>
+											<div class="update-detail-row">
+												<span>Latest version</span>
+												<a v-if="ui.update.latestVersion" class="update-version-link" :class="{ 'is-available': ui.update.available }" :href="ui.update.releaseUrl" target="_blank" rel="noopener noreferrer">
+													<span>v{{ ui.update.latestVersion }}</span>
+													<span v-if="ui.update.latestPrerelease" class="update-beta-tag">Beta</span>
+												</a>
+												<strong v-else>Not checked</strong>
+											</div>
+											<div class="update-detail-row">
+												<span>Last checked</span>
+												<strong>{{ formatUpdateTime(ui.update.checkedAt) }}</strong>
+											</div>
+											<p v-if="ui.update.error" class="update-error" role="status">{{ ui.update.error }}</p>
+											<div class="update-actions">
+												<button type="button" class="inv-btn" :disabled="ui.update.checking" @click="checkForUpdatesNow">{{ ui.update.checking ? 'Checking...' : 'Check for Updates' }}</button>
+												<a v-if="ui.update.available" class="inv-btn inv-btn-accent" :href="ui.update.releaseUrl" target="_blank" rel="noopener noreferrer">View Update</a>
+											</div>
+										</div>
+									</div>
+								</div>
 							</div>
 							<div v-else-if="activeSettingsSection === 'automation'" class="cp-group">
 								<div id="cp-features" class="cp-card">
@@ -742,7 +803,7 @@ function readRouteLocation() {
 }
 const initialP2pRoom = extractInitialP2pRoom();
 const initialP2pPin = extractInitialP2pPin();
-const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, p2pEditingRoom: !initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, networkScope: 'all', p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, network: { host: '0.0.0.0', port: 3000, canChangeHost: false, canChangePassword: false }, savingHost: false, savingPassword: false, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, p2pEditingRoom: !initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, networkScope: 'all', checkForUpdates: true, includePrerelease: false, p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, update: { currentVersion: appVersion, latestVersion: null, latestPrerelease: false, releaseUrl: 'https://github.com/victornpb/EnderWire/releases/latest', available: false, checking: false, checkedAt: null, error: null }, network: { host: '0.0.0.0', port: 3000, canChangeHost: false, canChangePassword: false }, savingHost: false, savingPassword: false, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 ui.trustedP2pPin = initialP2pPin;
 ui.trustedP2pRoom = initialP2pPin ? initialP2pRoom : '';
 let chatTimer;
@@ -871,6 +932,8 @@ function applySettings(value) {
 	if (Object.hasOwn(value, 'guestStreamEnabled')) ui.globalSettings.guestStreamEnabled = value.guestStreamEnabled !== false;
 	if (Object.hasOwn(value, 'guestPassword')) ui.globalSettings.guestPassword = typeof value.guestPassword === 'string' ? value.guestPassword : '';
 	if (value.networkScope === 'localhost' || value.networkScope === 'lan' || value.networkScope === 'all') ui.globalSettings.networkScope = value.networkScope;
+	if (Object.hasOwn(value, 'checkForUpdates')) ui.globalSettings.checkForUpdates = value.checkForUpdates !== false;
+	if (Object.hasOwn(value, 'includePrerelease')) ui.globalSettings.includePrerelease = value.includePrerelease === true;
 	if (Object.hasOwn(value, 'p2pEnabled')) ui.globalSettings.p2pEnabled = value.p2pEnabled === true;
 	if (Object.hasOwn(value, 'p2pRoomCode')) ui.globalSettings.p2pRoomCode = typeof value.p2pRoomCode === 'string' ? value.p2pRoomCode : '';
 	if (Object.hasOwn(value, 'p2pWebUrl')) ui.globalSettings.p2pWebUrl = typeof value.p2pWebUrl === 'string' ? value.p2pWebUrl : DEFAULT_P2P_WEB_URL;
@@ -888,6 +951,28 @@ function applySettings(value) {
 function applyP2p(value) {
 	if (!value || typeof value !== 'object') return;
 	Object.assign(ui.p2p, value);
+}
+function applyUpdate(value) {
+	if (!value || typeof value !== 'object') return;
+	Object.assign(ui.update, value);
+}
+function formatUpdateTime(value) {
+	if (!value) return 'Never';
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return 'Never';
+	return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+async function checkForUpdatesNow() {
+	if (ui.guest || !ui.remote || ui.update.checking) return;
+	ui.update.checking = true;
+	ui.update.error = null;
+	try {
+		applyUpdate(await ui.remote.checkUpdates());
+	} catch (error) {
+		ui.update.error = error.message || 'Could not check for updates.';
+	} finally {
+		ui.update.checking = false;
+	}
 }
 function applyIpGuard(value) {
 	if (!value || typeof value !== 'object') return;
@@ -992,7 +1077,7 @@ async function saveGlobalSettings(patch) {
 		if (Object.hasOwn(patch, 'guestPassword')) ui.notice = patch.guestPassword ? 'Guest password updated.' : 'Guest password cleared.';
 		else if (Object.hasOwn(patch, 'ipProtection')) ui.notice = 'IP protection settings saved.';
 		else if (Object.hasOwn(patch, 'p2pEnabled')) ui.notice = patch.p2pEnabled ? 'P2P remote access enabled.' : 'P2P remote access disabled.';
-		else if (Object.hasOwn(patch, 'networkScope')) ui.notice = patch.networkScope === 'localhost' ? 'Direct HTTP access restricted to Localhost.' : patch.networkScope === 'lan' ? 'Direct HTTP access restricted to LAN.' : 'Direct HTTP access set to All IPs.';
+		else if (Object.hasOwn(patch, 'networkScope')) ui.notice = patch.networkScope === 'localhost' ? 'Direct HTTP access set to Local only.' : patch.networkScope === 'lan' ? 'Direct HTTP access set to Local + LAN.' : 'Direct HTTP access set to Local + LAN + External.';
 		else if (Object.hasOwn(patch, 'p2pWebUrl')) ui.notice = 'P2P web app URL saved.';
 	} catch (error) {
 		applySettings(previous);
@@ -1991,7 +2076,7 @@ async function setLoginRole(guest) {
 const loginDetails = reactive({ open: false, steps: [] });
 
 async function connect(restore = false) {
-	if (ui.connecting) return;
+	if (ui.connecting && !restore) return;
 	const started = performance.now();
 	let recording = true;
 	loginDetails.steps = [];
@@ -2028,7 +2113,7 @@ async function connect(restore = false) {
 			if (ui.guest) { ui.tab = 'inventory'; ui.mode = 'inspect'; }
 			remote = createRemote({});
 		}
-		await remote.connect({ onLoginStep, onState(state) { if (!ui.desktopBusy) applyState(state); }, onIpGuard: applyIpGuard, onAccess: applyAccess, onSettings: applySettings, onJournal: applyJournal, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onP2p: applyP2p, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
+		await remote.connect({ onLoginStep, onState(state) { if (!ui.desktopBusy) applyState(state); }, onIpGuard: applyIpGuard, onAccess: applyAccess, onSettings: applySettings, onJournal: applyJournal, onSell: applySell, onOrders: applyOrders, onMarket: applyMarket, onP2p: applyP2p, onUpdate: applyUpdate, onStatus(online, error) { const reconnecting = ui.offline; ui.offline = !online; ui.connectionError = online ? '' : error; if (online && reconnecting && onDonutSmp.value) showRunningDonutJob(); if (!online) { leaveDonutSmp(); desktop?.cancel(); ui.gesture = null; } } });
 		ui.remote = markRaw(remote);
 		if (!ui.guest) void loadNetworkConfig();
 		if (legacySellDraft && !ui.sell.directives?.length && ui.sell.version === 0) {
@@ -3351,6 +3436,102 @@ img { image-rendering: pixelated; }
 	align-items: center;
 	gap: 6px;
 	flex: none;
+}
+.top-update-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 26px;
+	padding: 2px 9px;
+	margin-left: 8px;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 70%, transparent);
+	border-radius: 3px;
+	background: #2b2917;
+	color: var(--accent);
+	font-size: 11px;
+	text-decoration: none;
+	white-space: nowrap;
+}
+.top-update-pill:hover {
+	background: #3a371d;
+	border-color: var(--accent);
+	color: var(--white);
+}
+.top-update-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--accent);
+	flex: none;
+}
+.update-status-pill {
+	padding: 2px 8px;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 60%, transparent);
+	border-radius: 999px;
+	background: #2b2917;
+	color: var(--accent);
+	font-size: 11px;
+}
+.cp-nested-row {
+	padding-left: 28px;
+}
+.update-details-block {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 14px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
+}
+.update-detail-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: 12px;
+	color: var(--muted);
+}
+.update-detail-row strong {
+	font-weight: normal;
+	color: var(--text);
+}
+.update-version-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--text);
+	text-decoration: none;
+}
+.update-version-link:hover {
+	color: var(--white);
+	text-decoration: underline;
+}
+.update-version-link.is-available {
+	color: var(--accent);
+}
+.update-beta-tag {
+	padding: 1px 5px;
+	border-radius: 2px;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 60%, transparent);
+	background: #252212;
+	color: var(--accent);
+	font-size: 9.5px;
+	text-transform: uppercase;
+	letter-spacing: .04em;
+}
+.update-error {
+	margin: 2px 0 0;
+	color: var(--error);
+	font-size: 11.5px;
+}
+.update-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	margin-top: 4px;
+}
+.update-actions a.inv-btn {
+	text-decoration: none;
 }
 .cp-warning {
 	margin: 0 14px 12px;

@@ -45,6 +45,7 @@ export function createP2pTransport({
 	onOrders = () => {},
 	onMarket = () => {},
 	onP2p = () => {},
+	onUpdate = () => {},
 	onStatus = () => {},
 	onLoginStep = () => {},
 	WebSocketImpl = globalThis.WebSocket,
@@ -209,6 +210,7 @@ export function createP2pTransport({
 			if (message.type === 'orders') { onOrders(apply('orders', message)); return; }
 			if (message.type === 'sell') { onSell(apply('sell', message)); return; }
 			if (message.type === 'p2p') { onP2p(apply('p2p', message)); return; }
+			if (message.type === 'update') { onUpdate(apply('update', message)); return; }
 			if (message.type === 'error' || message.type === 'offline') {
 				onLoginStep('The gateway reported a sign-in or game connection error.');
 				online = false;

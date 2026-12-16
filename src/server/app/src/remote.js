@@ -31,10 +31,10 @@ export function createRemote({ baseUrl = '', password, p2p = null, fetchImpl = g
 	}
 	const remote = {
 		isP2p: Boolean(p2p),
-		async connect({ onState = () => {}, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onP2p = () => {}, onStatus = () => {}, onLoginStep = () => {} } = {}) {
+		async connect({ onState = () => {}, onIpGuard = () => {}, onAccess = () => {}, onSettings = () => {}, onJournal = () => {}, onSell = () => {}, onOrders = () => {}, onMarket = () => {}, onP2p = () => {}, onUpdate = () => {}, onStatus = () => {}, onLoginStep = () => {} } = {}) {
 			live?.close();
 			const callbacks = {
-				onIpGuard, onAccess, onSettings, onJournal, onSell, onOrders, onMarket, onP2p, onLoginStep,
+				onIpGuard, onAccess, onSettings, onJournal, onSell, onOrders, onMarket, onP2p, onUpdate, onLoginStep,
 				onState(state) { onState(state); for (const listener of subscribers) listener(state); },
 				onStatus(online, error) { onStatus(online, error); if (!online) for (const listener of subscribers) listener(null); }
 			};
@@ -56,6 +56,8 @@ export function createRemote({ baseUrl = '', password, p2p = null, fetchImpl = g
 		ipLookup: ip => live ? live.request('ip-lookup', { ip }) : fetchImpl(`${baseUrl}/api/ip-lookup?ip=${encodeURIComponent(ip)}`).then(r => r.json()),
 		p2pStatus: signal => request('p2p-status', undefined, signal),
 		rotateP2pRoom: signal => request('p2p-rotate', {}, signal),
+		updateStatus: signal => request('update-status', undefined, signal),
+		checkUpdates: signal => request('check-updates', {}, signal),
 		networkConfig: signal => request('network-config', undefined, signal),
 		saveNetworkConfig: (patch, signal) => request('save-network-config', patch, signal),
 		setOwnerPassword: (password, signal) => request('set-owner-password', { password }, signal),

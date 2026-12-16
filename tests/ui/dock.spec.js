@@ -17,8 +17,11 @@ test('first launch opens chat and PiP on desktop and keeps both off on mobile', 
 
 	// Fresh desktop launch (1440x900) with empty storage: both chat panel and PiP start open.
 	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.request.delete('/api/session');
 	await page.evaluate(() => localStorage.clear());
 	await page.goto('/');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	await expect(page.getByRole('region', { name: 'Docked chat' })).toBeVisible();
 	await expect(page.getByRole('region', { name: 'Game picture-in-picture' })).toBeVisible();
 	await expect(page.getByRole('region', { name: 'Game picture-in-picture' })).toHaveCSS('position', 'absolute');
@@ -138,7 +141,7 @@ test('drag and keyboard resizing, collapse, position and hotbar choices persist 
 	await page.getByRole('button', { name: 'Collapse chat', exact: true }).click();
 	await expect(page.getByRole('separator')).toHaveCount(0);
 	await page.reload();
-	await expect(page.getByRole('contentinfo', { name: 'Player HUD', exact: true })).toHaveCount(0);
+	await expect(menu).toBeVisible();
 	await menu.click();
 	await expect(page.getByRole('button', { name: 'Toggle hotbar', exact: true })).toHaveAttribute('aria-pressed', 'false');
 	await expect(page.getByRole('button', { name: 'Toggle chat panel', exact: true })).toHaveAttribute('aria-pressed', 'false');
@@ -168,9 +171,14 @@ test('effect descriptions and held-item text stay in the status popover', async 
 
 
 test('dock and hotbar keyboard controls do not send movement to the game', async ({ page, request }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	await page.getByRole('separator', { name: 'Resize chat', exact: true }).focus();
 	await page.keyboard.press('ArrowUp');
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
 	await page.getByRole('button', { name: 'Toggle hotbar', exact: true }).focus();
 	await page.keyboard.press('Space');
 	await expect(page.getByRole('button', { name: 'Toggle hotbar', exact: true })).toHaveAttribute('aria-pressed', 'false');
@@ -205,6 +213,7 @@ test('compact status and top-bar vitals update and full meters remain available'
 	await expect(top.getByRole('img', { name: 'Health: 3 of 20', exact: true })).toBeVisible();
 	await expect(top.getByRole('img', { name: 'Hunger: 4 of 20', exact: true })).toBeVisible();
 	await page.reload();
+	await expect(top.getByRole('button', { name: 'Cycle player status display', exact: true })).toBeVisible();
 	await expect(top.getByRole('button', { name: 'Cycle player status display', exact: true })).toHaveAttribute('data-status-mode', 'compact');
 });
 
@@ -251,8 +260,11 @@ test('top bar toggles the complete hotbar and chat and follows the equipped slot
 test('chat command history supports ArrowUp/ArrowDown on desktop and focused Up/Down buttons on mobile', async ({ page }) => {
 	// Desktop ArrowUp / ArrowDown in docked chat (no mobile Up/Down bar).
 	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.request.delete('/api/session');
 	await page.evaluate(() => localStorage.clear());
 	await page.goto('/');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	const dockInput = page.getByLabel('Message or slash command', { exact: true });
 	await expect(dockInput).toBeEnabled();
 	await dockInput.focus();
@@ -318,6 +330,7 @@ test('scrolling to the top of chat fetches older history pages and preserves scr
 	await page.goto('/chat');
 
 	const log = page.getByRole('log', { name: 'Minecraft chat', exact: true });
+	await expect(log).toBeVisible();
 	const oldestMessage = log.getByText('Older message #1', { exact: true });
 	await expect(log).toContainText('Older message #260');
 	await expect(oldestMessage).toHaveCount(0);

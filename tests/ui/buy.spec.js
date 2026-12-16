@@ -326,7 +326,7 @@ test('Buy Auction filters live results and clicks the guarded native slot on the
 	}
 	await page.getByRole('button', { name: 'Close auction' }).click();
 	await expect(table).toHaveCount(0);
-	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
+	await page.getByRole('button', { name: 'Market', exact: true }).click();
 	await page.getByRole('button', { name: 'Buy Auction', exact: true }).click();
 	const recent = page.getByRole('button', { name: 'Repeat search for deepslate' });
 	await expect(recent).toHaveCount(0);

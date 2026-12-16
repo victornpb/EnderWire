@@ -8,6 +8,14 @@ test.beforeEach(async ({ page }) => {
 	await page.request.post('/__fixture', { data: { state, ordersMode: true, delivered: 128 } });
 	await page.goto('/'); await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /Automation/ }).click();
+	for (const label of ['Container inspection', 'Navigation clicks', 'Close inventory', 'Type command', 'Item moves', 'Hotbar selection', 'Between listings']) {
+		await page.getByLabel(label + ' base delay', { exact: true }).fill('0');
+		await page.getByLabel(label + ' random extra', { exact: true }).fill('0');
+	}
+	await page.getByRole('button', { name: 'Save delays', exact: true }).click();
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Orders', exact: true }).click();
 });

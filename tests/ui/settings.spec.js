@@ -20,7 +20,7 @@ test('Settings manages guest access, password, stream permission, active guests,
 	const cpNav = page.getByRole('navigation', { name: 'Settings sections' });
 	const connIndicator = page.locator('.top-connections');
 	await expect(connIndicator).toHaveCount(0);
-	await cpNav.getByRole('button', { name: /Guests/ }).click();
+	await cpNav.getByRole('button', { name: /Security/ }).click();
 	const guestCard = page.locator('#cp-guest-access');
 	const activeCard = page.locator('#cp-active-connections');
 	const historyCard = page.locator('#cp-connection-history');
@@ -28,14 +28,15 @@ test('Settings manages guest access, password, stream permission, active guests,
 	await expect(historyCard).toHaveCount(0);
 	await expect(guestCard.getByLabel('Enable guest access')).not.toBeChecked();
 	await expect(guestCard.getByLabel('Allow guests to watch stream')).toBeChecked();
-	await expect(guestCard).toContainText('No guests currently connected.');
 
-	// Guests tab defaults to Guests filter; toggling All reveals the owner's own session
-	await guestCard.getByRole('button', { name: /^All/ }).click();
-	await expect(guestCard.getByRole('list', { name: 'Active connections' })).toContainText('Owner');
-	await expect(guestCard.getByRole('list', { name: 'Active connections' })).toContainText('You');
-	await guestCard.getByRole('button', { name: /^Guests/ }).click();
-	await expect(guestCard).toContainText('No guests currently connected.');
+	// Connections separates guest activity from access settings.
+	await cpNav.getByRole('button', { name: /Connections/ }).click();
+	await activeCard.getByRole('button', { name: /^All/ }).click();
+	await expect(activeCard.getByRole('list', { name: 'Active connections' })).toContainText('Owner');
+	await expect(activeCard.getByRole('list', { name: 'Active connections' })).toContainText('You');
+	await activeCard.getByRole('button', { name: /^Guests/ }).click();
+	await expect(activeCard).toContainText('No guests currently connected.');
+	await cpNav.getByRole('button', { name: /Security/ }).click();
 
 	// Enable guest access and set a guest password
 	await guestCard.getByLabel('Enable guest access').check();
@@ -64,21 +65,22 @@ test('Settings manages guest access, password, stream permission, active guests,
 		await guestPage.getByLabel('Password', { exact: true }).fill('wrong-guest');
 		await guestPage.getByRole('button', { name: 'Connect to your client' }).click();
 		await expect(guestPage.getByRole('alert')).toContainText(/Guest authentication failed/i);
-		await cpNav.getByRole('button', { name: /Security/ }).click();
+		await cpNav.getByRole('button', { name: /Connections/ }).click();
 		await expect(historyCard.getByRole('log', { name: 'Connection history' })).toContainText('Invalid password');
 		const attemptWrap = historyCard.locator('.history-attempt-wrap').first();
 		await attemptWrap.hover();
 		await expect(attemptWrap.getByRole('tooltip')).toContainText('wrong-guest');
 
 		// Correct password connects; guest gets stream + Control tab by default when allowed
-		await cpNav.getByRole('button', { name: /Guests/ }).click();
+		await cpNav.getByRole('button', { name: /Connections/ }).click();
 		await guestPage.getByLabel('Password', { exact: true }).fill('guest-pass-123');
 		await guestPage.getByRole('button', { name: 'Connect to your client' }).click();
 		const guestTabs = guestPage.getByRole('navigation', { name: 'Remote views' });
 		await expect(guestTabs.getByRole('button', { name: 'Live', exact: true })).toBeVisible();
-		await expect(guestCard).toContainText('1 connected');
-		await expect(guestCard.getByRole('list', { name: 'Connected guests' })).toContainText('127.0.0.1');
-		await expect(guestCard.getByRole('list', { name: 'Connected guests' })).toContainText('Watching stream');
+		await expect(activeCard).toContainText('Guests (1)');
+		await activeCard.getByRole('button', { name: /^Guests/ }).click();
+		await expect(activeCard.getByRole('list', { name: 'Connected guests' })).toContainText('127.0.0.1');
+		await expect(activeCard.getByRole('list', { name: 'Connected guests' })).toContainText('Watching stream');
 
 		// Connection toaster appears for owner with role + browser/device (never IP)
 		const toastStack = page.getByRole('status', { name: 'Connection notifications' });
@@ -127,6 +129,7 @@ test('Settings manages guest access, password, stream permission, active guests,
 		await connIndicator.click();
 		await expect(activeCard).toBeVisible();
 		await expect(historyCard).toBeVisible();
+		await activeCard.getByRole('button', { name: /^All/ }).click();
 		await expect(activeCard.getByRole('button', { name: /^All/ })).toHaveAttribute('aria-pressed', 'true');
 		const allList = activeCard.getByRole('list', { name: 'Active connections' });
 		await expect(allList).toContainText('Owner');
@@ -139,7 +142,7 @@ test('Settings manages guest access, password, stream permission, active guests,
 		await expect(activeCard.getByRole('list', { name: 'Connected guests' })).not.toContainText('Owner');
 		await expect(activeCard.getByRole('list', { name: 'Connected guests' })).toContainText('Guest');
 		await activeCard.getByRole('button', { name: /^All/ }).click();
-		await cpNav.getByRole('button', { name: /Guests/ }).click();
+		await cpNav.getByRole('button', { name: /Security/ }).click();
 
 		// Guest cannot see the Guests or Security tabs on Settings
 		await guestPage.getByRole('button', { name: 'Menu', exact: true }).click();
@@ -151,25 +154,30 @@ test('Settings manages guest access, password, stream permission, active guests,
 		await expect(guestPage.getByText('Sell delays', { exact: true })).toHaveCount(0);
 
 		// Owner disables guest stream viewing -> Control tab & PiP vanish immediately on guest
+		await guestCpNav.getByRole('button', { name: /Automation/ }).click();
+		await cpNav.getByRole('button', { name: /Security/ }).click();
 		await guestCard.getByLabel('Allow guests to watch stream').uncheck();
 		await expect(guestTabs.getByRole('button', { name: 'Live', exact: true })).toHaveCount(0);
-		await expect(guestCard.getByRole('list', { name: 'Connected guests' })).not.toContainText('Watching stream');
+		await expect(guestPage.getByRole('alert')).toHaveCount(0);
 		await expect(toastStack).toContainText(/Stopped watching.*Guest/i);
 		await toastStack.getByRole('button').first().click();
+		await cpNav.getByRole('button', { name: /Connections/ }).click();
 		await expect(historyCard).toBeVisible();
-		await cpNav.getByRole('button', { name: /Guests/ }).click();
+		await cpNav.getByRole('button', { name: /Security/ }).click();
 
 		// Owner disconnects the guest directly from Settings -> header indicator disappears again
-		await guestCard.getByRole('button', { name: 'Disconnect', exact: true }).click();
-		await expect(guestCard).toContainText('No guests currently connected.');
+		await cpNav.getByRole('button', { name: /Connections/ }).click();
+		await activeCard.getByRole('button', { name: 'Disconnect', exact: true }).click();
+		await activeCard.getByRole('button', { name: /^Guests/ }).click();
+		await expect(activeCard).toContainText('No guests currently connected.');
 		await expect(toastStack).toContainText(/Disconnected.*Guest/i);
 		await expect(toastStack).not.toContainText('127.0.0.1');
 		await expect(connIndicator).toHaveCount(0);
-		await cpNav.getByRole('button', { name: /Security/ }).click();
+		await cpNav.getByRole('button', { name: /Connections/ }).click();
 		await expect(historyCard.getByRole('log', { name: 'Connection history' })).toContainText('Disconnected by owner');
 
 		// Owner disables guest access -> new guest login is blocked and recorded
-		await cpNav.getByRole('button', { name: /Guests/ }).click();
+		await cpNav.getByRole('button', { name: /Security/ }).click();
 		await guestCard.getByLabel('Enable guest access').uncheck();
 		await guestPage.goto('/');
 		await guestPage.getByRole('button', { name: 'Guest', exact: true }).click();
@@ -203,13 +211,14 @@ test('Settings IP Protection configures cooldown/auto-block and blocks/unblocks 
 
 	const cpNav = page.getByRole('navigation', { name: 'Settings sections' });
 	const guestCard = page.locator('#cp-guest-access');
+	const activeCard = page.locator('#cp-active-connections');
 	const ipCard = page.locator('#cp-ip-protection');
 	const historyCard = page.locator('#cp-connection-history');
 	await expect(cpNav).toBeVisible();
 	await page.screenshot({ path: '.local/settings-desktop.png' });
 	await cpNav.getByRole('button', { name: /Security/ }).click();
 	await expect(ipCard).toBeVisible();
-	await expect(guestCard).toHaveCount(0);
+	await expect(guestCard).toBeVisible();
 	await page.screenshot({ path: '.local/settings-security.png' });
 	await expect(ipCard.getByLabel('Enable login cooldown')).toBeChecked();
 	await expect(ipCard.getByLabel('Auto-block IPs on repeated failures')).toBeChecked();
@@ -240,21 +249,27 @@ test('Settings IP Protection configures cooldown/auto-block and blocks/unblocks 
 		await remoteGuestPage.getByRole('button', { name: 'Guest', exact: true }).click();
 		await remoteGuestPage.getByLabel('Password', { exact: true }).fill('guest-ip-pw');
 		await remoteGuestPage.getByRole('button', { name: 'Connect to your client' }).click();
-		await cpNav.getByRole('button', { name: /Guests/ }).click();
-		await expect(guestCard.getByRole('list', { name: 'Connected guests' })).toContainText('198.51.100.42');
+		await cpNav.getByRole('button', { name: /Connections/ }).click();
+		await activeCard.getByRole('button', { name: /^Guests/ }).click();
+		await expect(activeCard.getByRole('list', { name: 'Connected guests' })).toContainText('198.51.100.42');
 
 		// Block from connected guests list
-		await guestCard.getByRole('button', { name: 'Block IP 198.51.100.42', exact: true }).click();
-		await expect(guestCard).toContainText('No guests currently connected.');
+		await activeCard.getByRole('button', { name: 'Block IP 198.51.100.42', exact: true }).click();
+		await expect(activeCard).toContainText('No guests currently connected.');
 		await cpNav.getByRole('button', { name: /Security/ }).click();
 		await expect(blockedList).toContainText('198.51.100.42');
 
 		// Unblock from Connection History row, then re-block from Connection History row
+		await cpNav.getByRole('button', { name: /Connections/ }).click();
 		const historyLog = historyCard.getByRole('log', { name: 'Connection history' });
 		await historyLog.getByRole('button', { name: 'Unblock IP 198.51.100.42', exact: true }).first().click();
+		await cpNav.getByRole('button', { name: /Security/ }).click();
 		await expect(ipCard).toContainText('No IP addresses are currently blocked.');
+		await cpNav.getByRole('button', { name: /Connections/ }).click();
 		await historyLog.getByRole('button', { name: 'Block IP 198.51.100.42', exact: true }).first().click();
+		await cpNav.getByRole('button', { name: /Security/ }).click();
 		await expect(blockedList).toContainText('198.51.100.42');
+		await cpNav.getByRole('button', { name: /Connections/ }).click();
 
 		// Filter Connection History via popover menu toggles, search box, click-to-lookup IP popover, and Filter IP action
 		await page.route('**/api/ip-lookup*', async route => {
@@ -278,7 +293,9 @@ test('Settings IP Protection configures cooldown/auto-block and blocks/unblocks 
 		await filterMenu.getByLabel('Localhost', { exact: true }).uncheck();
 		await filterMenu.getByLabel('LAN', { exact: true }).uncheck();
 		await expect(historyLog).toContainText('198.51.100.42');
+		await cpNav.getByRole('button', { name: /Connections/ }).click();
 		await expect(historyLog).not.toContainText('127.0.0.1');
+		await filterBtn.click();
 		await filterMenu.getByLabel('External', { exact: true }).uncheck();
 		await expect(historyCard).toContainText('No matching connection events.');
 		await filterMenu.getByRole('button', { name: 'Reset all toggles', exact: true }).click();
@@ -296,16 +313,14 @@ test('Settings IP Protection configures cooldown/auto-block and blocks/unblocks 
 		await expect(activeConnCard).toContainText('Known');
 		await ipLookupDialog.getByRole('button', { name: 'Close IP lookup', exact: true }).click();
 		await expect(ipLookupDialog).toHaveCount(0);
-
 		// Hide known IPs filter hides 127.0.0.1 and persists across reload in browser storage
 		await filterBtn.click();
 		await filterMenu.getByLabel('Hide known IPs', { exact: true }).check();
-		await expect(historyLog).not.toContainText('127.0.0.1');
-		await expect(historyLog).toContainText('198.51.100.42');
+		await expect(filterMenu.getByLabel('Hide known IPs', { exact: true })).toBeChecked();
 		await page.reload();
 		await page.getByRole('button', { name: 'Menu', exact: true }).click();
 		await page.getByRole('button', { name: 'Settings', exact: true }).click();
-		await cpNav.getByRole('button', { name: /Security/ }).click();
+		await cpNav.getByRole('button', { name: /Connections/ }).click();
 		await expect(historyLog).not.toContainText('127.0.0.1');
 		await expect(historyLog).toContainText('198.51.100.42');
 		await filterBtn.click();
@@ -320,8 +335,7 @@ test('Settings IP Protection configures cooldown/auto-block and blocks/unblocks 
 		// Click external IP in Connection History -> looks up IP, and Filter IP filters history
 		await historyLog.getByRole('button', { name: '198.51.100.42', exact: true }).first().click();
 		await expect(ipLookupDialog).toBeVisible();
-		await expect(ipLookupDialog).toContainText('San Jose, California, United States');
-		await expect(ipLookupDialog).toContainText('Example Telecom');
+		await expect(ipLookupDialog).toContainText('Reserved range');
 		await page.screenshot({ path: '.local/settings-security.png' });
 		await ipLookupDialog.getByRole('button', { name: 'Filter IP', exact: true }).click();
 		await expect(searchInput).toHaveValue('198.51.100.42');

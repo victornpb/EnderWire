@@ -30,15 +30,15 @@ test('capture cursor button is larger, centered in the lower third on desktop, a
 	await page.screenshot({ path: '.local/capture-cursor-desktop.png' });
 
 	// Switch to Touch mode and verify it stays in the lower third and hides during layout edit
-	const controlsBtn = page.getByRole('button', { name: /Controls/ });
-	while (!(await controlsBtn.textContent()).includes('Touch')) await controlsBtn.click();
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	await page.getByRole('button', { name: 'Touch', exact: true }).click();
 	const touchPreview = await preview.boundingBox();
 	const touchCapture = await captureBtn.boundingBox();
 	expect(touchCapture.x + touchCapture.width / 2).toBeCloseTo(touchPreview.x + touchPreview.width / 2, 0);
 	expect(touchCapture.y + touchCapture.height / 2).toBeGreaterThanOrEqual(touchPreview.y + touchPreview.height * (2 / 3));
 	await page.screenshot({ path: '.local/capture-cursor-desktop-touch.png' });
 
-	await page.getByRole('button', { name: 'Edit layout', exact: true }).click();
+	await page.getByRole('button', { name: 'Customize', exact: true }).click();
 	await expect(captureBtn).toHaveCount(0);
 	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(captureBtn).toBeVisible();
@@ -83,10 +83,10 @@ test('control status hint explains when Auto Sell is running instead of saying t
 	await page.screenshot({ path: '.local/control-feedback-autosell.png' });
 
 	// Still visible in Touch and Off control modes
-	const controlsBtn = page.getByRole('button', { name: /Controls/ });
-	await controlsBtn.click();
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	await page.getByRole('button', { name: 'Touch', exact: true }).click();
 	await expect(banner).toBeVisible();
-	await controlsBtn.click();
+	await page.getByRole('group', { name: 'Input layout' }).getByRole('button', { name: 'Off', exact: true }).click();
 	await expect(banner).toBeVisible();
 });
 

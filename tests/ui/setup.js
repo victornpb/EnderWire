@@ -10,7 +10,8 @@ export const test = base.extend({
 			let timer;
 			async function request(method, body) {
 				return page.evaluate(async ({ method, body }) => {
-					const response = await fetch(`/api/${method}`, { method: ['state', 'journal'].includes(method) ? 'GET' : 'POST', headers: { 'X-Password': 'foobar', 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+					const endpoint = method === 'save-settings' ? 'settings' : method === 'save-touch-layout' ? 'touch-layouts' : method;
+					const response = await fetch(`/api/${endpoint}`, { method: ['state', 'journal', 'touch-layouts', 'settings'].includes(method) ? 'GET' : 'POST', headers: { 'X-Password': 'foobar', 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
 					return { status: response.status, body: await response.json() };
 				}, { method, body });
 			}

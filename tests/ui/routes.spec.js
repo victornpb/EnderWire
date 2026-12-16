@@ -132,10 +132,14 @@ test('Settings sections route via URL and fall back for guests', async ({ page, 
 	const settingsNav = page.getByRole('navigation', { name: 'Settings sections' });
 	await expect(page).toHaveURL('/settings/security');
 	await expect(settingsNav.getByRole('button', { name: /Security/ })).toHaveAttribute('aria-current', 'page');
+	await expect(page.locator('#cp-guest-access')).toBeVisible();
+	await settingsNav.getByRole('button', { name: /Connections/ }).click();
+	await expect(page).toHaveURL('/settings/connections');
 	await expect(page.locator('#cp-connection-history')).toBeVisible();
 
 	for (const [label, path] of [
-		[/Guests/, '/settings/guests'],
+		[/Connections/, '/settings/connections'],
+		[/Remote P2P/, '/settings/remote'],
 		[/Automation/, '/settings/automation'],
 		[/General/, '/settings']
 	]) {

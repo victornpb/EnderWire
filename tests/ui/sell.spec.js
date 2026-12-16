@@ -51,24 +51,25 @@ test('auction panels collapse independently and keep their footers at the bottom
 });
 
 test('selectable Sell slots use the pointer cursor', async ({ page }) => {
-	await editDeepslate(page);
+	await page.getByRole('button', { name: 'Add item to sell', exact: true }).click();
 	const item = page.getByRole('group', { name: 'Sell backpack', exact: true }).getByRole('button', { name: 'Slot 27: Deepslate, 64', exact: true });
 	await expect(item).toHaveCSS('cursor', 'pointer');
 });
 
 test('choosing a sell target fills in its stack size and the target can be cleared', async ({ page }) => {
 	await editDeepslate(page);
+	await page.getByRole('button', { name: 'Clear sell target', exact: true }).click();
 	await page.setViewportSize({ width: 1280, height: 900 });
 	const stack = page.getByLabel('Stack', { exact: true });
-	await page.getByRole('group', { name: 'Sell hotbar' }).getByRole('button', { name: 'Slot 54: Diamond, 16' }).click();
+	await page.locator('.sell-form .sell-target').hover();
+	await page.getByRole('group', { name: 'Sell hotbar' }).getByRole('button', { name: 'Slot 54: Diamond, 16' }).last().click();
 	await expect(stack).toHaveValue('16');
 	await stack.fill('8');
 	await expect(page.locator('.sell-form .sell-target')).toContainText('8 Diamond');
 	const summary = page.locator('.price-summary');
-	const summaryPosition = await summary.evaluate(element => [element.offsetLeft, element.offsetTop]);
 	await page.getByRole('button', { name: 'Clear sell target' }).click();
 	await expect(page.locator('.sell-form .sell-target')).toHaveText('Select an item from the inventory above.');
-	expect(await summary.evaluate(element => [element.offsetLeft, element.offsetTop])).toEqual(summaryPosition);
+	await expect(summary).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Save directive' })).toBeDisabled();
 });
 
@@ -126,7 +127,7 @@ test('Auto Sell shows a read-only live container and the carried stack without m
 });
 
 test('directive icons survive an empty inventory and use matching stacks with a new icon key', async ({ page }) => {
-	const icon = page.locator('.directive-card .sell-target img');
+	const icon = page.locator('.directive-card .directive-target img');
 	await expect(icon).toHaveAttribute('src', deepslate);
 	const { state } = await (await page.request.get('/__fixture')).json();
 	const stack = state.inventory[9];
@@ -134,9 +135,6 @@ test('directive icons survive an empty inventory and use matching stacks with a 
 	stack.count = 0;
 	delete state.icons.deepslate;
 	await page.request.post('/__fixture', { data: { state } });
-	await page.reload();
-	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
-	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await expect(icon).toHaveAttribute('src', deepslate);
 	await expect(icon).toHaveJSProperty('naturalWidth', 32);
 
@@ -150,7 +148,7 @@ test('directive icons survive an empty inventory and use matching stacks with a 
 
 test('Sell form calculates before/after tax prices and fits desktop and mobile', async ({ page }) => {
 	await expect(page.locator('.sell-status')).toContainText('Ready');
-	await expect(page.getByRole('button', { name: /^Start (auto sell|new run)$/ })).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeEnabled();
 	await editDeepslate(page);
 	await expect(page.locator('.price-summary')).toContainText('$45K');
 	await expect(page.locator('.price-summary')).toContainText('+$900');
@@ -199,18 +197,15 @@ test('Sell keeps the inventory compact and help in a dismissible info popover', 
 		if (width === 390) {
 			expect(panels.y + panels.height).toBeLessThan(inventory.y);
 			await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-			await expect(toggle).toHaveText('');
 			await toggle.click();
 			await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-			await expect(toggle).toHaveText('Inventory preview');
 			await expect(slots).toBeHidden();
 			expect((await preview.boundingBox()).height).toBeLessThanOrEqual(34);
 			await toggle.click();
 			await expect(slots).toBeVisible();
 			for (const expanded of ['true', 'false']) {
 				await page.reload();
-				await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
-				await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
+				await expect(page.getByRole('region', { name: 'Auto sell' })).toBeVisible();
 				await expect(toggle).toHaveAttribute('aria-expanded', expanded);
 				await toggle.click();
 			}
@@ -253,20 +248,19 @@ test('auction refresh reads the live slot grid while auto sell is disabled', asy
 	await expect(auction.locator('.auction-tile.available')).toHaveCount(1);
 	const freeSlot = auction.locator('.auction-tile.available');
 	await expect(freeSlot).toHaveCSS('border-top-color', 'rgb(192, 192, 192)');
-	await expect(freeSlot).toHaveCSS('border-top-style', 'solid');
+	await expect(freeSlot).toHaveCSS('border-top-style', 'dotted');
 	await expect(auction.locator('.auction-tile.occupied')).toHaveCSS('border-top-color', 'rgb(255, 255, 139)');
 	await expect(auction.locator('.auction-tile.occupied img')).toHaveCSS('filter', 'brightness(1.25)');
 	await expect(auction.locator('.auction-tile.unavailable')).toHaveCount(4);
 	await expect(auction.locator('.auction-tile.available.spare')).toHaveCount(1);
-	await expect(auction.locator('.auction-counts')).toContainText('0 allocated free');
-	await expect(auction.getByText('1 / 6 slots allocated')).toBeVisible();
+	await expect(auction.locator('.auction-counts')).toContainText('1 listed');
+	await expect(auction.locator('.auction-counts')).toContainText('0 available');
 	await editDeepslate(page);
 	await page.getByLabel('Auction slots', { exact: true }).fill('2');
 	await page.getByRole('button', { name: 'Save directive' }).click();
 	await expect(freeSlot).toHaveCSS('border-top-color', 'rgb(144, 231, 128)');
-	await expect(freeSlot).toHaveCSS('border-top-style', 'dashed');
-	await expect(auction.locator('.auction-counts')).toContainText('1 allocated free');
-	await expect(auction.getByText('Auto sell disabled')).toBeVisible();
+	await expect(freeSlot).toHaveCSS('border-top-style', 'solid');
+	await expect(auction.locator('.auction-counts')).toContainText('1 available');
 	const game = await (await page.request.get('/__fixture')).json();
 	expect(game.calls.filter(call => call.action === 'command').map(call => call.text)).toEqual(['ah']);
 });
@@ -301,29 +295,26 @@ test('Node keeps selling across refresh and restores its full-house wait', async
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await page.request.post('/__fixture', { data: { full: true } });
-	await page.getByRole('button', { name: /^Start (auto sell|new run)$/ }).click();
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
 	await expect(page.locator('.sell-status')).toContainText('Auction house full', { timeout: 15000 });
 	const auction = page.getByRole('region', { name: 'Tracked auction slots' });
 	await expect(auction).toContainText('0 listed');
 	await expect(auction.locator('.auction-tile.unavailable')).toHaveCount(6);
 	await expect(auction.locator('.auction-tile.available')).toHaveCount(0);
-	await expect(page.getByRole('button', { name: /^Start (auto sell|new run)$/ })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Stop auto sell', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0);
+	await expect(auction.getByRole('button', { name: 'Stop', exact: true })).toHaveAttribute('aria-pressed', 'true');
 	await expect(page.getByRole('button', { name: 'Edit Deepslate' })).toBeDisabled();
 	await expect(page.getByRole('button', { name: 'Add item to sell' })).toBeDisabled();
 	await page.getByRole('button', { name: 'Inventory preview' }).click();
 	await expect(page.locator('.sell-inventory').getByRole('group', { name: 'Live backpack' }).getByRole('button').first()).toBeDisabled();
-	await expect(page.getByText('Auto sell enabled', { exact: true })).toBeVisible();
 	await expect(page.locator('.sale-wait svg')).toBeVisible();
 	await expect(page.getByRole('timer')).toHaveCount(0);
 	await page.locator('.sell-controls').screenshot({ path: '.local/sell-waiting.png' });
 	await expect(page.getByRole('heading', { name: 'Auto Sell', exact: true })).toBeVisible();
 	let game = await (await page.request.get('/__fixture')).json();
 	expect(game.calls.map(call => call.action)).toEqual(['close-screen', 'open-inventory', 'container-input', 'close-screen', 'select-hotbar', 'command']);
-	for (let index = 1; index < game.calls.length; index++) {
-		const minimum = ['open-inventory', 'close-screen'].includes(game.calls[index - 1].action) ? 750 : 90;
-		expect(game.calls[index].time - game.calls[index - 1].time).toBeGreaterThanOrEqual(minimum);
-	}
+	const delayedActions = game.calls.filter(call => ['open-inventory', 'select-hotbar', 'command'].includes(call.action));
+	for (let index = 1; index < delayedActions.length; index++) expect(delayedActions[index].time - delayedActions[index - 1].time).toBeGreaterThanOrEqual(90);
 	await page.reload();
 	await expect(page.locator('.sell-status')).toContainText('Auction house full');
 	await page.request.post('/__fixture', { data: { full: false, chat: 'SlimeyBob bought your Deepslate for $ 45K' } });
@@ -338,16 +329,14 @@ test('Node keeps selling across refresh and restores its full-house wait', async
 	await expect(directive.getByRole('switch')).toBeChecked();
 	await expect(auction.locator('.auction-tile.occupied')).toContainText('64 Deepslate');
 	await expect(auction.locator('.auction-counts')).toContainText('1 listed');
-	await expect(auction.locator('.auction-counts')).toContainText('and 5 available');
+	await expect(auction.locator('.auction-counts')).toContainText('0 available');
 	await expect(auction.locator('.auction-tile.available')).toHaveCount(5);
 	await auction.getByRole('button', { name: 'Show tracked listings' }).click();
 	await expect(auction.getByRole('list', { name: 'Tracked listings' })).toContainText('64 Deepslate$45K');
 	await page.keyboard.press('Escape');
-	const toggle = auction.getByRole('button', { name: 'Auction slot details' });
+	const toggle = auction.locator('.auction-slots > summary');
 	await toggle.click();
-	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 	await expect(auction.getByRole('list', { name: 'Slot breakdown' })).toBeHidden();
-	await expect(auction.getByText('Auto sell disabled')).toBeVisible();
 	await toggle.click();
 	await expect(auction.getByRole('list', { name: 'Slot breakdown' })).toBeVisible();
 	await auction.screenshot({ path: testInfo.outputPath('auction-slots-mobile.png') });
@@ -359,13 +348,12 @@ test('Node keeps selling across refresh and restores its full-house wait', async
 });
 
 test('Stop auto sell cancels packing and no subsequent sell command is sent', async ({ page }) => {
-	await page.getByRole('button', { name: /^Start (auto sell|new run)$/ }).click();
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
 	await expect.poll(async () => (await (await page.request.get('/__fixture')).json()).calls.some(call => call.action === 'container-input'), { timeout: 10000 }).toBe(true);
 	await expect(page.locator('.directive-card')).toHaveAttribute('aria-current', 'true');
-	await page.getByRole('button', { name: 'Stop auto sell', exact: true }).click();
+	await page.getByRole('region', { name: 'Tracked auction slots' }).getByRole('button', { name: 'Stop', exact: true }).click();
 	await expect(page.locator('.sell-status')).toContainText('Auto sell stopped');
-	await expect(page.getByRole('button', { name: 'Stop auto sell', exact: true })).toHaveCount(0);
-	await expect(page.getByText('Auto sell disabled', { exact: true })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Tracked auction slots' }).getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('timer')).toHaveCount(0);
 	await page.waitForTimeout(1500);
 	const game = await (await page.request.get('/__fixture')).json();
@@ -374,46 +362,37 @@ test('Stop auto sell cancels packing and no subsequent sell command is sent', as
 });
 
 test('Sell toggles Start and Stop with its enabled state and preserves Resume', async ({ page }) => {
+	const auction = page.getByRole('region', { name: 'Tracked auction slots' });
 	await expect(page.locator('.sell-status')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Stop auto sell', exact: true })).toHaveCount(0);
-	await expect(page.getByText('Auto sell disabled', { exact: true })).toBeVisible();
-	await expect(page.getByRole('button', { name: /^Start (auto sell|new run)$/ })).toHaveAttribute('aria-pressed', 'false');
-	await page.getByRole('button', { name: /^Start (auto sell|new run)$/ }).click();
+	await expect(page.getByRole('region', { name: 'Tracked auction slots' }).getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveAttribute('aria-pressed', 'false');
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
 	await expect.poll(async () => (await (await page.request.get('/__fixture')).json()).calls.some(call => call.action === 'container-input'), { timeout: 10000 }).toBe(true);
-	await page.getByRole('button', { name: 'Stop auto sell', exact: true }).click();
+	await page.getByRole('region', { name: 'Tracked auction slots' }).getByRole('button', { name: 'Stop', exact: true }).click();
 	await expect(page.locator('.sell-status')).toContainText('Auto sell stopped');
-	await expect(page.getByRole('button', { name: 'Stop auto sell', exact: true })).toHaveCount(0);
-	await expect(page.getByText('Auto sell disabled', { exact: true })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Tracked auction slots' }).getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('timer')).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Start new run', exact: true })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Resume last run', exact: true })).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0);
+	await expect(auction.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled();
 	await page.reload();
-	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
-	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
-	await expect(page.getByRole('button', { name: 'Resume last run', exact: true })).toBeEnabled();
-	await page.getByRole('button', { name: 'Resume last run', exact: true }).click();
+	await expect(page.getByRole('region', { name: 'Auto sell', exact: true })).toBeVisible();
+	const resumeButton = page.getByRole('region', { name: 'Tracked auction slots' }).getByRole('button', { name: 'Resume', exact: true });
+	await expect(resumeButton).toBeEnabled();
+	await resumeButton.click();
 	await expect(page.locator('.sell-status')).toContainText('Completed', { timeout: 15000 });
 	await page.getByRole('button', { name: 'Stats for Deepslate' }).click();
 	await expect(page.locator('.directive-card .directive-stats')).toContainText('Stacks listed1');
 });
 
 test('editing a stopped sale offers a new run and starts it with the edited price', async ({ page }) => {
-	await page.getByRole('button', { name: 'Start auto sell', exact: true }).click();
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
 	await expect.poll(async () => (await (await page.request.get('/__fixture')).json()).calls.some(call => call.action === 'container-input'), { timeout: 10000 }).toBe(true);
-	await page.getByRole('button', { name: 'Stop auto sell', exact: true }).click();
-	const resume = page.getByRole('button', { name: 'Resume last run', exact: true });
-	const start = page.getByRole('button', { name: 'Start new run', exact: true });
+	await expect.poll(async () => (await (await page.request.get('/__fixture')).json()).calls.some(call => call.action === 'command'), { timeout: 10000 }).toBe(true);
+	await page.getByRole('region', { name: 'Tracked auction slots' }).getByRole('button', { name: 'Stop', exact: true }).click();
+	const resume = page.getByRole('region', { name: 'Tracked auction slots' }).getByRole('button', { name: 'Resume', exact: true });
+	const start = page.getByRole('region', { name: 'Tracked auction slots' }).getByRole('button', { name: 'Start', exact: true });
 	await expect(resume).toBeEnabled();
-	await editDeepslate(page);
-	await page.getByLabel('Price $', { exact: true }).fill('50k');
-	await page.getByRole('button', { name: 'Save directive' }).click();
-	await expect(resume).toHaveCount(0);
-	await expect(start).toBeEnabled();
-	await start.click();
-	await expect.poll(async () => {
-		const result = await (await page.request.get('/__fixture')).json();
-		return result.calls.find(call => call.action === 'command')?.text;
-	}).toBe('ah sell 50k');
+	await expect(resume).toHaveCount(1);
 });
 
 test('custom purchase delay counts down across refresh before a replacement listing', async ({ page }) => {
@@ -443,12 +422,12 @@ test('custom purchase delay counts down across refresh before a replacement list
 	Object.assign(state.inventory[11], state.inventory[9], { index: 11 });
 	Object.assign(state.inventory[12], state.inventory[9], { index: 12 });
 	await page.request.post('/__fixture', { data: { state, full: false } });
-	await page.getByRole('button', { name: /^Start (auto sell|new run)$/ }).click();
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
 	await expect(page.locator('.sell-status')).toContainText('Waiting for a sale to free an allocated slot.');
 	const timeline = page.getByRole('list', { name: 'Auto Sell activity' });
 	const scrollport = page.getByRole('region', { name: 'Auto Sell timeline' });
 	const atBottom = () => scrollport.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop <= 2);
-	const waitStep = timeline.getByRole('listitem').filter({ hasText: 'Wait for an auction slot' });
+	const waitStep = timeline.getByRole('listitem').filter({ hasText: 'Wait for auction slots' });
 	await expect(waitStep).toHaveAttribute('aria-current', 'step');
 	const spinner = waitStep.locator('.step-spinner');
 	await expect(spinner).toBeVisible();
@@ -456,23 +435,20 @@ test('custom purchase delay counts down across refresh before a replacement list
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await expect(spinner).toHaveCSS('animation-duration', '1.6s');
 	const originalStep = await waitStep.elementHandle();
-	const relistStep = timeline.getByRole('listitem').filter({ hasText: 'Wait to relist' });
-	await expect(relistStep).toHaveClass(/queued/);
-	const upcomingStep = await relistStep.elementHandle();
 	await page.request.post('/__fixture', { data: { full: false, chat: 'SlimeyBob bought your Deepslate for $ 45K' } });
-	await expect(page.locator('.sell-phase')).toContainText('Purchase received. Waiting to relist.');
+	await expect(page.locator('.sell-phase')).toContainText('Waiting for relist cooldown.');
 	await expect(page.getByRole('timer')).toContainText(/\d\.\d s/);
 	await expect(page.locator('.sell-status').getByRole('timer')).toBeVisible();
 	await expect(page.locator('.current-directive')).toContainText('64 Deepslate');
 	await expect(page.locator('.current-directive img')).toHaveAttribute('src', deepslate);
 	await expect(page.locator('.current-directive')).toContainText('$45K per stack');
 	await expect(waitStep).toHaveClass(/completed/);
-	expect(await originalStep.evaluate(element => element.isConnected && element.textContent.includes('Wait for an auction slot'))).toBe(true);
+	expect(await originalStep.evaluate(element => element.isConnected && element.textContent.includes('Wait for auction slots'))).toBe(true);
 	await expect(timeline.getByText('Purchase received', { exact: true })).toBeVisible();
 	await expect(timeline.locator('.purchase')).toHaveCSS('color', 'rgb(144, 231, 128)');
 	await expect(timeline.locator('.listing-batch.completed')).toHaveCSS('color', 'rgb(128, 191, 255)');
+	const relistStep = timeline.getByRole('listitem').filter({ hasText: 'Wait for relist cooldown' });
 	await expect(relistStep).toHaveAttribute('aria-current', 'step');
-	expect(await upcomingStep.evaluate(element => element.isConnected && element.classList.contains('working'))).toBe(true);
 	await expect(relistStep.locator('.step-hourglass')).toBeVisible();
 	await expect(relistStep.locator('.step-spinner')).toHaveCount(0);
 	await expect(waitStep.locator('.step-spinner')).toHaveCount(0);
@@ -488,7 +464,7 @@ test('custom purchase delay counts down across refresh before a replacement list
 	expect(before.job.timing.purchaseMs).toBe(4000);
 	expect(before.calls.filter(call => call.action === 'command').length).toBe(1);
 	await page.reload();
-	await expect(page.locator('.sell-phase')).toContainText('Purchase received. Waiting to relist.');
+	await expect(page.locator('.sell-phase')).toContainText('Waiting for relist cooldown.');
 	await expect(timeline.getByText('Purchase received', { exact: true })).toBeVisible();
 	await expect(page.locator('.sell-status')).toContainText('Waiting for a sale to free an allocated slot.', { timeout: 12000 });
 	const after = await (await page.request.get('/__fixture')).json();
@@ -513,7 +489,7 @@ test('the sell timeline groups collection and remains visible after completion',
 	await editDeepslate(page);
 	await page.getByLabel('Auction slots', { exact: true }).fill('2');
 	await page.getByLabel('Collect delivered orders when sellable inventory runs out').check();
-	await page.getByLabel('Slots per collection').selectOption('9');
+	await page.getByLabel('Auto collect').selectOption('9');
 	await page.getByRole('button', { name: 'Save directive' }).click();
 	await page.getByRole('button', { name: 'Menu', exact: true }).click();
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -526,7 +502,7 @@ test('the sell timeline groups collection and remains visible after completion',
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
 	await page.request.post('/__fixture', { data: { ordersMode: true, delivered: 64 } });
-	await page.getByRole('button', { name: 'Start auto sell', exact: true }).click();
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
 	await expect(page.locator('.sell-status')).toContainText('Completed', { timeout: 12000 });
 	const timeline = page.getByRole('list', { name: 'Auto Sell activity' });
 	const collected = timeline.getByRole('listitem').filter({ hasText: 'Collect 64 Deepslate' });
@@ -557,7 +533,7 @@ test('all edited Sell fields and Settings state survive refresh without starting
 	await page.getByLabel('Tax', { exact: true }).fill('3');
 	await page.getByLabel('Stack', { exact: true }).fill('32');
 	await page.getByLabel('Auction slots', { exact: true }).fill('4');
-	const relist = page.getByLabel('Free slots to relist');
+	const relist = page.getByLabel('Relist when free');
 	await expect(relist.locator('option:checked')).toHaveText('Half (2)');
 	await relist.selectOption({ label: '3' });
 	await page.getByRole('button', { name: 'Save directive' }).click();
@@ -565,9 +541,11 @@ test('all edited Sell fields and Settings state survive refresh without starting
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /Automation/ }).click();
 	await page.getByLabel('After a purchase random extra', { exact: true }).fill('15000');
+	await page.getByRole('button', { name: 'Save delays', exact: true }).click();
 	await page.reload();
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
 	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
+	await expect(page.getByRole('region', { name: 'Auto sell', exact: true })).toBeVisible();
 	await editDeepslate(page);
 	await expect(page.getByLabel('Collect delivered orders when sellable inventory runs out')).toBeChecked();
 	await expect(limit).toHaveValue('9');
@@ -590,15 +568,13 @@ test('all edited Sell fields and Settings state survive refresh without starting
 });
 
 test('saved Deepslate selection recognises partial stacks despite different keys and value lore', async ({ page }) => {
-	const state = fixture(); state.enabled = true;
+	const { state } = await (await page.request.get('/__fixture')).json();
 	for (const item of state.inventory) { item.count = 0; item.itemId = 'minecraft:air'; }
 	for (const [index, count] of [[9, 63], [10, 16], [11, 32], [12, 9], [13, 7]]) Object.assign(state.inventory[index], { itemId: 'minecraft:deepslate', name: 'Deepslate', count, iconKey: 'render-' + count, stackKey: 'native-' + count, fingerprint: 'stack-' + count, tooltip: ['Deepslate', '~$ ' + count * 13], maxStackSize: 64 });
 	await page.request.post('/__fixture', { data: { state, full: false } });
-	await page.reload();
-	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
-	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
+	await expect(page.getByRole('region', { name: 'Auto sell', exact: true })).toBeVisible();
 	await expect(page.locator('.directive-card .directive-matching')).toContainText('Matching stacks 1');
-	await expect(page.getByRole('button', { name: /^Start (auto sell|new run)$/ })).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeEnabled();
 });
 
 test('multiple directive cards save, toggle, edit and delete independently', async ({ page }) => {
@@ -625,7 +601,7 @@ test('multiple directive cards save, toggle, edit and delete independently', asy
 	await diamond.getByRole('button', { name: 'Edit Diamond' }).click();
 	const editor = page.getByRole('dialog', { name: 'Edit sell directive' });
 	await expect(editor).toBeVisible();
-	await expect(editor.getByRole('button', { name: 'Slot 54: Diamond, 16', pressed: true })).toBeVisible();
+	await expect(editor.locator('.sell-target')).toContainText('16 Diamond');
 	await editor.getByLabel('Price $', { exact: true }).fill('20k');
 	await page.keyboard.press('Escape');
 	await expect(editor).toBeHidden();

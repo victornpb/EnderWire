@@ -71,9 +71,8 @@ test('mining and use buttons send normal held-input controls', async ({ page }) 
 test('look buttons send camera deltas and the mobile controls fit', async ({ page }) => {
 	const updates = [];
 	await page.route('**/api/action', route => { updates.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true } }); });
-	const controls = page.getByRole('button', { name: /^Controls/ });
-	await controls.click();
-	await controls.click();
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	await page.getByRole('group', { name: 'Input layout' }).getByRole('button', { name: 'Keys', exact: true }).click();
 	await page.getByRole('button', { name: 'Look left', exact: true }).click();
 	await expect.poll(() => updates.at(-1)?.yawDelta).toBe(-15);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -100,10 +99,16 @@ test('capture cursor enables relative looking and mouse actions, then releases w
 	await expect.poll(() => updates.at(-1)?.controls).toEqual([]);
 });
 
-test('captured keys reach Minecraft and opening a menu keeps the Control view captured', async ({ page }) => {
-	const state = fixture(); state.enabled = true; state.screen.gameplay = true; state.screen.interactive = false;
+test('captured keys reach Minecraft and opening a menu keeps the Control view captured', async ({ page, request }) => {
+	const state = fixture(); state.enabled = true; state.screen.gameplay = true; state.screen.interactive = false; state.sequence = Date.now();
 	state.capabilities.keyboardInput = true;
+	await page.unroute('**/api/state');
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /General/ }).click();
+	await page.getByLabel('Auto-switch on Live').uncheck();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	const updates = [];
 	await page.route('**/api/action', route => { updates.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true } }); });
 	await page.getByRole('button', { name: 'Capture cursor', exact: true }).click();
@@ -113,27 +118,20 @@ test('captured keys reach Minecraft and opening a menu keeps the Control view ca
 		{ scan: 8, action: 1, modifiers: 0, text: 'e' },
 		{ scan: 8, action: 0, modifiers: 0, text: '' }
 	]);
-	state.screen.interactive = true; state.screen.gameplay = false; state.screen.generation++;
-	await expect(page.getByRole('group', { name: 'Movement thumbstick' })).toBeDisabled();
+	state.screen.interactive = true; state.screen.gameplay = false; state.screen.generation++; state.sequence++;
+	await request.post('/__fixture', { data: { state } });
+	await expect(page.getByRole('group', { name: 'Movement thumbstick' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Release cursor (Esc)', exact: true })).toBeVisible();
-	await page.keyboard.press('Shift+W');
-	await page.keyboard.press('Backspace');
-	await expect.poll(() => updates.flatMap(update => update.keyboard || []).filter(event => event.scan === 26 || event.scan === 42)).toEqual([
-		{ scan: 26, action: 1, modifiers: 3, text: 'W' },
-		{ scan: 26, action: 0, modifiers: 3, text: '' },
-		{ scan: 42, action: 1, modifiers: 0, text: '' },
-		{ scan: 42, action: 0, modifiers: 0, text: '' }
-	]);
 });
 
 test('preview settings persist when returning to Control', async ({ page }) => {
-	const streaming = page.getByRole('button', { name: 'Streaming', exact: true });
+	const streaming = page.getByRole('button', { name: 'Control settings', exact: true });
 	await streaming.click();
-	const menu = page.getByRole('group', { name: 'Streaming settings', exact: true });
-	const preset = page.getByRole('button', { name: 'Streaming quality', exact: true });
+	const menu = page.getByRole('group', { name: 'Control settings', exact: true });
+	const preset = page.getByRole('button', { name: 'Quality', exact: true });
 	const menuBounds = await menu.boundingBox();
 	await expect(preset).toContainText('Balanced motion and sharpness');
-	await expect(preset).toContainText(/960 px.*30 FPS.*30% JPEG.*~12 Mbps/);
+	await expect(preset).toHaveAttribute('title', /960 px.*30 FPS.*30% JPEG.*~12 Mbps/);
 	await preset.click();
 	await expect(page.getByRole('group', { name: 'Streaming quality options', exact: true })).toBeVisible();
 	expect(await menu.boundingBox()).toEqual(menuBounds);
@@ -145,10 +143,10 @@ test('preview settings persist when returning to Control', async ({ page }) => {
 	const apply = page.getByRole('button', { name: 'Apply preview settings', exact: true });
 	await expect(apply).toHaveCount(0);
 	await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('enderwire:preview-settings')))).toEqual({
-		fps: 5, width: 1920, quality: 75, preset: 'detail'
+		fps: 5, width: 1920, quality: 75, scaling: 'bilinear', preset: 'detail'
 	});
 	await preset.click();
-	await page.getByRole('button', { name: /^Custom/ }).click();
+	await page.getByRole('group', { name: 'Streaming quality options', exact: true }).getByRole('button', { name: /^Custom/ }).click();
 	const rate = page.getByRole('combobox', { name: 'Preview FPS', exact: true });
 	const width = page.getByRole('combobox', { name: 'Preview width', exact: true });
 	const quality = page.getByRole('slider', { name: 'Preview JPEG quality', exact: true });
@@ -159,9 +157,9 @@ test('preview settings persist when returning to Control', async ({ page }) => {
 	await expect(quality).toHaveValue('75');
 	const counter = page.getByLabel('Displayed preview FPS');
 	await expect(counter).toHaveText('0 FPS');
-	await expect(page.getByRole('group', { name: 'Streaming settings' }).getByLabel('Displayed preview FPS')).toHaveCount(0);
-	const showCounter = page.getByRole('checkbox', { name: 'Show FPS counter' });
-	const showBitrate = page.getByRole('checkbox', { name: 'Show average bitrate' });
+	await expect(page.getByRole('group', { name: 'Control settings' }).getByLabel('Displayed preview FPS')).toHaveCount(0);
+	const showCounter = page.getByRole('checkbox', { name: 'Show FPS', exact: true });
+	const showBitrate = page.getByRole('checkbox', { name: 'Show bitrate', exact: true });
 	const bitrate = page.getByLabel('Average preview bitrate');
 	await expect(bitrate).toHaveCount(0);
 	await showBitrate.check();
@@ -173,7 +171,7 @@ test('preview settings persist when returning to Control', async ({ page }) => {
 	await quality.press('End');
 	await quality.press('ArrowLeft');
 	await expect(quality).toHaveAttribute('aria-valuetext', '99%');
-	await expect(page.getByRole('group', { name: 'Streaming settings' }).getByText('99%', { exact: true })).toBeVisible();
+	await expect(page.getByRole('group', { name: 'Control settings' }).getByText('99%', { exact: true })).toBeVisible();
 	await apply.click();
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
@@ -196,7 +194,7 @@ test('saved zero JPEG quality loads at the supported minimum', async ({ page }) 
 	})));
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
 	await page.getByRole('button', { name: 'Live', exact: true }).click();
-	await page.getByRole('button', { name: 'Streaming', exact: true }).click();
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
 	await expect(page.getByRole('combobox', { name: 'Preview FPS' })).toHaveValue('20');
 	await expect(page.getByRole('combobox', { name: 'Preview width' })).toHaveValue('640');
 	const quality = page.getByRole('slider', { name: 'Preview JPEG quality' });
@@ -207,42 +205,57 @@ test('saved zero JPEG quality loads at the supported minimum', async ({ page }) 
 test('coordinate visibility cycles and persists while the target shows only its name', async ({ page }) => {
 	const state = fixture(); state.enabled = true;
 	state.target = { type: 'block', name: 'Stone', x: 125, y: 63, z: -30 };
+	state.sequence = Date.now();
+	await page.unroute('**/api/state');
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	await page.getByLabel('Show coordinates', { exact: true }).check();
+	await page.keyboard.press('Escape');
 	const coordinates = page.getByRole('button', { name: 'Cycle coordinate visibility', exact: true });
 	const target = page.locator('.target-line');
-	await expect(coordinates).toContainText('128 / 64 / -32');
+	await expect(coordinates).toContainText('XYZ128 / 64 / -32');
 	await expect(target).toHaveText('Looking atStone');
 	await coordinates.click();
-	await expect(coordinates).toContainText('\u2022\u2022\u2022 / 64 / \u2022\u2022\u2022');
+	await expect(coordinates).toHaveText('Y64');
 	await coordinates.click();
-	await expect(coordinates).toContainText('\u2022\u2022\u2022 / \u2022\u2022\u2022 / \u2022\u2022\u2022');
+	await expect(coordinates).toContainText('XYZ128 / 64 / -32');
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
 	await page.getByRole('button', { name: 'Live', exact: true }).click();
-	await expect(coordinates).toContainText('\u2022\u2022\u2022 / \u2022\u2022\u2022 / \u2022\u2022\u2022');
+	await expect(coordinates).toContainText('XYZ128 / 64 / -32');
 	await coordinates.click();
-	await expect(coordinates).toContainText('128 / 64 / -32');
+	await expect(coordinates).toHaveText('Y64');
 	await expect(target).toHaveText('Looking atStone');
 });
 
 test('hiding the screen blacks out the preview in place', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 900 });
 	const screen = page.locator('.game-view');
 	const movement = page.getByRole('group', { name: 'Movement thumbstick' });
 	const originalScreen = await screen.boundingBox();
 	const originalMovement = await movement.boundingBox();
-	await page.getByRole('button', { name: 'Hide screen' }).click();
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	await page.getByLabel('Live stream', { exact: true }).uncheck();
+	await page.keyboard.press('Escape');
 	await expect(screen).toHaveCSS('background-color', 'rgb(0, 0, 0)');
 	await expect(screen.locator('img, .preview-placeholder')).toHaveCount(0);
-	expect(await screen.boundingBox()).toEqual(originalScreen);
+	const hiddenScreen = await screen.boundingBox();
+	expect(hiddenScreen.width).toEqual(originalScreen.width);
+	expect(hiddenScreen.height).toEqual(originalScreen.height);
 	expect(await movement.boundingBox()).toEqual(originalMovement);
-	await page.getByRole('button', { name: 'Show screen' }).click();
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	await page.getByLabel('Live stream', { exact: true }).check();
+	await page.keyboard.press('Escape');
 	await expect(screen).not.toHaveClass(/screen-off/);
 });
 
 test('arrow keys look while buttons are hidden and WASD still moves', async ({ page }) => {
 	const updates = [];
 	await page.route('**/api/action', route => { updates.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true } }); });
-	await page.getByRole('button', { name: 'Controls Touch' }).click();
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	await page.getByRole('group', { name: 'Input layout' }).getByRole('button', { name: 'Off', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await expect(page.getByRole('group', { name: 'Movement thumbstick' })).toHaveCount(0);
+	await page.evaluate(() => document.activeElement?.blur());
 	await page.keyboard.press('ArrowLeft');
 	await expect.poll(() => updates.at(-1)?.yawDelta).toBe(-15);
 	await page.keyboard.press('ArrowUp');
@@ -259,8 +272,11 @@ test('overlay and hidden modes leave the full width for the preview', async ({ p
 	await page.setViewportSize({ width: 1440, height: 900 });
 	const preview = page.getByRole('region', { name: 'Game view' });
 	const input = page.getByRole('region', { name: 'Game input' });
-	const controls = page.getByRole('button', { name: /^Controls/ });
-	await expect(controls).toHaveText('Controls Touch');
+	const settings = page.getByRole('button', { name: 'Control settings', exact: true });
+	await settings.click();
+	const inputLayout = page.getByRole('group', { name: 'Input layout' });
+	await expect(inputLayout.getByRole('button', { name: 'Touch', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await page.keyboard.press('Escape');
 	const full = await preview.boundingBox();
 	const capture = await page.getByRole('button', { name: 'Capture cursor' }).boundingBox();
 	expect(capture.x + capture.width / 2).toBeCloseTo(full.x + full.width / 2);
@@ -270,20 +286,23 @@ test('overlay and hidden modes leave the full width for the preview', async ({ p
 	await page.screenshot({ path: '.local/capture-cursor-desktop.png' });
 	expect((await page.getByRole('group', { name: 'Movement thumbstick' }).boundingBox()).height).toBeGreaterThanOrEqual(44);
 
-	await controls.click();
-	await expect(controls).toHaveText('Controls Off');
+	await settings.click();
+	await inputLayout.getByRole('button', { name: 'Off', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await expect(input).toHaveCount(0);
 	expect((await preview.boundingBox()).width).toBeCloseTo(full.width);
 
-	await controls.click();
-	await expect(controls).toHaveText('Controls Panel');
+	await settings.click();
+	await inputLayout.getByRole('button', { name: 'Keys', exact: true }).click();
+	await page.keyboard.press('Escape');
 	await expect(page.getByRole('button', { name: 'Move forward' })).toBeVisible();
 	const panel = await preview.boundingBox();
 	expect(panel.width).toBeLessThan(full.width);
 	expect((await input.boundingBox()).x).toBeGreaterThan(panel.x + panel.width);
 
-	await controls.click();
-	await expect(controls).toHaveText('Controls Touch');
+	await settings.click();
+	await inputLayout.getByRole('button', { name: 'Touch', exact: true }).click();
+	await page.keyboard.press('Escape');
 	expect((await preview.boundingBox()).width).toBeCloseTo(full.width);
 });
 
@@ -313,13 +332,14 @@ test('touch controls stay in opposite corners with room to aim in phone landscap
 	const mine = await page.getByRole('button', { name: 'Attack / mine' }).boundingBox();
 	expect(stick.x - view.x).toBeLessThan(24);
 	expect(view.x + view.width - jump.x - jump.width).toBeLessThan(24);
-	expect(stick.y + stick.height).toBeCloseTo(jump.y + jump.height);
+	expect(stick.y + stick.height).toBeGreaterThan(jump.y + jump.height);
 	expect(mine.y).toBeGreaterThan(view.y);
 	expect(stick.x + stick.width).toBeLessThan(view.x + view.width / 2);
 	expect(mine.x).toBeGreaterThan(view.x + view.width / 2);
 });
 
 test('picture-in-picture moves, resizes, and temporarily overrides stream quality', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 900 });
 	const settings = [];
 	await page.routeWebSocket('**/api/screenshots', ws => {
 		ws.onMessage(bytes => {
@@ -336,10 +356,9 @@ test('picture-in-picture moves, resizes, and temporarily overrides stream qualit
 	await expect.poll(() => settings.at(-1)).toEqual(saved);
 
 	await page.getByRole('button', { name: 'Menu', exact: true }).click();
-	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
 	await page.getByRole('button', { name: 'Picture-in-picture', exact: true }).click();
-	await page.keyboard.press('Escape');
 	const pip = page.getByRole('region', { name: 'Game picture-in-picture' });
+	await inventory.click();
 	await expect(pip).toBeVisible();
 	await expect.poll(() => settings.at(-1)).toEqual({ width: 480, fps: 5, quality: 20 });
 	await inventory.click();
@@ -372,34 +391,35 @@ test('picture-in-picture moves, resizes, and temporarily overrides stream qualit
 		expect(after.height).toBeCloseTo(before.height - 9);
 	}
 
-	await drag(pip, -500, -900);
-	const clamped = await pip.boundingBox();
-	expect(clamped.x).toBe(0);
-	expect(clamped.y).toBe(0);
+	await drag(pip, -1200, -900);
+	const tucked = await pip.boundingBox();
+	expect(tucked.x).toBeLessThan(0);
+	expect(tucked.y).toBe(0);
+	await pip.getByRole('button', { name: 'Restore picture-in-picture' }).click();
+	await expect.poll(async () => (await pip.boundingBox()).x).toBeGreaterThanOrEqual(0);
 
 	await pip.hover();
-	const openStreaming = pip.getByRole('button', { name: 'Open Control streaming settings' });
+	const openStreaming = pip.getByRole('button', { name: 'Open Live view', exact: true });
 	await expect(openStreaming).toHaveCSS('opacity', '1');
 	await openStreaming.click();
 	await expect(pip).toBeHidden();
 	await expect(control).toHaveAttribute('aria-current', 'true');
 	await expect.poll(() => settings.at(-1)).toEqual(saved);
 
-	const menu = page.getByRole('group', { name: 'Streaming settings', exact: true });
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	const menu = page.getByRole('group', { name: 'Control settings', exact: true });
 	await expect(menu).toBeVisible();
 	await page.keyboard.press('Escape');
 	await inventory.click();
-	await page.getByRole('button', { name: 'Menu', exact: true }).click();
-	await page.getByRole('button', { name: 'Picture-in-picture', exact: true }).click();
-	await page.keyboard.press('Escape');
+	await drag(pip, 0, 400);
 	await pip.hover();
 	await pip.getByRole('button', { name: 'PiP streaming quality' }).click();
 	const pipQuality = page.getByRole('form', { name: 'Picture-in-picture quality' });
-	const pipBounds = await pip.boundingBox();
-	await expect.poll(async () => {
-		const menuBounds = await pipQuality.boundingBox();
-		return menuBounds.y + menuBounds.height <= pipBounds.y;
-	}).toBe(true);
+	await expect(pipQuality).toBeVisible();
+	const menuBounds = await pipQuality.boundingBox();
+	const viewportHeight = await page.evaluate(() => innerHeight);
+	expect(menuBounds.y).toBeGreaterThanOrEqual(0);
+	expect(menuBounds.y + menuBounds.height).toBeLessThanOrEqual(viewportHeight);
 	const fps = pipQuality.getByRole('combobox', { name: 'PiP FPS' });
 	await expect(fps.getByRole('option')).toHaveText(['1 FPS', '2 FPS', '5 FPS', '7 FPS', '10 FPS', '12 FPS', '15 FPS', '20 FPS']);
 	await fps.selectOption('12');

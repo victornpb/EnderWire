@@ -1,9 +1,15 @@
 import { createMarketStore } from '../src/server/api/market-store.js';
 import { createMarketGame } from './market-fixture.js';
 import { createOrderGame } from './order-fixture.js';
+import { defaultAuctionSlots } from '../src/server/shared/auction.js';
+import { defaultSellTiming } from '../src/server/shared/sell-timing.js';
+import { createJournal } from '../src/server/api/journal.js';
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import { createGateway } from '../src/server/api/server.js';
 import { fixture, framePacket } from './fixture.js';
+
+process.env.ENDERWIRE_APP_DIR = resolve('.temp/server-stage/app');
 
 let state = fixture();
 let ordersGame; let marketGame;
@@ -14,7 +20,8 @@ function auctionMenu(title, slots) {
 
 const subscribers = new Map();
 const marketStore = createMarketStore();
-const server = createGateway({ marketStore, password: 'foobar', async bridge(path, method, body) {
+const journal = createJournal();
+const server = createGateway({ marketStore, journal, password: 'foobar', async bridge(path, method, body) {
 	if (path === '/enable') state.enabled = true;
 	if (path === '/stop') { state.enabled = false; state.controlEpoch++; }
 	if (path === '/action' && marketGame) { const result = await marketGame.bridge(path, method, body); for (const subscriber of subscribers.get('/events') || []) subscriber(structuredClone(state)); return result; }
@@ -72,6 +79,7 @@ const server = createGateway({ marketStore, password: 'foobar', async bridge(pat
 } });
 const handler = server.listeners('request')[0];
 server.removeAllListeners('request');
+await server.sell.configure({ directives: [], settings: { ...defaultAuctionSlots }, timing: { ...defaultSellTiming } });
 server.on('request', async (request, response) => {
 	if (request.url !== '/__fixture') { handler(request, response); return; }
 	if (request.method === 'POST') {
@@ -79,9 +87,10 @@ server.on('request', async (request, response) => {
 		const body = JSON.parse(Buffer.concat(chunks));
 		if (body.state) {
 			const resetSettings = body.state.session !== state.session;
-			await server.dispatch('stop', {}); await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]); ordersGame = null; marketGame = null; state = body.state; auction.calls.length = 0; auction.playerSlots = null;
+			await server.dispatch('stop', {}); await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]); ordersGame = null; marketGame = null; state = body.state; journal.chat(state); auction.calls.length = 0; auction.playerSlots = null;
 			if (resetSettings) {
 				server.settings.update({ autoSellEnabled: false, guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 } });
+				await server.sell.configure({ directives: [], settings: { ...defaultAuctionSlots }, timing: { ...defaultSellTiming } });
 				for (const item of server.ipGuard.snapshot().blocked) server.ipGuard.unblock(item.ip);
 				for (const item of server.ipGuard.snapshot().cooldowns) server.ipGuard.unblock(item.ip);
 			}
@@ -91,7 +100,7 @@ server.on('request', async (request, response) => {
 		if (body.marketMode) marketGame = createMarketGame({ state });
 		if (body.ordersMode) ordersGame = createOrderGame({ state, delivered: body.delivered ?? 128 });
 		if (typeof body.full === 'boolean') auction.full = body.full;
-		if (body.chat) state.chat.push({ id: state.chat.at(-1).id + 1, time: Date.now(), kind: 'system', text: body.chat });
+		if (body.chat) { state.chat.push({ id: state.chat.at(-1).id + 1, time: Date.now(), kind: 'system', text: body.chat }); journal.chat(state); }
 		state.sequence = (state.sequence || 0) + 1;
 		for (const subscriber of subscribers.get('/events') || []) subscriber(structuredClone(state));
 	}

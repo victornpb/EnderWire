@@ -36,12 +36,7 @@ test('login page supports owner/guest roles, password reveal, error feedback, an
 	await expect(page.getByText('Guest access does not require a password.')).toHaveCount(0);
 	await expect(password).toHaveCount(0);
 	await expect(page.getByRole('alert')).toHaveCount(0);
-	const readOnly = page.getByText('Read-only session', { exact: true });
-	const tip = page.getByRole('tooltip');
-	await expect(tip).toBeHidden();
-	await readOnly.hover();
-	await expect(tip).toBeVisible();
-	await expect(tip).toHaveText('Read-only view of inventory, chat, and market. Controls are disabled.');
+	await expect(page.getByText('Read-only view of inventory, chat, and market. Game controls are disabled.', { exact: true })).toBeVisible();
 	await page.screenshot({ path: '.local/login-desktop-guest.png' });
 
 	await guest.click();

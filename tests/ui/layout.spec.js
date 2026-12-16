@@ -20,7 +20,7 @@ test('connection status recovers after a dropped socket without leaving a stale 
 	await expect(page.locator('.game-status')).toHaveText('Game running');
 	await expect(page.getByText('Connected', { exact: true })).toHaveCount(0);
 	socket.close();
-	await expect(page.locator('.connection')).toContainText('Reconnecting...');
+	await expect(page.locator('.connection')).toContainText(/reconnecting/i);
 	await expect(page.locator('.game-status')).toHaveCount(0);
 	await expect.poll(() => connections).toBe(2);
 	socket.send(JSON.stringify({ type: 'state', state }));
@@ -53,12 +53,22 @@ test('controls status follows stop and enable without a persistent notice', asyn
 	await expect(page.locator('.message-bar')).toHaveCount(0);
 });
 
-test('all views fit narrow and wide screens with coordinates only on Control', async ({ page }) => {
+test('all views fit narrow and wide screens with coordinates only on Control', async ({ page, request }) => {
 	await page.route('**/api/market-catalog', route => route.fulfill({ json: { items: [], references: [], total: 0 } }));
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /Automation/ }).click();
+	await page.getByLabel('Enable Auto Sell tab').check();
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
 	await page.evaluate(() => document.fonts.ready);
+	await page.getByRole('button', { name: 'Live', exact: true }).click();
+	await page.getByRole('button', { name: 'Control settings', exact: true }).click();
+	const showCoordinates = page.getByLabel('Show coordinates', { exact: true });
+	if (!await showCoordinates.isChecked()) await showCoordinates.check();
+	await page.keyboard.press('Escape');
 	for (const width of [320, 390, 768, 1440]) {
 		await page.setViewportSize({ width, height: 900 });
 		for (const name of ['Inventory', 'Live', 'Buy Auction', 'Auto Sell', 'Market', 'Orders', 'Chat']) {
@@ -81,13 +91,14 @@ test('all views fit narrow and wide screens with coordinates only on Control', a
 	}
 });
 
-test('DonutSMP views disappear when the player switches servers', async ({ page }) => {
+test('DonutSMP views disappear when the player switches servers', async ({ page, request }) => {
+	await request.post('/__fixture', { data: { settings: { autoSellEnabled: false } } });
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	const donutTab = page.getByRole('button', { name: 'DonutSMP', exact: true });
 	await donutTab.click();
-	await expect(page.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button')).toHaveCount(4);
+	await expect(page.getByRole('navigation', { name: 'DonutSMP views' }).getByRole('button')).toHaveCount(3);
 	await page.request.post('/__fixture', { data: { state: { ...fixture(), session: 'other-session', serverAddress: 'example.org' } } });
 	await expect(donutTab).toHaveCount(0);
 	await expect(page.getByRole('navigation', { name: 'Remote views' }).getByRole('button', { name: 'Inventory', exact: true })).toHaveAttribute('aria-current', 'true');

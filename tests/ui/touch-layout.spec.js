@@ -23,8 +23,15 @@ test('touch layout editor separates desktop/mobile and portrait/landscape and su
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 
 	// Enable touch controls on desktop
-	const controlsBtn = page.getByRole('button', { name: /Controls/ });
-	while (!(await controlsBtn.textContent()).includes('Touch')) await controlsBtn.click();
+	const settingsBtn = page.getByRole('button', { name: 'Control settings', exact: true });
+	const settingsMenu = page.getByRole('group', { name: 'Control settings', exact: true });
+	await settingsBtn.click();
+	const touchBtn = settingsMenu.getByRole('group', { name: 'Input layout' }).getByRole('button', { name: 'Touch', exact: true });
+	if (await touchBtn.getAttribute('aria-pressed') !== 'true') await touchBtn.click();
+	const openEditor = async () => {
+		if (!(await settingsMenu.isVisible())) await settingsBtn.click();
+		await settingsMenu.getByRole('button', { name: 'Customize', exact: true }).click();
+	};
 
 	// Outside edit mode, controls scale proportionally when resizing the browser window
 	const stage = page.locator('.world-layout');
@@ -39,7 +46,7 @@ test('touch layout editor separates desktop/mobile and portrait/landscape and su
 	await page.setViewportSize({ width: 1280, height: 800 });
 
 	// Open Edit layout on Desktop · Landscape
-	await page.getByRole('button', { name: 'Edit layout', exact: true }).click();
+	await openEditor();
 	const editBar = page.getByRole('group', { name: 'Edit touch layout', exact: true });
 	await expect(editBar).toBeVisible();
 	await expect(editBar).toContainText('Desktop · Landscape');
@@ -69,7 +76,7 @@ test('touch layout editor separates desktop/mobile and portrait/landscape and su
 	expect(saves).toHaveLength(0);
 
 	// Edit again, move Jump, and Save — saves to desktop.landscape
-	await page.getByRole('button', { name: 'Edit layout', exact: true }).click();
+	await openEditor();
 	await page.getByRole('button', { name: 'Jump', exact: true }).focus();
 	await page.keyboard.press('ArrowLeft');
 	await editBar.getByRole('button', { name: 'Save', exact: true }).click();
@@ -80,13 +87,13 @@ test('touch layout editor separates desktop/mobile and portrait/landscape and su
 	expect(saves[0].layout).not.toBeNull();
 
 	// Reset defaults + Cancel preserves saved desktop.landscape; Reset defaults + Save clears it (null)
-	await page.getByRole('button', { name: 'Edit layout', exact: true }).click();
+	await openEditor();
 	await editBar.getByRole('button', { name: 'Reset defaults', exact: true }).click();
 	await editBar.getByRole('button', { name: 'Cancel', exact: true }).click();
 	expect(saves).toHaveLength(1);
 	expect(stored.desktop.landscape).not.toBeNull();
 
-	await page.getByRole('button', { name: 'Edit layout', exact: true }).click();
+	await openEditor();
 	await editBar.getByRole('button', { name: 'Reset defaults', exact: true }).click();
 	await editBar.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(editBar).toHaveCount(0);
@@ -95,8 +102,7 @@ test('touch layout editor separates desktop/mobile and portrait/landscape and su
 
 	// Switch to Desktop · Portrait and verify separate orientation slot
 	await page.setViewportSize({ width: 640, height: 960 });
-	await page.locator('#more-trigger').click();
-	await page.getByRole('button', { name: 'Edit layout', exact: true }).click();
+	await openEditor();
 	await expect(editBar).toContainText('Desktop · Portrait');
 	await page.screenshot({ path: '.local/touch-edit-portrait.png' });
 	await editBar.getByRole('button', { name: 'Save', exact: true }).click();

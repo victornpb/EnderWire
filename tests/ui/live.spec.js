@@ -49,6 +49,7 @@ test('refresh restores the browser session and Lock clears it', async ({ page, c
 });
 
 test('new chat appears as a translucent click-through toast at the top', async ({ page, request }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();

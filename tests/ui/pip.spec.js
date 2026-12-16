@@ -23,7 +23,6 @@ test('PiP renders cleanly when waiting, docked, floating, resized, and adjusting
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 
 	// Open PiP from the docked chat header button
-	await page.getByRole('button', { name: 'Toggle picture-in-picture', exact: true }).click();
 	const pip = page.getByRole('region', { name: 'Game picture-in-picture' });
 	await expect(pip).toBeVisible();
 	await expect(pip).toHaveCSS('position', 'absolute');
@@ -148,11 +147,13 @@ test('PiP supports touch tap-to-toggle controls and two-finger pinch-to-resize',
 	state.screen = { ...state.screen, gameplay: true, interactive: false, title: 'Game' };
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
 	await page.setViewportSize({ width: 390, height: 844 });
+	await page.addInitScript(() => localStorage.setItem('enderwire:dock', JSON.stringify({ position: 'auto', bottom: 20, right: 25, collapsed: false, hudCollapsed: false, statusMode: 'compact' })));
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 
-	await page.getByRole('button', { name: 'Toggle picture-in-picture', exact: true }).click();
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Picture-in-picture', exact: true }).click();
 	const pip = page.getByRole('region', { name: 'Game picture-in-picture' });
 	await expect(pip).toBeVisible();
 	await expect(pip).not.toHaveClass(/controls-open/);

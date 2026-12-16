@@ -12,8 +12,7 @@ test('chat and commands keep their draft while a Minecraft container is open', a
 	const input = view.getByLabel('Message or slash command');
 	for (const draft of ['Keep this message', '/example']) {
 		await input.fill(draft);
-		await view.getByRole('button', { name: 'Send', exact: true }).click();
-		await expect(page.getByText('Close the current Minecraft screen or resume the game first.')).toBeVisible();
+		await expect(view.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
 		await expect(input).toHaveValue(draft);
 	}
 });
@@ -23,11 +22,12 @@ test('docked chat keeps message history, filters and sending across full chat an
 	state.screen.gameplay = true; state.screen.interactive = false;
 	state.chat = Array.from({ length: 30 }, (_, index) => ({ id: index + 1, time: Date.now(), kind: 'chat', text: `History message ${index + 1}` }));
 	await request.post('/__fixture', { data: { state, full: false } });
+	await page.setViewportSize({ width: 1280, height: 800 });
 	await page.goto('/');
 	await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	await page.getByRole('button', { name: 'DonutSMP', exact: true }).click();
-	await page.getByRole('button', { name: 'Auto Sell', exact: true }).click();
+	await page.getByRole('button', { name: 'Buy Auction', exact: true }).click();
 	await expect(page.locator('.side-view')).toHaveCount(0);
 	const chat = page.getByRole('region', { name: 'Docked chat', exact: true });
 	const history = chat.getByRole('log', { name: 'Minecraft chat', exact: true });
@@ -66,6 +66,7 @@ test('docked chat keeps message history, filters and sending across full chat an
 	await expect(page.getByRole('group', { name: 'Chat sources', exact: true }).getByLabel('Event logs', { exact: true })).not.toBeChecked();
 	await page.keyboard.press('Escape');
 	await page.reload();
+	await expect(page.getByRole('navigation', { name: 'Remote views' })).toBeVisible();
 	await page.getByRole('button', { name: 'Chat', exact: true }).click();
 	await page.locator('.chat-view').getByRole('button', { name: 'Filter chat', exact: true }).click();
 	await expect(page.getByRole('group', { name: 'Chat sources', exact: true }).getByLabel('Event logs', { exact: true })).not.toBeChecked();
@@ -115,8 +116,8 @@ test('chat follows new messages at its retained limit and leaves older history r
 	await expect(log.getByText('Latest retained message', { exact: true })).toBeInViewport();
 	await page.setViewportSize({ width: 1440, height: 700 });
 	await expect(log.getByText('Latest retained message', { exact: true })).toBeInViewport();
-	await log.evaluate(element => { element.scrollTop = 0; });
-	await expect.poll(() => log.evaluate(element => element.scrollTop)).toBe(0);
+	await log.evaluate(element => { element.scrollTop = 100; });
+	await expect.poll(() => log.evaluate(element => element.scrollTop)).toBeGreaterThan(80);
 	await request.post('/__fixture', { data: { chat: 'New message while reading' } });
 	await expect(log).toContainText('New message while reading');
 	await expect(log.getByText('New message while reading', { exact: true })).not.toBeInViewport();
@@ -131,6 +132,7 @@ test('Minecraft colours override category colours and uncoloured runs use the na
 		{ id: 90003, time: Date.now(), kind: 'system', text: 'Archived plain system message' }
 	];
 	await request.post('/__fixture', { data: { state } });
+	await page.setViewportSize({ width: 1280, height: 800 });
 	await page.goto('/'); await page.getByLabel('Password', { exact: true }).fill('foobar');
 	await page.getByRole('button', { name: 'Connect to your client' }).click();
 	for (const full of [false, true]) {
@@ -193,6 +195,7 @@ test('chat filter popover filters messages containing or not containing text and
 
 	// Persists across reload
 	await page.reload();
+	await expect(page.getByRole('navigation', { name: 'Remote views' })).toBeVisible();
 	await page.getByRole('button', { name: 'Chat', exact: true }).click();
 	await expect(log).toContainText('Sold Diamond Sword');
 	await expect(log).not.toContainText('Visit /warp shop');

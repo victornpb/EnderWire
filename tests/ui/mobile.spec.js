@@ -66,6 +66,7 @@ test('pause and resume dispatch distinct normal client actions', async ({ page }
 	const state = fixture();
 	state.enabled = true;
 	state.screen.interactive = false;
+	state.screen.gameplay = true;
 	const actions = [];
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
 	await page.route('**/api/action', route => { const action = route.request().postDataJSON().action; actions.push(action); state.paused = action === 'pause-game'; return route.fulfill({ json: { ok: true } }); });
@@ -184,7 +185,7 @@ test.describe('iOS mobile viewport and landscape fullscreen', () => {
 		// and the Keyboard touch button is present and adjustable alongside the other touch buttons.
 		await expect(page.locator('[data-touch-slot="keyboard"]')).toBeVisible();
 		await page.getByRole('button', { name: 'Control settings', exact: true }).click();
-		await page.getByRole('button', { name: 'Edit layout', exact: true }).click();
+		await page.getByRole('button', { name: 'Customize', exact: true }).click();
 		const editBar = page.getByRole('group', { name: 'Edit touch layout', exact: true });
 		await expect(editBar).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Adjust Keyboard', exact: true })).toBeVisible();
@@ -225,9 +226,10 @@ test('Control view overlays FPS, coords, and target on top-left and puts all set
 	await expect(menu.getByLabel('Show coordinates')).not.toBeChecked();
 	await expect(menu.getByLabel('Show FPS')).toBeChecked();
 	await expect(menu.getByLabel('Show bitrate')).not.toBeChecked();
-	const sensitivity = menu.getByLabel(/Drag look sensitivity/);
+	const sensitivity = menu.getByRole('slider', { name: 'Sensitivity', exact: true });
 	await expect(menu).toContainText('2.0x');
-	await sensitivity.fill('3.5');
+	await sensitivity.focus();
+	for (let step = 0; step < 15; step++) await sensitivity.press('ArrowRight');
 	await expect(menu).toContainText('3.5x');
 	await page.screenshot({ path: '.local/control-menu-desktop.png' });
 
@@ -244,7 +246,7 @@ test('Control view overlays FPS, coords, and target on top-left and puts all set
 	await menu.getByRole('group', { name: 'Coordinate detail' }).getByRole('button', { name: 'Y only', exact: true }).click();
 	await expect(readouts.locator('.coordinates')).toHaveText('Y64');
 	await menu.getByRole('group', { name: 'Input layout' }).getByRole('button', { name: 'Touch', exact: true }).click();
-	await expect(menu.getByRole('button', { name: 'Edit layout', exact: true })).toBeVisible();
+	await expect(menu.getByRole('button', { name: 'Customize', exact: true })).toBeVisible();
 	await menu.getByRole('group', { name: 'Input layout' }).getByRole('button', { name: 'Off', exact: true }).click();
 	await expect(page.locator('.input-pane')).toHaveCount(0);
 

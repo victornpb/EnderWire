@@ -16,6 +16,11 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('HUD stays between the main pane and dock across tabs and highlights the equipped slot', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 844 });
+	await page.getByRole('button', { name: 'Menu', exact: true }).click();
+	await page.getByRole('button', { name: 'Toggle chat panel', exact: true }).click();
+	await page.keyboard.press('Escape');
+	await page.getByLabel('Chat position', { exact: true }).selectOption('bottom');
 	const hud = page.getByRole('contentinfo', { name: 'Player HUD' });
 	const before = await hud.boundingBox();
 	expect(before.height).toBeLessThan(125);
@@ -35,7 +40,7 @@ test('HUD stays between the main pane and dock across tabs and highlights the eq
 	expect(pane.y + pane.height).toBeLessThanOrEqual(after.y);
 });
 
-test('tap modes use distinct cursors and inventory cells touch', async ({ page }) => {
+test('tap modes use distinct cursors and inventory slots keep their spacing', async ({ page }) => {
 	const state = fixture(); state.enabled = true; state.screen.inventory = true;
 	await page.route('**/api/state', route => route.fulfill({ json: state }));
 	await page.getByRole('button', { name: 'Inventory', exact: true }).click();
@@ -51,7 +56,7 @@ test('tap modes use distinct cursors and inventory cells touch', async ({ page }
 	expect(cursors.size).toBe(5);
 	const first = await slots.nth(0).boundingBox();
 	const second = await slots.nth(1).boundingBox();
-	expect(second.x).toBeCloseTo(first.x + first.width, 0);
+	expect(second.x - (first.x + first.width)).toBeCloseTo(2, 0);
 	const controls = page.locator('header .session-controls');
 	await expect(controls.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
 	await expect(page.locator('.top-money')).not.toContainText('Money');

@@ -11,6 +11,11 @@ on:
           - release
           - pre-release
         default: release
+      skip_tests:
+        description: Skip tests
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   actions: write
@@ -75,4 +80,5 @@ jobs:
 
           gh workflow run _build.yml \
             --ref "$GITHUB_REF_NAME" \
-            -f tag="$RELEASE_TAG"
+            -f tag="$RELEASE_TAG" \
+            -f skip_tests="${{ inputs.skip_tests }}"

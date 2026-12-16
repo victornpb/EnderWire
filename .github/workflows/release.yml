@@ -11,11 +11,16 @@ on:
           - release
           - pre-release
         default: release
-      skip_tests:
-        description: Skip tests
+      run_unit_tests:
+        description: Run unit tests
         required: false
         type: boolean
-        default: false
+        default: true
+      run_ui_tests:
+        description: Run Playwright UI tests
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   actions: write
@@ -81,4 +86,5 @@ jobs:
           gh workflow run _build.yml \
             --ref "$GITHUB_REF_NAME" \
             -f tag="$RELEASE_TAG" \
-            -f skip_tests="${{ inputs.skip_tests }}"
+            -f run_unit_tests="${{ inputs.run_unit_tests }}" \
+            -f run_ui_tests="${{ inputs.run_ui_tests }}"

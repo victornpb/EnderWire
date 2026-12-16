@@ -9,11 +9,16 @@ on:
         description: Release tag to build
         required: true
         type: string
-      skip_tests:
-        description: Skip tests
+      run_unit_tests:
+        description: Run unit tests
         required: false
         type: boolean
-        default: false
+        default: true
+      run_ui_tests:
+        description: Run Playwright UI tests
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -22,7 +27,7 @@ jobs:
   build:
     name: "(Re)Build release artifacts"
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - name: Check out release tag
@@ -60,7 +65,7 @@ jobs:
         run: npm ci
 
       - name: Install Playwright browser
-        if: ${{ !inputs.skip_tests }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_ui_tests }}
         run: npx playwright install --with-deps chromium
 
       - name: Prepare build environment
@@ -69,17 +74,20 @@ jobs:
           mkdir -p .build
           cp .scripts/java-home.js .build/java-home.js
 
-      - name: Validate and build the project
-        if: ${{ !inputs.skip_tests }}
-        run: AGENT=1 npm run test
+      - name: Run unit tests
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_unit_tests }}
+        run: AGENT=1 node --test --test-timeout=90000 tests/*.test.js
 
-      - name: Build the project (tests skipped)
-        if: ${{ inputs.skip_tests }}
+      - name: Build the project
         run: AGENT=1 npm run build
+
+      - name: Run Playwright UI tests
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_ui_tests }}
+        run: AGENT=1 npm run test:ui
 
       - name: Create checksums
         shell: bash
-        run: sha256sum release/enderwire-v*.jar release/enderwire-server-*.zip > release/SHA256SUMS
+        run: sha256sum release/enderwire-v*.jar > release/SHA256SUMS
 
       - name: Store release artifacts
         uses: actions/upload-artifact@v4
@@ -98,7 +106,6 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --clobber \
             release/enderwire-v*.jar \
-            release/enderwire-server-*.zip \
             release/SHA256SUMS
 
       - name: Append download heading to release notes

@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 
 final class NearbyContainers {
 	static final int DEFAULT_RADIUS = 48;
@@ -263,29 +264,7 @@ final class NearbyContainers {
 		List<BlockPos> ordered = new ArrayList<>(raw.size());
 		for (int i = raw.size() - 1; i >= 0; i--) ordered.add(raw.get(i));
 
-		var waypoints = new JsonArray();
-		BlockPos prev = start;
-		for (int i = 0; i < ordered.size(); i++) {
-			BlockPos step = ordered.get(i);
-			boolean jump = step.getY() > prev.getY();
-			// Skip redundant collinear flat waypoints to make walking smoother.
-			if (!jump && i + 1 < ordered.size()) {
-				BlockPos next = ordered.get(i + 1);
-				if (next.getY() == step.getY() && step.getY() == prev.getY()
-					&& (step.getX() - prev.getX()) == (next.getX() - step.getX())
-					&& (step.getZ() - prev.getZ()) == (next.getZ() - step.getZ())) {
-					prev = step;
-					continue;
-				}
-			}
-			var wp = new JsonObject();
-			wp.addProperty("x", step.getX() + 0.5);
-			wp.addProperty("y", step.getY());
-			wp.addProperty("z", step.getZ() + 0.5);
-			wp.addProperty("jump", jump);
-			waypoints.add(wp);
-			prev = step;
-		}
+		var waypoints = buildSmoothWaypoints(level, start, ordered);
 
 		response.addProperty("reachable", true);
 		response.add("waypoints", waypoints);
@@ -375,6 +354,135 @@ final class NearbyContainers {
 			}
 		}
 		return result;
+	}
+
+	private record SmoothPoint(double x, int y, double z, boolean jump) {}
+
+	private static final double PLAYER_CLEARANCE = 0.38;
+
+	private static JsonArray buildSmoothWaypoints(ClientLevel level, BlockPos start, List<BlockPos> ordered) {
+		var result = new JsonArray();
+		if (ordered.isEmpty()) return result;
+
+		// Full path starting from start so string-pulling can smooth from the very first step.
+		List<BlockPos> full = new ArrayList<>(ordered.size() + 1);
+		full.add(start);
+		full.addAll(ordered);
+
+		// Step 1: Collision-verified any-angle string pulling (Theta*-style) on flat runs.
+		List<SmoothPoint> pulled = new ArrayList<>();
+		int anchorIdx = 0;
+		while (anchorIdx < full.size() - 1) {
+			BlockPos anchor = full.get(anchorIdx);
+			BlockPos immediate = full.get(anchorIdx + 1);
+			// Preserve height changes (jumps / step-downs) cleanly without cutting across elevations.
+			if (immediate.getY() != anchor.getY()) {
+				pulled.add(new SmoothPoint(immediate.getX() + 0.5, immediate.getY(), immediate.getZ() + 0.5, immediate.getY() > anchor.getY()));
+				anchorIdx++;
+				continue;
+			}
+			// Find farthest point on the same flat Y level with a guaranteed obstacle-free walk corridor.
+			int bestIdx = anchorIdx + 1;
+			for (int j = anchorIdx + 2; j < full.size(); j++) {
+				BlockPos cand = full.get(j);
+				if (cand.getY() != anchor.getY()) break;
+				if (hasClearWalkLine(level, anchor.getX() + 0.5, anchor.getZ() + 0.5, cand.getX() + 0.5, cand.getZ() + 0.5, anchor.getY())) {
+					bestIdx = j;
+				}
+			}
+			BlockPos chosen = full.get(bestIdx);
+			pulled.add(new SmoothPoint(chosen.getX() + 0.5, chosen.getY(), chosen.getZ() + 0.5, false));
+			anchorIdx = bestIdx;
+		}
+
+		// Step 2: Add subtle, collision-verified human arcs on open flat segments (>= 3.0 blocks).
+		List<SmoothPoint> curved = new ArrayList<>();
+		double prevX = start.getX() + 0.5;
+		int prevY = start.getY();
+		double prevZ = start.getZ() + 0.5;
+		var rng = ThreadLocalRandom.current();
+
+		for (SmoothPoint pt : pulled) {
+			double dx = pt.x() - prevX;
+			double dz = pt.z() - prevZ;
+			double len = Math.hypot(dx, dz);
+			if (!pt.jump() && pt.y() == prevY && len >= 3.0) {
+				double perpX = -dz / len;
+				double perpZ = dx / len;
+				double maxBow = Math.min(0.65, len * 0.12);
+				double bow = (0.22 + rng.nextDouble() * 0.78) * maxBow * (rng.nextBoolean() ? 1.0 : -1.0);
+				List<SmoothPoint> arc = tryCurveSegment(level, prevX, prevZ, pt.x(), pt.z(), prevY, perpX, perpZ, bow);
+				if (arc == null) arc = tryCurveSegment(level, prevX, prevZ, pt.x(), pt.z(), prevY, perpX, perpZ, -bow * 0.65);
+				if (arc != null) {
+					curved.addAll(arc);
+				} else {
+					curved.add(pt);
+				}
+			} else {
+				curved.add(pt);
+			}
+			prevX = pt.x();
+			prevY = pt.y();
+			prevZ = pt.z();
+		}
+
+		for (SmoothPoint pt : curved) {
+			var wp = new JsonObject();
+			wp.addProperty("x", round3(pt.x()));
+			wp.addProperty("y", pt.y());
+			wp.addProperty("z", round3(pt.z()));
+			wp.addProperty("jump", pt.jump());
+			result.add(wp);
+		}
+		return result;
+	}
+
+	private static List<SmoothPoint> tryCurveSegment(ClientLevel level, double ax, double az, double bx, double bz, int y, double perpX, double perpZ, double bow) {
+		double ctrlX = (ax + bx) * 0.5 + perpX * bow;
+		double ctrlZ = (az + bz) * 0.5 + perpZ * bow;
+		double[] ts = { 0.30, 0.58, 0.82 };
+		List<SmoothPoint> pts = new ArrayList<>(ts.length + 1);
+		double lastX = ax, lastZ = az;
+		for (double t : ts) {
+			double mt = 1.0 - t;
+			double qx = mt * mt * ax + 2.0 * mt * t * ctrlX + t * t * bx;
+			double qz = mt * mt * az + 2.0 * mt * t * ctrlZ + t * t * bz;
+			if (!hasClearWalkLine(level, lastX, lastZ, qx, qz, y)) return null;
+			pts.add(new SmoothPoint(qx, y, qz, false));
+			lastX = qx;
+			lastZ = qz;
+		}
+		if (!hasClearWalkLine(level, lastX, lastZ, bx, bz, y)) return null;
+		pts.add(new SmoothPoint(bx, y, bz, false));
+		return pts;
+	}
+
+	private static boolean hasClearWalkLine(ClientLevel level, double ax, double az, double bx, double bz, int y) {
+		double dx = bx - ax;
+		double dz = bz - az;
+		double dist = Math.hypot(dx, dz);
+		int steps = Math.max(1, (int) Math.ceil(dist / 0.20));
+		for (int i = 1; i <= steps; i++) {
+			double t = (double) i / steps;
+			double x = ax + dx * t;
+			double z = az + dz * t;
+			if (!isClearWalkPoint(level, x, y, z)) return false;
+		}
+		return true;
+	}
+
+	private static boolean isClearWalkPoint(ClientLevel level, double x, int y, double z) {
+		BlockPos center = BlockPos.containing(x, y, z);
+		BlockPos floor = center.below();
+		if (!isSolidFloor(level, floor) || isHazard(level.getBlockState(floor))) return false;
+		double[] offsets = { -PLAYER_CLEARANCE, PLAYER_CLEARANCE };
+		for (double ox : offsets) {
+			for (double oz : offsets) {
+				BlockPos corner = BlockPos.containing(x + ox, y, z + oz);
+				if (!isPassableBody(level, corner)) return false;
+			}
+		}
+		return true;
 	}
 
 	private static boolean isStandable(ClientLevel level, BlockPos feet) {

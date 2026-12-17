@@ -49,7 +49,7 @@
 	<form id="pip-quality" ref="quality-menu" class="pip-quality" popover aria-label="Picture-in-picture quality"
 		data-local-keys @toggle="positionQuality" @submit.prevent="applyQuality">
 		<header class="pip-quality-header">
-			<span class="pip-quality-heading" aria-hidden="true">PiP quality</span>
+			<span class="pip-quality-heading" aria-hidden="true">PiP quality &middot; {{ size === 'large' ? 'Large' : 'Small' }}</span>
 			<span class="pip-quality-summary" aria-hidden="true">{{ draft.width }} px &middot; {{ draft.fps }} FPS &middot; {{ draft.quality }}%</span>
 		</header>
 		<div class="pip-quality-body">
@@ -67,16 +67,17 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useTemplateR
 import UiIcon from './UiIcon.vue';
 import PreviewQualityFields from './PreviewQualityFields.vue';
 
-const props = defineProps({ image: String, quality: { type: Object, required: true }, defaultQuality: { type: Object, required: true }, docked: Boolean, canDock: Boolean });
+const props = defineProps({ image: String, quality: { type: Object, required: true }, defaultQuality: { type: Object, required: true }, size: { type: String, default: 'small' }, docked: Boolean, canDock: Boolean });
 const draft = reactive({ ...props.quality });
 const pipRates = [1, 2, 5, 7, 10, 12, 15, 20];
+const pipLargeThreshold = 480;
 const corners = [
 	{ name: 'top-left', x: -1, y: -1 },
 	{ name: 'top-right', x: 1, y: -1 },
 	{ name: 'bottom-left', x: -1, y: 1 },
 	{ name: 'bottom-right', x: 1, y: 1 }
 ];
-const emit = defineEmits(['open-streaming', 'close', 'quality', 'toggle-dock']);
+const emit = defineEmits(['open-streaming', 'close', 'quality', 'toggle-dock', 'size']);
 const qualityMenu = useTemplateRef('quality-menu');
 const panel = useTemplateRef('panel');
 const placementKey = `${__APP_SLUG_NAME__}:pip-placement`;
@@ -94,6 +95,18 @@ let minWidth;
 let edgeGap = 16;
 let untuckTimer;
 let controlsTimer;
+let sizeObserver;
+let reportedSize = null;
+
+function reportSize(width) {
+	if (!Number.isFinite(width) || width <= 0) return;
+	const next = width < pipLargeThreshold ? 'small' : 'large';
+	if (next !== reportedSize) {
+		reportedSize = next;
+		emit('size', next);
+	}
+}
+watch(() => props.quality, quality => Object.assign(draft, quality), { deep: true });
 
 function showControls() {
 	controlsOpen.value = true;
@@ -375,12 +388,16 @@ onMounted(() => {
 		fit(saved.left, saved.top, saved.width, { allowOffscreen: true });
 	} else fit(document.documentElement.clientWidth - width - edgeGap, document.documentElement.clientHeight - width / box.ratio - edgeGap, width);
 	savePlacement();
+	reportSize(props.docked ? panel.value.getBoundingClientRect().width : box.width);
+	sizeObserver = new ResizeObserver(([entry]) => reportSize(entry.borderBoxSize?.[0]?.inlineSize ?? panel.value?.getBoundingClientRect().width ?? entry.contentRect.width));
+	sizeObserver.observe(panel.value);
 	window.addEventListener('resize', fitViewport);
 	window.addEventListener('pointerdown', outsidePointerDown, true);
 });
 onUnmounted(() => {
 	clearTimeout(untuckTimer);
 	clearTimeout(controlsTimer);
+	sizeObserver?.disconnect();
 	window.removeEventListener('resize', fitViewport);
 	window.removeEventListener('pointerdown', outsidePointerDown, true);
 });

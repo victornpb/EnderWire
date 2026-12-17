@@ -248,7 +248,7 @@
 		</div>
 	</section>
 	<Teleport v-if="pip" :to="pipDocked ? '#pip-dock' : 'body'" defer>
-		<GamePip :docked="pipDocked" :can-dock="canDockPip" :quality="pipSettings" :default-quality="defaultPipSettings" :image="ui.frame?.session === state.session ? ui.frame?.image : undefined" @toggle-dock="emit('toggle-pip-dock')" @open-streaming="emit('open-streaming')" @close="emit('close-pip')" @quality="configurePip" />
+		<GamePip :docked="pipDocked" :can-dock="canDockPip" :size="pipSize" :quality="activePipSettings" :default-quality="activeDefaultPipSettings" :image="ui.frame?.session === state.session ? ui.frame?.image : undefined" @size="setPipSize" @toggle-dock="emit('toggle-pip-dock')" @open-streaming="emit('open-streaming')" @close="emit('close-pip')" @quality="configurePip" />
 	</Teleport>
 </template>
 <script setup>
@@ -274,13 +274,11 @@ const editLayoutTrigger = useTemplateRef('edit-layout-trigger');
 const qualityTrigger = useTemplateRef('quality-trigger');
 const qualityOptions = useTemplateRef('quality-options');
 const streamPresets = [
-	{ id: 'low-bandwidth', label: 'Low bandwidth, clear image', width: 480, fps: 10, quality: 65, mbps: 1 },
-	{ id: 'smooth-low', label: 'Smooth motion on low bandwidth', width: 480, fps: 30, quality: 65, mbps: 4 },
-	{ id: 'balanced-low', label: 'Smooth motion with more detail', width: 640, fps: 30, quality: 50, mbps: 7 },
-	{ id: 'balanced', label: 'Balanced motion and sharpness', ...defaultPreviewSettings, mbps: 12 },
-	{ id: 'wide', label: 'Wide view at moderate speed', width: 1280, fps: 30, quality: 30, mbps: 18 },
-	{ id: 'full-width', label: 'Full width for slower motion', width: 1920, fps: 10, quality: 15, mbps: 12 },
-	{ id: 'detail', label: 'Full width for fine detail', width: 1920, fps: 5, quality: 75, mbps: 15 }
+	{ id: 'low', label: 'Low bandwidth', width: 480, fps: 15, quality: 60, mbps: 2 },
+	{ id: 'smooth', label: 'Smooth', width: 640, fps: 30, quality: 60, mbps: 8 },
+	{ id: 'balanced', label: 'Balanced', ...defaultPreviewSettings, mbps: 16 },
+	{ id: 'high', label: 'High', width: 1280, fps: 30, quality: 55, mbps: 25 },
+	{ id: 'detail', label: 'Full width detail', width: 1920, fps: 10, quality: 70, mbps: 27 }
 ];
 const previewKey = `${__APP_SLUG_NAME__}:preview-settings`;
 const showBitrateKey = `${__APP_SLUG_NAME__}:show-preview-bitrate`;
@@ -333,19 +331,36 @@ try {
 } catch { }
 const ui = reactive({ held: [], menuKeyboard: false, menuShift: false, preview: true, controls: controlMode, lookSensitivity, ...savedPreview, displayedFps: 0, bitrateKbps: 0, showFps, showBitrate, showCoords, showTarget, coords, frame: null, pointer: null, x: 0, y: 0, captured: false, captureError: '' });
 const pipKey = `${__APP_SLUG_NAME__}:pip-settings`;
-const defaultPipSettings = { width: 480, fps: 5, quality: 20, scaling: defaultPreviewSettings.scaling };
-const pipSettings = reactive({ ...defaultPipSettings });
+const defaultPipSettingsBySize = {
+	small: { width: 640, fps: 10, quality: 55, scaling: defaultPreviewSettings.scaling },
+	large: { width: 960, fps: 10, quality: 55, scaling: defaultPreviewSettings.scaling }
+};
+const pipSize = ref('small');
+const pipSettingsBySize = reactive({
+	small: { ...defaultPipSettingsBySize.small },
+	large: { ...defaultPipSettingsBySize.large }
+});
 try {
 	const saved = JSON.parse(localStorage.getItem(pipKey));
-	if (saved !== null) {
-		const settings = validatePreviewSettings(saved);
-		Object.assign(pipSettings, { ...settings, fps: Math.min(settings.fps, 20) });
+	if (saved && typeof saved === 'object') {
+		if ('small' in saved || 'large' in saved) {
+			for (const size of ['small', 'large']) {
+				if (!saved[size]) continue;
+				const settings = validatePreviewSettings(saved[size]);
+				Object.assign(pipSettingsBySize[size], { ...settings, fps: Math.min(settings.fps, 20) });
+			}
+		} else {
+			const settings = validatePreviewSettings(saved);
+			Object.assign(pipSettingsBySize.small, { ...settings, fps: Math.min(settings.fps, 20) });
+		}
 	}
 } catch { }
+const activePipSettings = computed(() => pipSettingsBySize[pipSize.value]);
+const activeDefaultPipSettings = computed(() => defaultPipSettingsBySize[pipSize.value]);
 const streaming = computed(() => props.state.protocolVersion >= 6 && (props.pip || (props.active && ui.preview)));
 const streamSettings = computed(() => {
 	if (!streaming.value) return null;
-	if (props.pip) return { ...pipSettings };
+	if (props.pip) return { ...activePipSettings.value };
 	return { fps: ui.fps, width: ui.width, quality: ui.quality, scaling: ui.scaling };
 });
 const bitrateMbps = computed(() => Math.round(ui.bitrateKbps / 1000));
@@ -555,7 +570,8 @@ function resetPreferences() {
 	ui.coords = 'all';
 	Object.assign(ui, defaultPreviewSettings);
 	Object.assign(previewDraft, defaultPreviewSettings, { preset: 'balanced' });
-	Object.assign(pipSettings, defaultPipSettings);
+	Object.assign(pipSettingsBySize.small, defaultPipSettingsBySize.small);
+	Object.assign(pipSettingsBySize.large, defaultPipSettingsBySize.large);
 }
 defineExpose({ hasCapture, openStreaming, resetPreferences });
 
@@ -947,11 +963,14 @@ function configurePreview() {
 	Object.assign(ui, settings);
 	try { localStorage.setItem(previewKey, JSON.stringify({ ...settings, preset: previewDraft.preset })); } catch { }
 }
+function setPipSize(size) {
+	if (size === 'small' || size === 'large') pipSize.value = size;
+}
 function configurePip(draft) {
 	const settings = validatePreviewSettings(draft);
 	if (settings.fps > 20) return;
-	Object.assign(pipSettings, settings);
-	try { localStorage.setItem(pipKey, JSON.stringify(settings)); } catch { }
+	Object.assign(pipSettingsBySize[pipSize.value], settings);
+	try { localStorage.setItem(pipKey, JSON.stringify({ small: { ...pipSettingsBySize.small }, large: { ...pipSettingsBySize.large } })); } catch { }
 }
 function togglePreview() { if (ui.preview) release(); ui.preview = !ui.preview; }
 function toggleCoords() {

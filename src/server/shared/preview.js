@@ -4,7 +4,7 @@ export const previewLimits = Object.freeze({
 	quality: { min: 1, max: 100 }
 });
 export const previewScalingModes = Object.freeze(['nearest', 'bilinear', 'area']);
-export const defaultPreviewSettings = Object.freeze({ fps: 30, width: 960, quality: 30, scaling: 'bilinear' });
+export const defaultPreviewSettings = Object.freeze({ fps: 30, width: 960, quality: 65, scaling: 'bilinear' });
 
 export function validatePreviewSettings({ fps, width, quality, scaling = defaultPreviewSettings.scaling }) {
 	function validate(value, { min, max }, label) {

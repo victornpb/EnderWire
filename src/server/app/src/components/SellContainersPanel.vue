@@ -101,7 +101,8 @@
 							@pointerenter="hoveredKey = item.entry.key"
 							@pointerleave="hoveredKey === item.entry.key && (hoveredKey = null)"
 							@click.stop="onBlockClick($event, item.entry)"
-							@keydown.enter.prevent="selectEntry(item.entry)"
+							@keydown.enter.prevent="openInspector(item.entry, $event.currentTarget)"
+							@keydown.space.prevent="openInspector(item.entry, $event.currentTarget)"
 						>
 							<title>{{ entryTooltip(item.entry) }}</title>
 							<polygon
@@ -145,66 +146,126 @@
 				</div>
 			</div>
 
-			<!-- Native EnderWire Storage Inspector Card -->
-			<section v-if="selectedEntry" class="storage-card" :class="{ ignored: !selectedEntry.enabled, active: selectedEntry.key === activeKey }" role="dialog" aria-label="Container details">
-				<header class="storage-card-head">
-					<div class="storage-ident">
-						<form v-if="editingLabel" class="storage-rename-form" @submit.prevent="commitLabel">
-							<input
-								ref="labelInputRef"
-								v-model="labelDraft"
-								type="text"
-								maxlength="40"
-								:placeholder="selectedEntry.name"
-								aria-label="Container label"
-								@keydown.escape.prevent="editingLabel = false"
-								@blur="commitLabel"
-							>
-						</form>
-						<button v-else type="button" class="storage-title-btn" title="Click to rename" @click="startRename">
-							<span>{{ selectedEntry.label || selectedEntry.name }}</span>
-							<svg class="rename-pen" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M11.8 1.9a1.5 1.5 0 0 1 2.1 2.1l-7.9 7.9-3.1.8.8-3.1 8.1-7.7Zm1.1 1.1a.4.4 0 0 0-.6 0L4.8 10.5l-.4 1.4 1.4-.4 7.5-7.5a.4.4 0 0 0 0-.6Z"/></svg>
-						</button>
-						<p class="storage-meta muted">
-							{{ (selectedEntry.distance ?? 0).toFixed(1) }}m<template v-if="coordsText(selectedEntry)"> &middot; {{ coordsText(selectedEntry) }}</template> &middot; <template v-if="selectedEntry.checkedAt">Checked {{ formatCheckedAt(selectedEntry.checkedAt) }}</template><template v-else>Not checked</template>
-						</p>
-					</div>
-					<div class="storage-head-right">
-						<span v-if="selectedEntry.key === activeKey" class="storage-badge badge-active">Interacting</span>
-						<span v-else-if="selectedEntry.unreachable" class="storage-badge badge-err">Unreachable</span>
-						<span v-else-if="!selectedEntry.scanned" class="storage-badge badge-unk">Unknown</span>
-						<span v-else-if="!selectedEntry.items?.length" class="storage-badge badge-empty">Empty</span>
-						<span v-else class="storage-badge badge-ok">{{ compactNum(selectedEntry.totalItems) }} items</span>
-						<button type="button" class="storage-close" aria-label="Close container details" @click="selectedKey = null"><UiIcon name="close" /></button>
-					</div>
-				</header>
+			<!-- Container Details Popover (Desktop) / Modal (Mobile) -->
+			<section
+				ref="inspectorPopover"
+				class="storage-popover"
+				:class="{ ignored: selectedEntry && !selectedEntry.enabled, active: selectedEntry?.key === activeKey }"
+				popover
+				role="dialog"
+				aria-label="Container details"
+				data-local-keys
+				@toggle="onInspectorToggle"
+			>
+				<template v-if="selectedEntry">
+					<header class="storage-card-head">
+						<div class="storage-title-row">
+							<span class="storage-swatch" :style="{ background: selectedEntry.fill }" aria-hidden="true"></span>
+							<form v-if="editingLabel" class="storage-rename-form" @submit.prevent="commitLabel" @pointerdown.stop @click.stop>
+								<input
+									ref="labelInputRef"
+									v-model="labelDraft"
+									type="text"
+									maxlength="40"
+									:placeholder="selectedEntry.name"
+									aria-label="Container label"
+									@keydown.escape.stop.prevent="editingLabel = false"
+									@blur="commitLabel"
+								>
+							</form>
+							<button v-else type="button" class="storage-title-btn" title="Click to rename" @pointerdown.stop @click.stop="startRename">
+								<span>{{ selectedEntry.label || selectedEntry.name }}</span>
+								<svg class="rename-pen" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M11.8 1.9a1.5 1.5 0 0 1 2.1 2.1l-7.9 7.9-3.1.8.8-3.1 8.1-7.7Zm1.1 1.1a.4.4 0 0 0-.6 0L4.8 10.5l-.4 1.4 1.4-.4 7.5-7.5a.4.4 0 0 0 0-.6Z"/></svg>
+							</button>
+							<span v-if="selectedEntry.label && !editingLabel" class="storage-type-tag muted">{{ selectedEntry.name }}</span>
+						</div>
+						<div class="storage-head-right">
+							<label class="storage-switch" @pointerdown.stop>
+								<span :class="{ muted: !selectedEntry.enabled }">{{ selectedEntry.enabled ? 'Collecting' : 'Ignored' }}</span>
+								<input class="sell-toggle" type="checkbox" role="switch" :checked="selectedEntry.enabled" @change="toggleEnabled(selectedEntry, $event.target.checked)">
+							</label>
+							<button type="button" class="storage-close" aria-label="Close container details" @click="closeInspector"><UiIcon name="close" /></button>
+						</div>
+					</header>
 
-				<p v-if="selectedEntry.unreachable" class="storage-error error">{{ selectedEntry.unreachableReason || 'Could not reach or open on last attempt' }}</p>
+					<p v-if="selectedEntry.unreachable" class="storage-error error">{{ selectedEntry.unreachableReason || 'Could not reach or open on last attempt' }}</p>
 
-				<div class="storage-contents">
-					<p v-if="!selectedEntry.scanned" class="muted storage-empty">Contents unknown &mdash; click Check now to inspect.</p>
-					<p v-else-if="!selectedEntry.items?.length" class="muted storage-empty">Empty when last checked.</p>
-					<ul v-else class="storage-grid" aria-label="Container contents">
-						<li v-for="(item, idx) in selectedEntry.items" :key="idx" class="storage-slot" :class="{ matching: matchesAnyDirective(item) }">
-							<img v-if="itemIcon(item)" :src="itemIcon(item)" alt="">
-							<UiIcon v-else name="inventory" aria-hidden="true" />
-							<div class="storage-slot-info">
-								<strong :title="item.name">{{ item.name }}</strong>
-								<span class="muted">{{ item.count }}<template v-if="item.maxStackSize > 1 && item.count >= item.maxStackSize"> ({{ Math.floor(item.count / item.maxStackSize) }}st)</template></span>
+					<div class="storage-body">
+						<div v-if="!selectedEntry.scanned" class="storage-state storage-state-unknown">
+							<span class="storage-state-icon unknown" aria-hidden="true">?</span>
+							<div class="storage-state-copy">
+								<strong>Contents unknown</strong>
+								<span class="muted">Click Check now to inspect this container.</span>
 							</div>
-						</li>
-					</ul>
-				</div>
+						</div>
+						<div v-else-if="!selectedItems.length" class="storage-empty-box">
+							<strong>Empty container</strong>
+							<span class="muted">No items inside when last checked.</span>
+						</div>
+						<ul v-else class="storage-slots" aria-label="Container contents" @pointerleave="hideSlotTooltip()">
+							<li
+								v-for="(item, idx) in selectedItems"
+								:key="idx"
+								class="storage-slot"
+								:class="{ matching: item.matching }"
+								tabindex="0"
+								:aria-label="slotAriaLabel(item)"
+								@pointerenter="showSlotTooltip($event, item)"
+								@pointerleave="hideSlotTooltip()"
+								@focus="showSlotTooltip($event, item)"
+								@blur="hideSlotTooltip()"
+							>
+								<img v-if="itemIcon(item)" :src="itemIcon(item)" alt="">
+								<UiIcon v-else name="inventory" aria-hidden="true" />
+								<span class="slot-count">{{ item.count }}</span>
+							</li>
+						</ul>
+					</div>
 
-				<footer class="storage-actions">
-					<button type="button" class="sell-btn sell-btn-sm" :disabled="!canRefresh" @click="$emit('refresh', [selectedEntry.key])">
-						<UiIcon name="refresh" />Check now
-					</button>
-					<label class="storage-switch">
-						<span :class="{ muted: !selectedEntry.enabled }">{{ selectedEntry.enabled ? 'Collect' : 'Ignore' }}</span>
-						<input class="sell-toggle" type="checkbox" role="switch" :checked="selectedEntry.enabled" @change="toggleEnabled(selectedEntry, $event.target.checked)">
-					</label>
-				</footer>
+					<div v-if="selectedEntry.scanned && selectedEntry.totalItems > 0" class="storage-stats">
+						<span class="storage-stat-items">
+							<strong>{{ compactNum(selectedEntry.totalItems) }}</strong> <span class="muted">items</span><template v-if="selectedEntry.matchingTotal > 0"> <span class="muted">&middot;</span> <span class="stat-match">{{ selectedEntry.matchingTotal === selectedEntry.totalItems ? 'all matching' : `${compactNum(selectedEntry.matchingTotal)} matching` }}</span></template>
+						</span>
+						<span v-if="selectedMatchedValue > 0" class="storage-stat-value">$ {{ compactMoney(selectedMatchedValue) }}</span>
+					</div>
+
+					<footer class="storage-actions">
+						<div class="storage-meta-foot muted">
+							<span>{{ (selectedEntry.distance ?? 0).toFixed(1) }}m<template v-if="coordsText(selectedEntry)"> &middot; {{ coordsText(selectedEntry) }}</template></span>
+							<span><template v-if="selectedEntry.checkedAt">Checked {{ formatCheckedAt(selectedEntry.checkedAt) }}</template><template v-else>Not checked</template></span>
+						</div>
+						<button
+							v-if="selectedEntry.key === activeKey"
+							type="button"
+							class="sell-btn sell-btn-sm storage-interacting-btn"
+							disabled
+						>
+							<UiIcon name="refresh" class="spin" />Interacting
+						</button>
+						<button
+							v-else
+							type="button"
+							class="sell-btn sell-btn-sm"
+							:class="{ 'sell-btn-accent': !selectedEntry.scanned || selectedEntry.unreachable }"
+							:disabled="!canRefresh"
+							@click="$emit('refresh', [selectedEntry.key])"
+						>
+							<UiIcon name="refresh" />Check now
+						</button>
+					</footer>
+
+					<div
+						v-if="slotTooltip.item"
+						ref="slotTooltipRef"
+						class="storage-slot-tooltip"
+						role="tooltip"
+						:style="{ left: slotTooltip.left + 'px', top: slotTooltip.top + 'px', visibility: slotTooltip.ready ? 'visible' : 'hidden' }"
+					>
+						<strong>{{ slotTooltip.item.name }}</strong>
+						<span class="muted">{{ formatSlotCount(slotTooltip.item) }}</span>
+						<span v-if="slotTooltip.item.sellValue > 0" class="tooltip-price">$ {{ compactMoney(slotTooltip.item.sellValue) }}</span>
+					</div>
+				</template>
 			</section>
 
 			<p v-if="error" class="error container-error-note">{{ error }}</p>
@@ -215,7 +276,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import UiIcon from './UiIcon.vue';
-import { sameAuctionItem } from '../../../shared/auction.js';
+import { calculateAuctionPrice, sameAuctionItem } from '../../../shared/auction.js';
 
 const props = defineProps({
 	open: Boolean,
@@ -249,10 +310,14 @@ syncPrivacy();
 onMounted(() => {
 	window.addEventListener('storage', syncPrivacy);
 	window.addEventListener('focus', syncPrivacy);
+	window.addEventListener('resize', repositionInspector);
+	window.addEventListener('scroll', repositionInspector, true);
 });
 onUnmounted(() => {
 	window.removeEventListener('storage', syncPrivacy);
 	window.removeEventListener('focus', syncPrivacy);
+	window.removeEventListener('resize', repositionInspector);
+	window.removeEventListener('scroll', repositionInspector, true);
 });
 
 function coordsText(entry) {
@@ -293,6 +358,12 @@ const lockPlayer = ref(initialViewPrefs.lockPlayer);
 const labelDraft = ref('');
 const editingLabel = ref(false);
 const labelInputRef = ref(null);
+const inspectorPopover = ref(null);
+const mobilePopoverQuery = typeof matchMedia === 'function' ? matchMedia('(max-width: 640px), (pointer: coarse)') : null;
+let anchorRect = null;
+let dismissedKey = null;
+const slotTooltip = reactive({ item: null, left: 0, top: 0, ready: false });
+const slotTooltipRef = ref(null);
 const camera = reactive({ yaw: 35, pitch: 28, zoom: initialViewPrefs.zoom, initialized: false });
 function saveViewPrefs() {
 	try {
@@ -335,8 +406,35 @@ function shadeHex(hex, factor) {
 	return `rgb(${r}, ${g}, ${b})`;
 }
 
+function matchingDirective(item) {
+	let fallback = null;
+	for (const d of props.directives) {
+		if (d.selection && sameAuctionItem(item, d.selection)) {
+			if (d.enabled !== false) return d;
+			fallback ??= d;
+		}
+	}
+	return fallback;
+}
+
 function matchesAnyDirective(item) {
-	return props.directives.some(d => d.selection && sameAuctionItem(item, d.selection));
+	return Boolean(matchingDirective(item));
+}
+
+function directiveSellValue(item, directive = matchingDirective(item)) {
+	if (!directive?.form || !item?.count) return 0;
+	try {
+		const { listed } = calculateAuctionPrice(directive.form.price, directive.form.tax, directive.form.basis);
+		const stackSize = Math.max(1, Number(directive.form.stackSize) || 1);
+		return (item.count / stackSize) * listed;
+	} catch {
+		return 0;
+	}
+}
+
+const compactMoneyFormatter = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+function compactMoney(value) {
+	return compactMoneyFormatter.format(value).toLowerCase();
 }
 
 function itemIcon(item) {
@@ -375,6 +473,7 @@ watch(() => props.open, isOpen => {
 		camera.initialized = true;
 		if (followView.value) snapToPlayer();
 	}
+	if (!isOpen) closeInspector();
 }, { immediate: true });
 
 watch(() => props.player?.yaw, yaw => {
@@ -405,11 +504,75 @@ const enriched = computed(() => props.containers.map(entry => {
 
 const checkedCount = computed(() => props.containers.filter(c => c.enabled).length);
 const selectedEntry = computed(() => enriched.value.find(c => c.key === selectedKey.value) ?? null);
+const selectedItems = computed(() => {
+	const items = selectedEntry.value?.items ?? [];
+	const matching = [];
+	const rest = [];
+	for (const item of items) {
+		const directive = matchingDirective(item);
+		const enrichedItem = {
+			...item,
+			matching: Boolean(directive),
+			sellValue: directive ? directiveSellValue(item, directive) : 0
+		};
+		if (enrichedItem.matching) matching.push(enrichedItem);
+		else rest.push(enrichedItem);
+	}
+	return [...matching, ...rest];
+});
+const selectedMatchedValue = computed(() => selectedItems.value.reduce((sum, item) => sum + item.sellValue, 0));
+
+function formatSlotCount(item) {
+	const countText = `${item.count.toLocaleString()} ${item.count === 1 ? 'item' : 'items'}`;
+	if (item.maxStackSize > 1 && item.count >= item.maxStackSize) {
+		const stacks = Math.floor(item.count / item.maxStackSize);
+		return `${stacks.toLocaleString()} ${stacks === 1 ? 'stack' : 'stacks'} (${countText})`;
+	}
+	return countText;
+}
+
+function slotAriaLabel(item) {
+	const parts = [`${item.name}: ${formatSlotCount(item)}`];
+	if (item.sellValue > 0) parts.push(`$${compactMoney(item.sellValue)}`);
+	return parts.join(', ');
+}
+
+async function showSlotTooltip(event, item) {
+	const rect = event.currentTarget.getBoundingClientRect();
+	slotTooltip.item = item;
+	slotTooltip.ready = false;
+	await nextTick();
+	const el = slotTooltipRef.value;
+	if (!el || !slotTooltip.item) return;
+	const margin = 8;
+	const gap = 8;
+	const vw = document.documentElement.clientWidth;
+	const vh = document.documentElement.clientHeight;
+	const width = el.offsetWidth;
+	const height = el.offsetHeight;
+	let left = rect.left + (rect.width - width) / 2;
+	left = Math.max(margin, Math.min(vw - width - margin, Math.round(left)));
+	let top = rect.top - height - gap;
+	if (top < margin) top = rect.bottom + gap;
+	top = Math.max(margin, Math.min(vh - height - margin, Math.round(top)));
+	slotTooltip.left = left;
+	slotTooltip.top = top;
+	slotTooltip.ready = true;
+}
+
+function hideSlotTooltip() {
+	slotTooltip.item = null;
+	slotTooltip.ready = false;
+}
 const hoveredEntry = computed(() => enriched.value.find(c => c.key === hoveredKey.value) ?? null);
 
-watch(selectedEntry, next => {
-	labelDraft.value = next?.label || '';
+watch(selectedKey, () => {
+	labelDraft.value = selectedEntry.value?.label || '';
 	editingLabel.value = false;
+});
+
+watch(() => Boolean(selectedEntry.value), exists => {
+	if (!exists) closeInspector();
 });
 
 // Center of mass of containers + player so the 3D scene frames neatly in the viewport.
@@ -706,6 +869,7 @@ const sceneItems = computed(() => {
 
 function onPointerDown(event) {
 	if (event.button !== 0) return;
+	dismissedKey = inspectorPopover.value?.matches(':popover-open') ? selectedKey.value : null;
 	drag.active = true;
 	drag.moved = false;
 	drag.captured = false;
@@ -756,14 +920,94 @@ function adjustZoom(factor) {
 function onBlockClick(event, entry) {
 	if (drag.moved) return;
 	if (event.shiftKey) {
+		dismissedKey = null;
 		toggleEnabled(entry, !entry.enabled);
 		return;
 	}
-	selectEntry(entry);
+	if (dismissedKey === entry.key) {
+		dismissedKey = null;
+		return;
+	}
+	dismissedKey = null;
+	openInspector(entry, event.currentTarget);
 }
 
-function selectEntry(entry) {
-	selectedKey.value = selectedKey.value === entry.key ? null : entry.key;
+async function openInspector(entry, targetEl) {
+	const popover = inspectorPopover.value;
+	if (selectedKey.value === entry.key && popover?.matches(':popover-open')) {
+		closeInspector();
+		return;
+	}
+	selectedKey.value = entry.key;
+	anchorRect = targetEl?.getBoundingClientRect?.() ?? null;
+	await nextTick();
+	if (popover && !popover.matches(':popover-open')) {
+		try { popover.showPopover?.(); } catch { }
+	}
+	positionInspector();
+}
+
+function closeInspector() {
+	selectedKey.value = null;
+	editingLabel.value = false;
+	slotTooltip.item = null;
+	anchorRect = null;
+	const popover = inspectorPopover.value;
+	if (popover?.matches(':popover-open')) {
+		try { popover.hidePopover?.(); } catch { }
+	}
+}
+
+function onInspectorToggle(event) {
+	if (event.newState === 'closed') {
+		selectedKey.value = null;
+		editingLabel.value = false;
+		slotTooltip.item = null;
+		anchorRect = null;
+	}
+}
+
+function positionInspector() {
+	const popover = inspectorPopover.value;
+	if (!popover || !popover.matches(':popover-open')) return;
+	if (mobilePopoverQuery?.matches) {
+		popover.style.left = '';
+		popover.style.top = '';
+		return;
+	}
+	const margin = 10;
+	const gap = 10;
+	const vw = document.documentElement.clientWidth;
+	const vh = document.documentElement.clientHeight;
+	const width = popover.offsetWidth;
+	const height = popover.offsetHeight;
+	if (!anchorRect) {
+		popover.style.left = Math.max(margin, Math.round((vw - width) / 2)) + 'px';
+		popover.style.top = Math.max(margin, Math.round((vh - height) / 2)) + 'px';
+		return;
+	}
+	let left;
+	let top;
+	if (vw - anchorRect.right >= width + gap + margin) {
+		left = anchorRect.right + gap;
+		top = anchorRect.top + (anchorRect.height - height) / 2;
+	} else if (anchorRect.left >= width + gap + margin) {
+		left = anchorRect.left - width - gap;
+		top = anchorRect.top + (anchorRect.height - height) / 2;
+	} else {
+		left = anchorRect.left + (anchorRect.width - width) / 2;
+		if (vh - anchorRect.bottom >= height + gap + margin) top = anchorRect.bottom + gap;
+		else if (anchorRect.top >= height + gap + margin) top = anchorRect.top - height - gap;
+		else top = (vh - height) / 2;
+	}
+	left = Math.max(margin, Math.min(vw - width - margin, Math.round(left)));
+	top = Math.max(margin, Math.min(vh - height - margin, Math.round(top)));
+	popover.style.left = left + 'px';
+	popover.style.top = top + 'px';
+}
+
+function repositionInspector() {
+	if (inspectorPopover.value?.matches(':popover-open')) positionInspector();
 }
 
 function containerPatch(entry, patch) {
@@ -1033,31 +1277,72 @@ details:not([open]) > .auction-content { display: none; }
 .leg-box.stock { background: #1b4d21; border: 1px solid #4fd664; }
 .leg-box.active { background: #113a47; border: 1.5px solid #4ce0ff; }
 
-/* Native EnderWire Storage Card (matches directive-card) */
-.storage-card {
+/* Container Details Popover (Desktop) / Modal (Mobile) */
+.storage-popover {
+	position: fixed;
+	inset: auto;
+	margin: 0;
+	padding: 0;
+	width: min(360px, calc(100vw - 20px));
+	max-height: min(72dvh, 460px);
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+	border-radius: 5px;
+	background: #151515;
+	color: var(--text);
+	box-shadow: var(--pip-shadow);
+	overflow: hidden;
+	overscroll-behavior: contain;
+}
+.storage-popover:popover-open {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
-	padding: 10px 12px;
-	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-	border-radius: 3px;
-	background: #1b1b1b;
 }
-.storage-card.ignored {
-	background: #131313;
-	border-color: color-mix(in srgb, var(--line) 55%, transparent);
+.storage-popover:not(:popover-open) { display: none; }
+.storage-popover::backdrop { background: transparent; }
+.storage-popover.ignored {
+	border-color: color-mix(in srgb, var(--line) 70%, transparent);
 }
-.storage-card.active {
+.storage-popover.active {
 	border-color: var(--accent);
-	box-shadow: inset 0 0 0 1px var(--accent);
+	box-shadow: var(--pip-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 .storage-card-head {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
+	padding: 8px 10px 8px 12px;
+	background: #1b1b1b;
+	border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	flex: none;
 }
-.storage-ident { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.storage-title-row {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+	flex: 1;
+}
+.storage-head-right {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+}
+.storage-type-tag {
+	font-size: 10.5px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.storage-swatch {
+	width: 11px;
+	height: 11px;
+	border-radius: 2px;
+	border: 1px solid rgb(0 0 0 / 55%);
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%);
+	flex: none;
+}
 .storage-title-btn {
 	width: fit-content !important;
 	max-width: 100%;
@@ -1072,96 +1357,263 @@ details:not([open]) > .auction-content { display: none; }
 	font-size: 13px;
 	cursor: pointer;
 	text-align: left;
+	min-width: 0;
 }
 .storage-title-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .storage-title-btn .rename-pen { width: 11px; height: 11px; color: var(--muted); opacity: 0.55; flex: none; }
 .storage-title-btn:hover .rename-pen { opacity: 1; color: var(--white); }
-.storage-rename-form { display: flex; }
+.storage-rename-form { display: flex; flex: 1; min-width: 0; }
 .storage-rename-form input {
 	width: 100%;
-	max-width: 220px;
-	min-height: 22px !important;
-	padding: 1px 6px !important;
-	border: 1px solid var(--line) !important;
-	border-radius: 2px;
-	background: #121212;
+	max-width: 240px;
+	min-height: 24px !important;
+	padding: 1px 7px !important;
+	border: 1px solid var(--accent-dim) !important;
+	border-radius: 3px;
+	background: #101010;
 	color: var(--white);
 	font-size: 12.5px;
 }
-.storage-meta { margin: 0; font-size: 11px; font-variant-numeric: tabular-nums; }
-.storage-head-right { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .storage-badge {
 	padding: 1px 6px;
 	border-radius: 2px;
-	font-size: 10px;
+	font-size: 9.5px;
 	text-transform: uppercase;
 	letter-spacing: 0.03em;
 	white-space: nowrap;
 }
-.badge-ok { background: #19311c; color: var(--online); border: 1px solid #2e5932; }
 .badge-unk { background: #2d2512; color: var(--accent); border: 1px solid #594a1f; }
 .badge-empty { background: #242424; color: var(--muted); border: 1px solid var(--line); }
 .badge-err { background: #381818; color: var(--error); border: 1px solid #6b2b2b; }
 .badge-active { background: #153038; color: #7ce2f5; border: 1px solid #2c6778; }
 .storage-close {
-	width: 24px !important; height: 24px !important; min-width: 24px !important; min-height: 24px !important;
-	padding: 0 !important; border: 0; border-radius: 2px; background: transparent; color: var(--muted);
-	display: inline-grid; place-items: center; cursor: pointer;
+	width: 26px !important; height: 26px !important; min-width: 26px !important; min-height: 26px !important;
+	padding: 0 !important; border: 0; border-radius: 3px; background: transparent; color: var(--muted);
+	display: inline-grid; place-items: center; cursor: pointer; flex: none;
 }
 .storage-close:hover { background: var(--market-hover); color: var(--white); }
 .storage-close :deep(svg) { width: 13px; height: 13px; }
 
-.storage-error { margin: 0; font-size: 11.5px; }
-.storage-contents { min-width: 0; }
-.storage-empty { margin: 0; font-size: 11.5px; }
-.storage-grid {
-	list-style: none;
+.storage-error {
 	margin: 0;
-	padding: 0;
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
-	gap: 6px;
+	padding: 7px 12px;
+	font-size: 11.5px;
+	background: #241313;
+	border-bottom: 1px solid #4e2222;
+	flex: none;
 }
-.storage-slot {
+.storage-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
+	padding: 10px 12px;
+}
+.storage-state {
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	padding: 5px 7px;
-	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-	border-radius: 2px;
-	background: #141414;
+	gap: 11px;
+	padding: 6px 2px;
+}
+.storage-state-icon {
+	width: 36px;
+	height: 36px;
+	border-radius: 5px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	font-size: 16px;
+	line-height: 1;
+}
+.storage-state-icon.unknown {
+	background: #272216;
+	border: 1px solid #4d4224;
+	color: var(--accent);
+	padding-top: 2px;
+}
+.storage-state-copy {
+	display: grid;
+	gap: 2px;
 	min-width: 0;
+}
+.storage-state-copy strong {
+	font-weight: normal;
+	font-size: 12.5px;
+	color: var(--white);
+}
+.storage-state-copy span {
+	font-size: 11px;
+	line-height: 1.35;
+}
+.storage-empty-box {
+	display: grid;
+	gap: 3px;
+	padding: 10px 14px;
+	border: 1px dashed color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 5px;
+	text-align: center;
+}
+.storage-empty-box strong {
+	font-weight: normal;
+	font-size: 12.5px;
+	color: var(--text);
+}
+.storage-empty-box span {
+	font-size: 11px;
+	line-height: 1.35;
+}
+.storage-slots {
+	list-style: none;
+	margin: 0;
+	padding: 6px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	border-radius: 4px;
+	background: #101010;
+	border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.storage-slot {
+	position: relative;
+	width: 44px;
+	height: 44px;
+	display: grid;
+	place-items: center;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #181818;
+	cursor: default;
+	outline: none;
+}
+.storage-slot:hover,
+.storage-slot:focus-visible {
+	border-color: var(--muted);
+	background: #222222;
 }
 .storage-slot.matching {
 	border-color: #3d6d42;
 	background: #142116;
 }
+.storage-slot.matching:hover,
+.storage-slot.matching:focus-visible {
+	border-color: var(--online);
+	background: #1a2d1d;
+}
 .storage-slot img, .storage-slot :deep(svg) {
-	width: 22px;
-	height: 22px;
-	flex: none;
+	width: 28px;
+	height: 28px;
 	object-fit: contain;
 	image-rendering: pixelated;
+	pointer-events: none;
 }
-.storage-slot-info { display: grid; gap: 1px; min-width: 0; font-size: 11px; }
-.storage-slot-info strong { font-weight: normal; color: var(--white); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.storage-slot-info span { font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.slot-count {
+	position: absolute;
+	right: 2px;
+	bottom: 1px;
+	font-size: 10.5px;
+	line-height: 1;
+	color: var(--white);
+	font-variant-numeric: tabular-nums;
+	text-shadow: 0 1px 2px #000, 1px 0 2px #000, -1px 0 2px #000, 0 -1px 2px #000;
+	pointer-events: none;
+}
+
+.storage-stats {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 12px;
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	background: #141414;
+	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+	flex: none;
+}
+.storage-stat-items strong { font-weight: normal; color: var(--white); }
+.stat-match { color: var(--online); }
+.storage-stat-value {
+	color: var(--online);
+	font-size: 11.5px;
+	white-space: nowrap;
+}
 
 .storage-actions {
 	display: flex;
 	align-items: center;
+	justify-content: space-between;
 	gap: 8px;
-	padding-top: 8px;
-	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+	padding: 8px 12px;
+	background: #1b1b1b;
+	border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	flex: none;
 }
+.storage-meta-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 3px 10px;
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	min-width: 0;
+}
+.storage-interacting-btn {
+	background: #113a47 !important;
+	border-color: #2c6778 !important;
+	color: #5ee6ff !important;
+	opacity: 1 !important;
+}
+.storage-interacting-btn .spin :deep(svg),
+.storage-interacting-btn :deep(svg) {
+	animation: container-spin 1s linear infinite;
+}
+
+.storage-slot-tooltip {
+	position: fixed;
+	z-index: 10;
+	display: grid;
+	gap: 2px;
+	padding: 6px 9px;
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+	border-radius: 4px;
+	background: #111111;
+	color: var(--text);
+	box-shadow: 0 8px 20px rgb(0 0 0 / 75%);
+	font-size: 11px;
+	white-space: nowrap;
+	pointer-events: none;
+}
+.storage-slot-tooltip strong { font-weight: normal; color: var(--white); font-size: 11.5px; }
+.storage-slot-tooltip .tooltip-price { color: var(--online); font-variant-numeric: tabular-nums; }
 .storage-switch {
 	display: inline-flex;
 	align-items: center;
 	gap: 7px;
-	margin-inline-start: auto;
 	font-size: 11.5px;
 	color: var(--text);
 	cursor: pointer;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+	.storage-popover {
+		inset: 0;
+		margin: auto;
+		width: min(420px, calc(100vw - 20px));
+		height: fit-content;
+		max-height: min(82dvh, calc(100dvh - 24px));
+	}
+	.storage-popover::backdrop {
+		background: var(--modal-backdrop);
+		touch-action: none;
+	}
+	.storage-close {
+		width: 32px !important; height: 32px !important; min-width: 32px !important; min-height: 32px !important;
+	}
+	.storage-actions { padding: 10px 12px; }
+	.storage-actions .sell-btn { min-height: 34px; padding: 4px 12px; font-size: 12px; }
+	.storage-switch { font-size: 12.5px; }
 }
 
 .sell-btn {

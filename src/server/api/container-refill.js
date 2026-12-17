@@ -236,11 +236,12 @@ function createInputDriver({ remote, read, signal, sleep, random, movement }) {
 		let lastPos = null;
 		let stuckSince = 0;
 		const wpSpread = profile.nat.waypointSpread;
-		// Keep intermediate corner waypoints tight around obstacles; gently spread only the final standing position.
+		// Java's pathfinder already applies collision-verified string-pulling and organic curves; only gently vary the final stand point.
 		const organicWaypoints = waypoints.map((wp, idx) => {
 			if (wp.jump || !wpSpread) return wp;
 			const isFinal = idx === waypoints.length - 1;
-			const scale = isFinal ? Math.min(0.18, wpSpread) : Math.min(0.06, wpSpread * 0.2);
+			if (!isFinal) return wp;
+			const scale = Math.min(0.14, wpSpread);
 			return {
 				...wp,
 				x: wp.x + (random() - 0.5) * 2 * scale,

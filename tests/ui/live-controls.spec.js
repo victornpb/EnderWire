@@ -130,31 +130,31 @@ test('preview settings persist when returning to Control', async ({ page }) => {
 	const menu = page.getByRole('group', { name: 'Control settings', exact: true });
 	const preset = page.getByRole('button', { name: 'Quality', exact: true });
 	const menuBounds = await menu.boundingBox();
-	await expect(preset).toContainText('Balanced motion and sharpness');
-	await expect(preset).toHaveAttribute('title', /960 px.*30 FPS.*30% JPEG.*~12 Mbps/);
+	await expect(preset).toContainText('Balanced');
+	await expect(preset).toHaveAttribute('title', /960 px.*30 FPS.*65% JPEG.*~16 Mbps/);
 	await preset.click();
 	await expect(page.getByRole('group', { name: 'Streaming quality options', exact: true })).toBeVisible();
 	expect(await menu.boundingBox()).toEqual(menuBounds);
-	const detailed = page.getByRole('button', { name: /Full width for fine detail/ });
-	await expect(detailed).toContainText(/1920 px.*5 FPS.*75% JPEG.*~15 Mbps/);
+	const detailed = page.getByRole('button', { name: /Full width detail/ });
+	await expect(detailed).toContainText(/1920 px.*10 FPS.*70% JPEG.*~27 Mbps/);
 	await detailed.click();
-	await expect(preset).toContainText('Full width for fine detail');
+	await expect(preset).toContainText('Full width detail');
 	await expect(page.getByRole('combobox', { name: 'Preview FPS', exact: true })).toHaveCount(0);
 	const apply = page.getByRole('button', { name: 'Apply preview settings', exact: true });
 	await expect(apply).toHaveCount(0);
 	await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('enderwire:preview-settings')))).toEqual({
-		fps: 5, width: 1920, quality: 75, scaling: 'bilinear', preset: 'detail'
+		fps: 10, width: 1920, quality: 70, scaling: 'bilinear', preset: 'detail'
 	});
 	await preset.click();
 	await page.getByRole('group', { name: 'Streaming quality options', exact: true }).getByRole('button', { name: /^Custom/ }).click();
 	const rate = page.getByRole('combobox', { name: 'Preview FPS', exact: true });
 	const width = page.getByRole('combobox', { name: 'Preview width', exact: true });
 	const quality = page.getByRole('slider', { name: 'Preview JPEG quality', exact: true });
-	await expect(rate).toHaveValue('5');
+	await expect(rate).toHaveValue('10');
 	await expect(rate.getByRole('option', { name: '7 FPS', exact: true })).toHaveCount(1);
 	await expect(rate.getByRole('option', { name: '12 FPS', exact: true })).toHaveCount(1);
 	await expect(width).toHaveValue('1920');
-	await expect(quality).toHaveValue('75');
+	await expect(quality).toHaveValue('70');
 	const counter = page.getByLabel('Displayed preview FPS');
 	await expect(counter).toHaveText('0 FPS');
 	await expect(page.getByRole('group', { name: 'Control settings' }).getByLabel('Displayed preview FPS')).toHaveCount(0);
@@ -360,7 +360,7 @@ test('picture-in-picture moves, resizes, and temporarily overrides stream qualit
 	const pip = page.getByRole('region', { name: 'Game picture-in-picture' });
 	await inventory.click();
 	await expect(pip).toBeVisible();
-	await expect.poll(() => settings.at(-1)).toEqual({ width: 480, fps: 5, quality: 20 });
+	await expect.poll(() => settings.at(-1)).toEqual({ width: 640, fps: 10, quality: 55 });
 	await inventory.click();
 	await expect(pip).toBeVisible();
 
@@ -427,12 +427,33 @@ test('picture-in-picture moves, resizes, and temporarily overrides stream qualit
 	await pipQuality.getByRole('slider', { name: 'PiP JPEG quality' }).press('ArrowRight');
 	await pipQuality.getByRole('button', { name: 'Apply PiP settings' }).click();
 	await expect(pipQuality).toBeHidden();
-	await expect.poll(() => settings.at(-1)).toEqual({ width: 480, fps: 12, quality: 21 });
+	await expect.poll(() => settings.at(-1)).toEqual({ width: 480, fps: 12, quality: 56 });
+
+	// Resizing PiP to >= 480px switches to the large PiP profile and remembers both separately.
+	const smallBox = await pip.boundingBox();
+	await drag(grip, 240, 135, 0.75);
+	const largeBox = await pip.boundingBox();
+	expect(largeBox.width).toBeGreaterThanOrEqual(480);
+	await expect.poll(() => settings.at(-1)).toEqual({ width: 960, fps: 10, quality: 55 });
+
+	await pip.hover();
+	await pip.getByRole('button', { name: 'PiP streaming quality' }).click();
+	await fps.selectOption('15');
+	await pipQuality.getByRole('combobox', { name: 'PiP width' }).selectOption('1280');
+	await pipQuality.getByRole('button', { name: 'Apply PiP settings' }).click();
+	await expect(pipQuality).toBeHidden();
+	await expect.poll(() => settings.at(-1)).toEqual({ width: 1280, fps: 15, quality: 55 });
+
+	// Shrinking back below 480px restores the remembered small PiP settings.
+	await drag(grip, -(largeBox.width - smallBox.width), -(largeBox.height - smallBox.height), 0.75);
+	await expect.poll(async () => (await pip.boundingBox()).width).toBeLessThan(480);
+	await expect.poll(() => settings.at(-1)).toEqual({ width: 480, fps: 12, quality: 56 });
+
 	await pip.hover();
 	await pip.getByRole('button', { name: 'PiP streaming quality' }).click();
 	await pipQuality.getByRole('button', { name: 'Reset to default' }).click();
-	await expect(fps).toHaveValue('5');
-	await expect.poll(() => settings.at(-1)).toEqual({ width: 480, fps: 5, quality: 20 });
+	await expect(fps).toHaveValue('10');
+	await expect.poll(() => settings.at(-1)).toEqual({ width: 640, fps: 10, quality: 55 });
 	await page.keyboard.press('Escape');
 
 	await pip.hover();

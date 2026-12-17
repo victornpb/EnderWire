@@ -708,4 +708,35 @@ test('nearby storage remembers zoom and toggles, defaults match view off and 5x 
 	await storage.getByRole('button', { name: 'Fit', exact: true }).click();
 	const savedAfterFit = await page.evaluate(() => JSON.parse(localStorage.getItem('enderwire:sell-containers-view') || 'null'));
 	expect(savedAfterFit.zoom).toBe(1);
+
+	const storageBoxBefore = await storage.boundingBox();
+	const firstCube = storage.locator('.cube-3d').first();
+	const secondCube = storage.locator('.cube-3d').nth(1);
+	const inspector = page.getByRole('dialog', { name: 'Container details', exact: true });
+	await expect(inspector).toBeHidden();
+
+	await firstCube.click();
+	await expect(inspector).toBeVisible();
+	const storageBoxAfter = await storage.boundingBox();
+	expect(storageBoxAfter.height).toBeCloseTo(storageBoxBefore.height, 0);
+	const popBox = await inspector.boundingBox();
+	expect(popBox.x).toBeGreaterThanOrEqual(0);
+	expect(popBox.y).toBeGreaterThanOrEqual(0);
+	expect(popBox.x + popBox.width).toBeLessThanOrEqual(1280);
+	expect(popBox.y + popBox.height).toBeLessThanOrEqual(900);
+
+	await secondCube.click();
+	await expect(inspector).toBeVisible();
+
+	await secondCube.click();
+	await expect(inspector).toBeHidden();
+
+	await page.setViewportSize({ width: 390, height: 844 });
+	await firstCube.click();
+	await expect(inspector).toBeVisible();
+	const mobileBox = await inspector.boundingBox();
+	expect(Math.abs((mobileBox.x + mobileBox.width / 2) - 195)).toBeLessThan(8);
+	expect(Math.abs((mobileBox.y + mobileBox.height / 2) - 422)).toBeLessThan(8);
+	await inspector.getByRole('button', { name: 'Close container details', exact: true }).click();
+	await expect(inspector).toBeHidden();
 });

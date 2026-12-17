@@ -7,12 +7,11 @@
 		</summary>
 		<div class="auction-content">
 			<div class="containers-toolbar">
-				<span class="muted containers-hint">Drag to orbit &middot; Shift+Scroll to zoom &middot; Click to inspect &middot; Shift+Click to toggle</span>
-				<div class="containers-toolbar-actions">
-					<button type="button" class="sell-btn sell-btn-sm sell-btn-ghost" :disabled="!containers.length || checkedCount === containers.length" @click="setAll(true)">Enable all</button>
-					<button type="button" class="sell-btn sell-btn-sm sell-btn-ghost" :disabled="!checkedCount" @click="setAll(false)">Disable all</button>
-					<button type="button" class="sell-btn sell-btn-sm sell-btn-ghost containers-check-btn" :class="{ spinning: refreshing }" aria-label="Check all containers" title="Walk to all checked containers and rescan their contents" :aria-busy="refreshing" :disabled="!canRefresh || !checkedCount" @click="$emit('refresh')"><UiIcon name="refresh" /><span>Check all</span></button>
+				<div class="containers-bulk-group" role="group" aria-label="Bulk container selection">
+					<button type="button" class="sell-btn sell-btn-sm" :disabled="!containers.length || checkedCount === containers.length" @click="setAll(true)">Enable all</button>
+					<button type="button" class="sell-btn sell-btn-sm" :disabled="!checkedCount" @click="setAll(false)">Disable all</button>
 				</div>
+				<button type="button" class="sell-btn sell-btn-sm containers-check-btn" :class="{ spinning: refreshing }" aria-label="Check all containers" title="Walk to all checked containers and rescan their contents" :aria-busy="refreshing" :disabled="!canRefresh || !checkedCount" @click="$emit('refresh')"><UiIcon name="refresh" /><span>Check all</span></button>
 			</div>
 
 			<p v-if="!supported" class="muted container-empty-note">Update the EnderWire mod to discover and refill from nearby containers.</p>
@@ -20,15 +19,15 @@
 
 			<!-- Simplified Interactive 3D Viewport -->
 			<div v-else class="viewport-3d-shell">
-				<div class="viewport-bar">
+				<div class="viewport-hud">
 					<div class="viewport-toggles">
 						<button type="button" class="vp-btn" :class="{ active: followView }" :aria-pressed="followView" title="Keep 3D camera synced to your Minecraft facing direction" @click="toggleFollowView">Match view</button>
 						<button type="button" class="vp-btn" :class="{ active: lockPlayer }" :aria-pressed="lockPlayer" title="Lock 3D camera center on your player" @click="lockPlayer = !lockPlayer">Center player</button>
 					</div>
 					<div class="viewport-zoom-group" role="group" aria-label="Viewport zoom and reset">
 						<button type="button" class="vp-btn" title="Reset view and zoom to fit" @click="resetView">Fit</button>
-						<button type="button" class="vp-btn" title="Zoom out" @click="adjustZoom(1 / 1.2)">&minus;</button>
-						<button type="button" class="vp-btn" title="Zoom in" @click="adjustZoom(1.2)">+</button>
+						<button type="button" class="vp-btn vp-icon" title="Zoom out" @click="adjustZoom(1 / 1.2)">&minus;</button>
+						<button type="button" class="vp-btn vp-icon" title="Zoom in" @click="adjustZoom(1.2)">+</button>
 					</div>
 				</div>
 				<div v-if="hoveredEntry" class="viewport-hover-bar" aria-live="polite">
@@ -142,7 +141,19 @@
 					<span><i class="leg-box unknown"></i>Unknown (?)</span>
 					<span><i class="leg-box stock"></i>Has stock</span>
 					<span v-if="activeKey"><i class="leg-box active"></i>Target</span>
-					<span v-if="playerCoordsText" class="muted leg-right">{{ playerCoordsText }}</span>
+					<div class="leg-right">
+						<span v-if="playerCoordsText" class="muted">{{ playerCoordsText }}</span>
+						<button type="button" class="containers-help-btn" popovertarget="containers-view-help" aria-label="3D view controls" title="Controls">?</button>
+					</div>
+				</div>
+				<div id="containers-view-help" class="containers-help-popover" popover role="note" aria-label="3D view controls" data-local-keys>
+					<div class="containers-help-title">Controls</div>
+					<dl class="containers-help-list">
+						<dt>Drag</dt><dd>Orbit camera</dd>
+						<dt>Shift + Scroll</dt><dd>Zoom in / out</dd>
+						<dt>Click</dt><dd>Inspect container</dd>
+						<dt>Shift + Click</dt><dd>Toggle collecting</dd>
+					</dl>
 				</div>
 			</div>
 
@@ -180,10 +191,10 @@
 							<span v-if="selectedEntry.label && !editingLabel" class="storage-type-tag muted">{{ selectedEntry.name }}</span>
 						</div>
 						<div class="storage-head-right">
-							<label class="storage-switch" @pointerdown.stop>
-								<span :class="{ muted: !selectedEntry.enabled }">{{ selectedEntry.enabled ? 'Collecting' : 'Ignored' }}</span>
-								<input class="sell-toggle" type="checkbox" role="switch" :checked="selectedEntry.enabled" @change="toggleEnabled(selectedEntry, $event.target.checked)">
-							</label>
+							<div class="storage-mode-toggle" role="group" aria-label="Container collection mode" @pointerdown.stop>
+								<button type="button" class="storage-mode-btn ignore" :class="{ active: !selectedEntry.enabled }" :aria-pressed="!selectedEntry.enabled" @click="toggleEnabled(selectedEntry, false)">Ignore</button>
+								<button type="button" class="storage-mode-btn collect" :class="{ active: selectedEntry.enabled }" :aria-pressed="selectedEntry.enabled" @click="toggleEnabled(selectedEntry, true)">Collect</button>
+							</div>
 							<button type="button" class="storage-close" aria-label="Close container details" @click="closeInspector"><UiIcon name="close" /></button>
 						</div>
 					</header>
@@ -1119,11 +1130,70 @@ details:not([open]) > .auction-content { display: none; }
 	justify-content: space-between;
 	gap: 6px;
 }
-.containers-hint { font-size: 11px; line-height: 1.3; flex: 1; min-width: 180px; }
-.containers-toolbar-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: auto; }
-.containers-check-btn { display: inline-flex; align-items: center; gap: 4px; }
+.containers-bulk-group {
+	display: inline-flex;
+	align-items: center;
+}
+.containers-bulk-group .sell-btn {
+	background: #1a1a1a;
+	border-radius: 0;
+}
+.containers-bulk-group .sell-btn:first-child { border-radius: 3px 0 0 3px; }
+.containers-bulk-group .sell-btn:last-child { border-radius: 0 3px 3px 0; margin-left: -1px; }
+.containers-bulk-group .sell-btn:hover:not(:disabled) { position: relative; z-index: 1; }
+.containers-check-btn { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; }
 .containers-check-btn :deep(svg) { width: 12px; height: 12px; }
 .containers-check-btn.spinning :deep(svg) { animation: container-spin 1s linear infinite; }
+.containers-help-btn {
+	anchor-name: --containers-help-btn;
+	width: 20px !important;
+	height: 20px !important;
+	min-width: 20px !important;
+	min-height: 20px !important;
+	padding: 0 !important;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 3px;
+	background: #17181c;
+	color: var(--muted);
+	font-size: 10.5px;
+	line-height: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+}
+.containers-help-btn:hover { background: var(--market-hover); border-color: var(--muted); color: var(--white); }
+.containers-help-popover {
+	position: fixed;
+	position-anchor: --containers-help-btn;
+	inset: auto;
+	bottom: anchor(top);
+	right: anchor(right);
+	margin: 0 0 6px;
+	padding: 10px 12px;
+	border: 1px solid color-mix(in srgb, var(--line) 95%, transparent);
+	border-radius: 4px;
+	background: #151515;
+	color: var(--text);
+	box-shadow: var(--pip-shadow);
+	min-width: 210px;
+}
+.containers-help-popover:not(:popover-open) { display: none; }
+.containers-help-title {
+	font-size: 11.5px;
+	color: var(--white);
+	margin-bottom: 6px;
+}
+.containers-help-list {
+	margin: 0;
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 4px 12px;
+	font-size: 11px;
+	align-items: baseline;
+}
+.containers-help-list dt { color: var(--accent); white-space: nowrap; }
+.containers-help-list dd { margin: 0; color: var(--muted); }
 @keyframes container-spin { to { transform: rotate(360deg); } }
 .container-empty-note, .container-error-note { margin: 0; font-size: 12px; }
 
@@ -1135,39 +1205,55 @@ details:not([open]) > .auction-content { display: none; }
 	background: radial-gradient(circle at 50% 45%, #16181c 0%, #0b0c0e 100%);
 	overflow: hidden;
 }
-.viewport-bar {
+.viewport-hud {
+	position: absolute;
+	top: 8px;
+	left: 8px;
+	right: 8px;
+	z-index: 2;
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: 6px;
-	padding: 6px 8px;
-	border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
-	background: rgba(18, 19, 22, 0.92);
+	pointer-events: none;
 }
 .viewport-toggles,
 .viewport-zoom-group {
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 4px;
+	background: rgba(14, 15, 18, 0.78);
+	backdrop-filter: blur(6px);
+	overflow: hidden;
+	pointer-events: auto;
 }
 .vp-btn {
 	width: auto !important;
 	min-width: 24px;
-	min-height: 22px !important;
-	padding: 1px 7px !important;
-	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-	border-radius: 3px;
-	background: rgba(20, 20, 20, 0.85);
-	color: var(--text);
+	min-height: 24px !important;
+	padding: 2px 8px !important;
+	border: 0 !important;
+	border-radius: 0 !important;
+	background: transparent;
+	color: var(--muted);
 	font-size: 11px;
 	cursor: pointer;
 }
-.vp-btn:hover { border-color: var(--accent-dim); color: var(--white); }
-.vp-btn.active { background: #2d2b18; border-color: var(--accent-dim); color: var(--accent); }
+.vp-btn + .vp-btn {
+	border-left: 1px solid color-mix(in srgb, var(--line) 65%, transparent) !important;
+}
+.vp-btn.vp-icon {
+	padding: 2px 0 !important;
+	min-width: 26px;
+	text-align: center;
+}
+.vp-btn:hover { background: rgba(255, 255, 255, 0.06); color: var(--white); }
+.vp-btn.active { background: color-mix(in srgb, var(--accent) 18%, rgba(20, 19, 12, 0.9)); color: var(--accent); }
 .viewport-hover-bar {
 	position: absolute;
-	top: 42px;
+	bottom: 36px;
 	left: 8px;
 	z-index: 2;
 	max-width: calc(100% - 16px);
@@ -1176,7 +1262,8 @@ details:not([open]) > .auction-content { display: none; }
 	padding: 5px 9px;
 	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
 	border-radius: 4px;
-	background: rgba(14, 15, 18, 0.94);
+	background: rgba(14, 15, 18, 0.92);
+	backdrop-filter: blur(6px);
 	font-size: 11px;
 	color: var(--white);
 	pointer-events: none;
@@ -1270,7 +1357,7 @@ details:not([open]) > .auction-content { display: none; }
 	color: var(--muted);
 }
 .viewport-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.leg-right { margin-left: auto; font-variant-numeric: tabular-nums; }
+.leg-right { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
 .leg-box { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
 .leg-box.enabled { background: #c5903c; border: 1.5px solid #4fd664; }
 .leg-box.unknown { background: #4a340e; border: 1.5px solid #f6c453; }
@@ -1587,13 +1674,41 @@ details:not([open]) > .auction-content { display: none; }
 }
 .storage-slot-tooltip strong { font-weight: normal; color: var(--white); font-size: 11.5px; }
 .storage-slot-tooltip .tooltip-price { color: var(--online); font-variant-numeric: tabular-nums; }
-.storage-switch {
+.storage-mode-toggle {
 	display: inline-flex;
 	align-items: center;
-	gap: 7px;
-	font-size: 11.5px;
-	color: var(--text);
+	gap: 2px;
+	padding: 2px;
+	border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+	border-radius: 4px;
+	background: #101010;
+}
+.storage-mode-btn {
+	width: auto !important;
+	min-height: 20px !important;
+	padding: 1px 7px !important;
+	border: 1px solid transparent !important;
+	border-radius: 3px;
+	background: transparent;
+	color: var(--muted);
+	font-size: 10.5px;
+	line-height: 1.2;
 	cursor: pointer;
+	transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.storage-mode-btn:hover:not(.active) {
+	color: var(--text);
+	background: rgba(255, 255, 255, 0.04);
+}
+.storage-mode-btn.collect.active {
+	background: #17301a;
+	border-color: #3d6d42 !important;
+	color: var(--online);
+}
+.storage-mode-btn.ignore.active {
+	background: #331717;
+	border-color: #6b2b2b !important;
+	color: var(--error);
 }
 
 @media (max-width: 640px), (pointer: coarse) {
@@ -1613,7 +1728,7 @@ details:not([open]) > .auction-content { display: none; }
 	}
 	.storage-actions { padding: 10px 12px; }
 	.storage-actions .sell-btn { min-height: 34px; padding: 4px 12px; font-size: 12px; }
-	.storage-switch { font-size: 12.5px; }
+	.storage-mode-btn { min-height: 26px !important; padding: 2px 9px !important; font-size: 11.5px; }
 }
 
 .sell-btn {

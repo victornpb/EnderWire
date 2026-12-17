@@ -4,7 +4,8 @@ import { defaultSellTiming, restoreSellTiming, sellDelayMs, validateSellTiming }
 import { randomUUID } from 'node:crypto';
 import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultAuctionSlots, defaultContainerSettings, defaultSellForm, matchesAuctionItem, restoreSellConfig, sameAuctionItem, validateAuctionSlots } from '../shared/auction.js';
 import { defaultSellRunLimit } from '../shared/sell-run-limit.js';
-import { containerKey, normalizeTrackedContainer } from '../shared/containers.js';
+import { containerKey, matchesContainerBlock, normalizeTrackedContainer, summarizeContainerSlots } from '../shared/containers.js';
+import { auctionPage } from '../shared/market.js';
 import { runAutoSell } from './auto-sell.js';
 import { inspectContainers } from './container-refill.js';
 import { appendSellActivity, auctionSlots, finishSellActivity, inspectAuction, runSellDirectives } from './sell-directives.js';
@@ -518,7 +519,93 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 			return service.start({ id: request.id, selection: { itemId: previous.target.itemId, name: previous.target.name, tooltip: previous.target.tooltip }, form: previous.form, timing: request.timing ?? previous.timing }, previous);
 		},
 		cancel() { generation++; controller?.abort(); },
+		close() { passiveSubscription?.close(); clearTimeout(activeManual?.timer); activeManual = null; },
 		async settled() { await finished; }
 	};
+	let lastAimed = null;
+	let activeManual = null;
+	function findAimedContainer(state) {
+		if (!state?.target || state.target.type !== 'block' || !Array.isArray(state.nearbyContainers)) return null;
+		return state.nearbyContainers.find(raw => matchesContainerBlock(state.target, raw)) ?? null;
+	}
+	function isManualContainerScreen(state) {
+		if (!state?.screen?.interactive || state.screen.inventory) return false;
+		if (auctionPage(state.screen) !== null) return false;
+		if (Object.values(orderMenus).includes(state.screen.title)) return false;
+		return true;
+	}
+	function flushManualContainer() {
+		if (!activeManual) return;
+		clearTimeout(activeManual.timer);
+		activeManual.timer = null;
+		const pending = activeManual.pendingState;
+		if (!pending) return;
+		activeManual.pendingState = null;
+		const raw = activeManual.container;
+		const key = containerKey(raw);
+		const otherKey = raw.doubleChest && Number.isInteger(raw.otherX) && Number.isInteger(raw.otherY) && Number.isInteger(raw.otherZ)
+			? `${raw.dimension || 'minecraft:overworld'}:${raw.otherX},${raw.otherY},${raw.otherZ}`
+			: '';
+		const existing = containerTracker.get(key) || (otherKey ? containerTracker.get(otherKey) : null);
+		if (otherKey && existing && existing.key === otherKey && otherKey !== key) containerTracker.delete(otherKey);
+		const items = summarizeContainerSlots(pending.screen.slots);
+		onContainerUpdate({
+			...existing,
+			...raw,
+			key,
+			enabled: existing ? existing.enabled : false,
+			label: existing?.label ?? '',
+			scanned: true,
+			checkedAt: Date.now(),
+			unreachable: false,
+			unreachableReason: '',
+			items
+		});
+	}
+	const passiveSubscription = mode === 'sell' && channel ? channel('/events').subscribe(state => {
+		if (!state?.connected) {
+			flushManualContainer();
+			activeManual = null;
+			lastAimed = null;
+			return;
+		}
+		if (service.active()) {
+			clearTimeout(activeManual?.timer);
+			activeManual = null;
+			lastAimed = null;
+			return;
+		}
+		if (state.screen?.gameplay) {
+			if (activeManual) {
+				flushManualContainer();
+				activeManual = null;
+			}
+			const aimed = findAimedContainer(state);
+			if (aimed) lastAimed = { container: aimed, session: state.session, at: Date.now() };
+			else if (lastAimed && (lastAimed.session !== state.session || Date.now() - lastAimed.at > 1500)) lastAimed = null;
+			return;
+		}
+		if (isManualContainerScreen(state)) {
+			if (!activeManual || activeManual.session !== state.session || activeManual.generation !== state.screen.generation) {
+				flushManualContainer();
+				const aimed = findAimedContainer(state) || (lastAimed && lastAimed.session === state.session && Date.now() - lastAimed.at <= 1500 ? lastAimed.container : null);
+				if (!aimed) { activeManual = null; return; }
+				activeManual = { session: state.session, generation: state.screen.generation, container: aimed, lastHash: '', pendingState: null, timer: null };
+			}
+			const items = summarizeContainerSlots(state.screen.slots);
+			const hash = JSON.stringify(items.map(i => [i.itemId, i.name, i.count, i.iconKey]));
+			if (hash === activeManual.lastHash) return;
+			activeManual.lastHash = hash;
+			activeManual.pendingState = state;
+			clearTimeout(activeManual.timer);
+			activeManual.timer = setTimeout(flushManualContainer, 250);
+			activeManual.timer.unref?.();
+			return;
+		}
+		if (activeManual) {
+			flushManualContainer();
+			activeManual = null;
+		}
+	}) : null;
 	return service;
 }

@@ -924,7 +924,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 	server.updateChecker = updateChecker;
 	server.closeSockets = attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled: () => globalSettings.guestEnabled === true, isNetworkAllowed, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, updateChecker, onConnection: postBridgeMessage });
 	server.on('listening', () => { if (getPassword) void watchPassword(); syncP2pFromSettings(); if (checkUpdatesOnStart) updateChecker.schedule(); journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
-	server.on('close', () => { clearTimeout(passwordWatch); updateChecker.stop(); p2p.stop(); recorder?.close(); journalRecorder?.close(); sell.cancel(); orders.cancel(); market.cancel(); streams.close(); });
+	server.on('close', () => { clearTimeout(passwordWatch); updateChecker.stop(); p2p.stop(); recorder?.close(); journalRecorder?.close(); sell.close?.(); sell.cancel(); orders.close?.(); orders.cancel(); market.cancel(); streams.close(); });
 	return server;
 }
 

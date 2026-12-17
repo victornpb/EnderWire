@@ -17,7 +17,8 @@ import {
 import { createRequestId } from './request-id.js';
 import { decodeFrame } from './frame.js';
 
-const CONNECT_TIMEOUT_MS = 18_000;
+const ATTEMPT_TIMEOUT_MS = 14_000;
+const CONNECT_TIMEOUT_MS = 35_000;
 
 function sendEncoded(dc, encode, data, isBinary = false) {
 	if (!dc || dc.readyState !== 'open') return false;
@@ -187,9 +188,9 @@ export function createP2pTransport({
 		}
 
 		attemptTimer = setTimeout(() => {
-			onLoginStep('This WebRTC attempt timed out.');
+			onLoginStep('This WebRTC attempt timed out. Retrying.');
 			handleDisconnect();
-		}, CONNECT_TIMEOUT_MS);
+		}, ATTEMPT_TIMEOUT_MS);
 
 		const decode = createChannelDecoder((payload, isBinary) => {
 			if (isBinary || typeof payload !== 'string') return;
@@ -282,49 +283,39 @@ export function createP2pTransport({
 			}
 		};
 
-		let encryptedOffer;
-		let currentOfferSdp = '';
-		try {
-			onLoginStep('Gathering WebRTC network candidates.');
-			const offer = await currentPc.createOffer();
-			await gatherIceAfter(currentPc, () => currentPc.setLocalDescription(offer));
-			if (closed || pc !== currentPc) return;
-			currentOfferSdp = currentPc.localDescription?.sdp || offer.sdp;
-			encryptedOffer = await encryptSignalPayload(secrets.aesKey, identityPublicKey ? JSON.stringify({ sdp: currentOfferSdp, signed: true }) : currentOfferSdp);
-		} catch (error) {
-			if (closed || pc !== currentPc) return;
-			handleDisconnect();
-			return;
-		}
-
-		if (closed || pc !== currentPc) return;
 		const clientPeerId = randomPeerId('-EWCLI1-');
 		const offerId = randomOfferId();
-		const announcePayload = JSON.stringify({
-			action: 'announce',
-			info_hash: secrets.infoHash,
-			peer_id: clientPeerId,
-			numwant: 1,
-			uploaded: 0,
-			downloaded: 0,
-			left: 1,
-			offers: [{ offer_id: offerId, offer: { type: 'offer', sdp: encryptedOffer } }]
-		});
+		let currentOfferSdp = '';
+		let announcePayload = '';
+		const pendingTrackerSends = [];
 
-		onLoginStep('Contacting signaling trackers.');
+		function sendOfferToTracker(ws, index) {
+			if (closed || answerApplied || pc !== currentPc || !announcePayload) return;
+			try {
+				ws.send(announcePayload);
+				onLoginStep('Offer sent to tracker ' + (index + 1) + '. Waiting for a gateway answer.');
+			} catch {
+				onLoginStep('Could not send the offer to tracker ' + (index + 1) + '.');
+			}
+		}
+
+		onLoginStep('Contacting signaling trackers and gathering network candidates.');
 		for (const [index, url] of trackerUrls.entries()) {
 			let ws;
 			try { ws = new WebSocketImpl(url); }
 			catch { onLoginStep('Tracker ' + (index + 1) + ' could not be opened.'); continue; }
 			trackerSockets.push(ws);
+			let sentOffer = false;
+			const trySend = () => {
+				if (sentOffer || !announcePayload || closed || answerApplied || pc !== currentPc) return;
+				if (ws.readyState !== 1) return;
+				sentOffer = true;
+				sendOfferToTracker(ws, index);
+			};
+			pendingTrackerSends.push(trySend);
 			const onOpen = () => {
 				if (closed || answerApplied || pc !== currentPc) { try { ws.close(); } catch { } return; }
-				try {
-					ws.send(announcePayload);
-					onLoginStep('Offer sent to tracker ' + (index + 1) + '. Waiting for a gateway answer.');
-				} catch {
-					onLoginStep('Could not send the offer to tracker ' + (index + 1) + '.');
-				}
+				trySend();
 			};
 			const onMessage = async event => {
 				if (closed || answerApplied || pc !== currentPc) return;
@@ -369,6 +360,32 @@ export function createP2pTransport({
 				ws.on('error', onError);
 			}
 		}
+
+		let encryptedOffer;
+		try {
+			const offer = await currentPc.createOffer();
+			await gatherIceAfter(currentPc, () => currentPc.setLocalDescription(offer));
+			if (closed || pc !== currentPc) return;
+			currentOfferSdp = currentPc.localDescription?.sdp || offer.sdp;
+			encryptedOffer = await encryptSignalPayload(secrets.aesKey, identityPublicKey ? JSON.stringify({ sdp: currentOfferSdp, signed: true }) : currentOfferSdp);
+		} catch (error) {
+			if (closed || pc !== currentPc) return;
+			handleDisconnect();
+			return;
+		}
+
+		if (closed || pc !== currentPc) return;
+		announcePayload = JSON.stringify({
+			action: 'announce',
+			info_hash: secrets.infoHash,
+			peer_id: clientPeerId,
+			numwant: 1,
+			uploaded: 0,
+			downloaded: 0,
+			left: 1,
+			offers: [{ offer_id: offerId, offer: { type: 'offer', sdp: encryptedOffer } }]
+		});
+		for (const trySend of pendingTrackerSends) trySend();
 	}
 
 	if (normalizedRoom && typeof RTCPeerConnectionImpl === 'function') void connect();

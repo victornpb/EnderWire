@@ -475,6 +475,7 @@ public final class RemoteClient implements ClientModInitializer {
 			target.addProperty("id", hit.getEntity().getUUID().toString());
 		}
 		data.add("target", target);
+		data.add("nearbyContainers", NearbyContainers.scan(client, NearbyContainers.DEFAULT_RADIUS));
 		var scoreboard = client.level.getScoreboard();
 		var team = scoreboard.getPlayersTeam(currentPlayer.getScoreboardName());
 		var objective = team != null && team.getColor().isPresent() ? scoreboard.getDisplayObjective(team.getColor().get().displaySlot()) : null;
@@ -744,6 +745,27 @@ public final class RemoteClient implements ClientModInitializer {
 				});
 				reply(exchange, 202, success()); return;
 			}
+			if (path.equals("/path") && method.equals("POST")) {
+				byte[] bytes = exchange.getRequestBody().readNBytes(1025);
+				if (bytes.length > 1024) throw new IllegalArgumentException("Request is too large");
+				var request = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+				int tx = integer(request, "x", -30_000_000, 30_000_000);
+				int ty = integer(request, "y", -2048, 2048);
+				int tz = integer(request, "z", -30_000_000, 30_000_000);
+				Integer ox = request.has("otherX") && !request.get("otherX").isJsonNull() ? integer(request, "otherX", -30_000_000, 30_000_000) : null;
+				Integer oy = request.has("otherY") && !request.get("otherY").isJsonNull() ? integer(request, "otherY", -2048, 2048) : null;
+				Integer oz = request.has("otherZ") && !request.get("otherZ").isJsonNull() ? integer(request, "otherZ", -30_000_000, 30_000_000) : null;
+				int maxRange = request.has("maxRange") && !request.get("maxRange").isJsonNull() ? integer(request, "maxRange", 4, 56) : NearbyContainers.DEFAULT_RADIUS;
+				boolean exact = request.has("exact") && !request.get("exact").isJsonNull() && request.get("exact").getAsBoolean();
+				var future = new CompletableFuture<JsonObject>();
+				Minecraft.getInstance().execute(() -> {
+					try { future.complete(NearbyContainers.findPath(Minecraft.getInstance(), tx, ty, tz, ox, oy, oz, maxRange, exact)); }
+					catch (Exception error) { future.complete(failure(error.getMessage() == null ? "Pathfinding failed" : error.getMessage())); }
+				});
+				try { reply(exchange, 200, future.get(1500, TimeUnit.MILLISECONDS)); }
+				catch (Exception error) { reply(exchange, 504, failure("Pathfinding timed out")); }
+				return;
+			}
 			if (path.equals("/state") && method.equals("GET")) {
 				var data = JsonParser.parseString(snapshot).getAsJsonObject();
 				data.addProperty("enabled", enabled.get());
@@ -896,8 +918,13 @@ public final class RemoteClient implements ClientModInitializer {
 				}
 			}
 			remoteInput.update(client, controller, sequence, requested, lease, decimal(request, "yawDelta", -180, 180), decimal(request, "pitchDelta", -90, 90), keyboard != null ? keys : null);
-			snapshot = JSON.toJson(capture(client));
-			return success();
+			var afterInput = capture(client);
+			snapshot = JSON.toJson(afterInput);
+			var inputResponse = success();
+			afterInput.addProperty("enabled", enabled.get());
+			afterInput.addProperty("controlEpoch", controlEpoch.get());
+			inputResponse.add("state", afterInput);
+			return inputResponse;
 		}
 		boolean desktop = action.equals("container-input");
 		boolean quick = action.equals("close-screen") || action.equals("select-hotbar") || action.equals("key-press");

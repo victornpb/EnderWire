@@ -1,4 +1,4 @@
-export const defaultSellTiming = Object.freeze({ containerMs: 1000, containerJitterMs: 1500, navigationMs: 500, navigationJitterMs: 1000, closeMs: 250, closeJitterMs: 500, commandMs: 250, commandJitterMs: 500, actionMs: 250, actionJitterMs: 500, hotbarMs: 250, hotbarJitterMs: 500, listingMs: 250, listingJitterMs: 750, purchaseMs: 30000, purchaseJitterMs: 90000, responseTimeoutMs: 10000 });
+export const defaultSellTiming = Object.freeze({ containerMs: 1000, containerJitterMs: 1500, chestInspectMs: 180, chestInspectJitterMs: 220, navigationMs: 500, navigationJitterMs: 1000, closeMs: 250, closeJitterMs: 500, commandMs: 250, commandJitterMs: 500, actionMs: 250, actionJitterMs: 500, hotbarMs: 250, hotbarJitterMs: 500, listingMs: 250, listingJitterMs: 750, purchaseMs: 30000, purchaseJitterMs: 90000, responseTimeoutMs: 10000 });
 
 export function restoreSellTiming(value) {
 	const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};

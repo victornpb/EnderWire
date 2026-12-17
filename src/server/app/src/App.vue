@@ -276,7 +276,7 @@
 						</nav>
 					</div>
 					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :route="ui.buyRoute" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" @sync-route="syncBuyUrl" @open-market="openBuyItemInMarket" />
-					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" :can-skip-cooldown="canSkipSellCooldown" @refresh-auction="refreshSellAuction" @skip-cooldown="skipSellCooldown" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-settings="openSettings('automation')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
+					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" :can-refresh-market="canRefreshSellMarket" :can-skip-cooldown="canSkipSellCooldown" :load-market-quote="loadSellMarketQuote" :refresh-market-quote="refreshSellMarketQuote" @refresh-auction="refreshSellAuction" @refresh-containers="refreshSellContainers" @update:containers="updateSellContainers" @skip-cooldown="skipSellCooldown" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-settings="openSettings('automation')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :view="ui.market.view" :capture="ui.market.run.capture" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :last-item="ui.market.lastItem" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @close="closeMarketItem" @open-buy="openMarketItemInBuy" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
@@ -652,7 +652,10 @@
 					<div class="access-toast-body">
 						<div class="access-toast-head">
 							<strong class="access-toast-action">{{ toast.action }}</strong>
-							<span class="access-toast-role" :class="toast.role">{{ toast.role === 'guest' ? 'Guest' : 'Owner' }}</span>
+							<div class="access-toast-badges">
+								<span v-if="toast.isP2p" class="access-toast-p2p">P2P</span>
+								<span class="access-toast-role" :class="toast.role">{{ toast.role === 'guest' ? 'Guest' : 'Owner' }}</span>
+							</div>
 						</div>
 						<span v-if="toast.agent" class="access-toast-agent">{{ toast.agent }}</span>
 					</div>
@@ -995,7 +998,8 @@ function pushAccessToast(conn, action, tone, icon) {
 	const now = Date.now();
 	const role = conn?.role === 'guest' ? 'guest' : 'owner';
 	const agent = formatIdentity(conn?.userAgent);
-	ui.accessToasts = [...ui.accessToasts, { id: ++accessToastSeq, role, action, agent, tone, icon, expires: now + 4500 }]
+	const isP2p = Boolean(conn?.isP2p);
+	ui.accessToasts = [...ui.accessToasts, { id: ++accessToastSeq, role, isP2p, action, agent, tone, icon, expires: now + 4500 }]
 		.filter(item => accessToastHovered || item.expires > now)
 		.slice(-3);
 }
@@ -1301,7 +1305,7 @@ async function loadOlderJournal() {
 
 const seenMessages = new Set();
 let chatSession;
-ui.sell = { timing: { ...defaultSellTiming }, countdown: null, countdownUntil: 0, id: null, version: -1, starting: false, running: false, phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '' };
+ui.sell = { timing: { ...defaultSellTiming }, countdown: null, countdownUntil: 0, id: null, version: -1, starting: false, running: false, refreshingAuction: false, refreshingContainers: false, containerError: '', containers: [], phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '' };
 ui.sellConfig = { directives: [], settings: { ...defaultAuctionSlots, runLimit: { ...defaultSellRunLimit } }, settingsOpen: false };
 ui.orders = { selected: null, run: { id: null, version: -1, phase: 'idle', running: false, collected: 0, collectionReason: '', countdown: null, countdownUntil: 0 } };
 ui.buyRoute = { query: '', search: '', version: 0 };
@@ -1914,6 +1918,53 @@ async function loadAuctionMarketIcon(name, itemId, signal) {
 	return namedMatch?.iconUrl || references.find(item => item.iconUrl)?.iconUrl || '';
 }
 
+const canRefreshSellMarket = computed(() => Boolean(ui.remote && canAct.value && onDonutSmp.value && !isRunning.value && !ui.state.screen?.carried?.count));
+
+async function loadSellMarketQuote(selection, signal) {
+	if (!ui.remote || !selection) return null;
+	const query = String(selection.name || selection.itemId || '').replace(/^minecraft:/, '').replaceAll('_', ' ').trim();
+	if (!query) return null;
+	const { references = [] } = await ui.remote.marketCatalog({ query, search: '', from: 0, to: Date.now() }, signal);
+	if (!references.length) return null;
+	const exact = references.filter(item => item.itemId === selection.itemId && item.name === selection.name);
+	const pool = exact.length ? exact : references;
+	const tooltipLines = new Set((selection.tooltip || []).slice(1).map(line => line.trim()).filter(Boolean));
+	const match = pool.find(item => item.details?.length === tooltipLines.size && item.details.every(line => tooltipLines.has(line.trim())))
+		|| pool.slice().sort((a, b) => (a.details?.length || 0) - (b.details?.length || 0) || (b.latestAt || 0) - (a.latestAt || 0))[0];
+	const unitPrice = match?.current?.bulkMedian ?? match?.current?.median ?? null;
+	if (!Number.isFinite(unitPrice) || unitPrice <= 0) return null;
+	return {
+		unitPrice,
+		floor: match.current?.min ?? null,
+		latestAt: match.latestAt ?? match.current?.at ?? null,
+		observations: match.observations ?? 0
+	};
+}
+
+async function refreshSellMarketQuote(selection) {
+	if (!canRefreshSellMarket.value || !selection) return loadSellMarketQuote(selection);
+	const query = String(selection.name || selection.itemId || '').replace(/^minecraft:/, '').replaceAll('_', ' ').trim();
+	if (!query) return null;
+	const prevGen = ui.state.screen?.generation ?? -1;
+	await searchAuction(query);
+	await new Promise(resolve => {
+		let done = false;
+		const finish = () => { if (done) return; done = true; clearTimeout(timer); stopWatch(); resolve(); };
+		const timer = setTimeout(finish, 4500);
+		const stopWatch = watch(() => ui.state.screen, screen => {
+			if (auctionPage(screen) !== null && screen.generation !== prevGen) finish();
+		}, { immediate: true });
+	});
+	if (auctionPage(ui.state.screen) !== null) {
+		await new Promise(resolve => setTimeout(resolve, 450));
+		if (ui.state.screen?.interactive && !ui.state.screen?.carried?.count) {
+			await act('close-screen', { expect: [expectValue(['screen', 'generation'], ui.state.screen.generation)] });
+		}
+		await new Promise(resolve => setTimeout(resolve, 100));
+	}
+	return loadSellMarketQuote(selection);
+}
+
 async function searchAuction(query) {
 	let text;
 	try { text = 'ah ' + auctionSearchText(query); }
@@ -2295,6 +2346,21 @@ async function refreshSellAuction() {
 	ui.error = '';
 	const request = ui.sell.running ? { jobId: ui.sell.id } : { session: ui.state.session, settings: ui.sellConfig.settings, timing: ui.sell.timing };
 	try { applySell(await ui.remote.refreshSellAuction(request)); }
+	catch (error) { ui.error = error.message; }
+}
+async function refreshSellContainers(keys) {
+	if (!canRefreshSellAuction.value || ui.sell.refreshingContainers) return;
+	ui.error = '';
+	const request = ui.sell.running
+		? { jobId: ui.sell.id, ...(Array.isArray(keys) && keys.length ? { keys } : {}) }
+		: { session: ui.state.session, settings: ui.sellConfig.settings, timing: ui.sell.timing, ...(Array.isArray(keys) && keys.length ? { keys } : {}) };
+	try { applySell(await ui.remote.refreshSellContainers(request)); }
+	catch (error) { ui.error = error.message; }
+}
+async function updateSellContainers(containers) {
+	if (!ui.remote) return;
+	ui.error = '';
+	try { applySell(await ui.remote.updateSellContainers({ containers })); }
 	catch (error) { ui.error = error.message; }
 }
 async function skipSellCooldown() {
@@ -4259,6 +4325,24 @@ img { image-rendering: pixelated; }
 	justify-content: space-between;
 	gap: 8px;
 	min-width: 0;
+}
+.access-toast-badges {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex: none;
+}
+.access-toast-p2p {
+	padding: 1px 5px;
+	border-radius: 2px;
+	font-size: 9.5px;
+	line-height: 1.2;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+	background: color-mix(in srgb, #6fb6ff 14%, #141414);
+	border: 1px solid color-mix(in srgb, #6fb6ff 40%, transparent);
+	color: #8cc8ff;
+	flex: none;
 }
 .access-toast-role {
 	padding: 1px 5px;

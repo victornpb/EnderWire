@@ -1,8 +1,18 @@
 import { defaultSellRunLimit, validateSellRunLimit } from './sell-run-limit.js';
+import { CONTAINER_MAX_RADIUS, CONTAINER_MIN_RADIUS, CONTAINER_MOVE_STYLES, CONTAINER_NATURALNESS_LEVELS, CONTAINER_TURN_SPEEDS, DEFAULT_CONTAINER_RADIUS } from './containers.js';
 
-export const defaultSellForm = Object.freeze({ price: '45k', tax: 2, basis: 'before', stackSize: 64, autoCollect: false, collectStackLimit: null });
+export const defaultSellForm = Object.freeze({ price: '45k', tax: 2, basis: 'before', stackSize: 64, autoCollect: false, collectStackLimit: null, autoRefill: false, refillStackLimit: null });
 export const collectionSlotOptions = Object.freeze([1, 9, 18, 27, 36, 0]);
 export const defaultAuctionSlots = Object.freeze({ total: 6, borrow: false, inspectOnStart: false, inspectOnRelist: false, inspectOnMismatch: false, hotbarMode: 'swap' });
+export const defaultContainerSettings = Object.freeze({
+	containerRadius: DEFAULT_CONTAINER_RADIUS,
+	recheckContainersOnStart: false,
+	includeEnderChests: false,
+	containerTurnSpeed: 'natural',
+	containerMoveStyle: 'walk',
+	containerNaturalness: 'medium',
+	containerReturnToOrigin: false
+});
 
 function resolveInspectSettings(settings) {
 	const legacy = typeof settings?.inspect === 'boolean' ? settings.inspect : undefined;
@@ -39,7 +49,21 @@ export function validateAuctionSlots(settings) {
 	const { inspectOnStart, inspectOnRelist, inspectOnMismatch } = resolveInspectSettings(settings);
 	if (typeof settings.borrow !== 'boolean' || typeof inspectOnStart !== 'boolean' || typeof inspectOnRelist !== 'boolean' || typeof inspectOnMismatch !== 'boolean') throw new Error('Invalid auction slot settings');
 	if (!['empty', 'swap'].includes(settings.hotbarMode)) throw new Error('Choose a hotbar mode');
-	return { total: settings.total, borrow: settings.borrow, inspectOnStart, inspectOnRelist, inspectOnMismatch, hotbarMode: settings.hotbarMode, runLimit: validateSellRunLimit(settings.runLimit ?? defaultSellRunLimit) };
+	const containerRadius = settings.containerRadius === undefined ? defaultContainerSettings.containerRadius : settings.containerRadius;
+	if (!Number.isInteger(containerRadius) || containerRadius < CONTAINER_MIN_RADIUS || containerRadius > CONTAINER_MAX_RADIUS) throw new Error(`Set container search radius between ${CONTAINER_MIN_RADIUS} and ${CONTAINER_MAX_RADIUS} blocks`);
+	const recheckContainersOnStart = settings.recheckContainersOnStart === undefined ? defaultContainerSettings.recheckContainersOnStart : settings.recheckContainersOnStart;
+	if (typeof recheckContainersOnStart !== 'boolean') throw new Error('Invalid container refill settings');
+	const includeEnderChests = settings.includeEnderChests === undefined ? defaultContainerSettings.includeEnderChests : settings.includeEnderChests;
+	if (typeof includeEnderChests !== 'boolean') throw new Error('Invalid Ender Chest setting');
+	const containerTurnSpeed = settings.containerTurnSpeed === undefined ? defaultContainerSettings.containerTurnSpeed : settings.containerTurnSpeed;
+	if (!CONTAINER_TURN_SPEEDS.includes(containerTurnSpeed)) throw new Error('Choose a valid container turn speed');
+	const containerMoveStyle = settings.containerMoveStyle === undefined ? defaultContainerSettings.containerMoveStyle : settings.containerMoveStyle;
+	if (!CONTAINER_MOVE_STYLES.includes(containerMoveStyle)) throw new Error('Choose a valid container movement style');
+	const containerNaturalness = settings.containerNaturalness === undefined ? defaultContainerSettings.containerNaturalness : settings.containerNaturalness;
+	if (!CONTAINER_NATURALNESS_LEVELS.includes(containerNaturalness)) throw new Error('Choose a valid container movement naturalness');
+	const containerReturnToOrigin = settings.containerReturnToOrigin === undefined ? defaultContainerSettings.containerReturnToOrigin : settings.containerReturnToOrigin;
+	if (typeof containerReturnToOrigin !== 'boolean') throw new Error('Invalid container return-to-origin setting');
+	return { total: settings.total, borrow: settings.borrow, inspectOnStart, inspectOnRelist, inspectOnMismatch, hotbarMode: settings.hotbarMode, containerRadius, recheckContainersOnStart, includeEnderChests, containerTurnSpeed, containerMoveStyle, containerNaturalness, containerReturnToOrigin, runLimit: validateSellRunLimit(settings.runLimit ?? defaultSellRunLimit) };
 }
 
 export function parsePrice(text) {

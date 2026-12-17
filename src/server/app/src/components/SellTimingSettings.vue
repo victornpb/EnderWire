@@ -59,6 +59,7 @@ const savedFormatted = computed(() => formatTiming(restoreSellTiming(props.timin
 const draft = reactive({ ...savedFormatted.value });
 const timingRows = [
 	{ key: 'container', label: 'Container inspection' },
+	{ key: 'chestInspect', label: 'Chest / shulker inspect' },
 	{ key: 'navigation', label: 'Navigation clicks' },
 	{ key: 'close', label: 'Close inventory' },
 	{ key: 'command', label: 'Type command' },

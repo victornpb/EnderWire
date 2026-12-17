@@ -19,13 +19,14 @@ import {
 } from '../shared/p2p.js';
 
 const MAX_P2P_PEERS = 8;
-const HANDSHAKE_TIMEOUT_MS = 20_000;
+const HANDSHAKE_TIMEOUT_MS = 25_000;
 const MIN_ANNOUNCE_INTERVAL_MS = 20_000;
 const MAX_ANNOUNCE_INTERVAL_MS = 120_000;
 const DEFAULT_ANNOUNCE_INTERVAL_MS = 60_000;
 const INITIAL_RETRY_BACKOFF_MS = 2_000;
 const MAX_RETRY_BACKOFF_MS = 30 * 60 * 1000; // 30 minutes
 const TRACKER_HANDSHAKE_TIMEOUT_MS = 10_000;
+const TRACKER_REANNOUNCE_ACK_TIMEOUT_MS = 15_000;
 const DISCONNECT_GRACE_MS = 5_000;
 const ROTATION_CHANNEL_TIMEOUT_MS = 3_000;
 
@@ -274,6 +275,8 @@ export function createP2pHost({
 		if (runGeneration !== generation || !enabled) return;
 		if (trackerState.ws === offeringSocket && offeringSocket?.readyState === WebSocketImpl.OPEN) {
 			trackerState.ready = true;
+			trackerState.awaitingAck = false;
+			clearTimeout(trackerState.ackTimer);
 			trackerState.lastError = '';
 			lastError = '';
 			notify();
@@ -345,7 +348,8 @@ export function createP2pHost({
 				ip: remoteIp,
 				userAgent: 'P2P WebRTC',
 				sessionIdValue: '',
-				isP2p: true
+				isP2p: true,
+				p2pPeerId: entry.id
 			});
 			notify();
 		};
@@ -385,7 +389,7 @@ export function createP2pHost({
 
 	function connectTracker(url, runGeneration) {
 		if (!enabled || runGeneration !== generation || !secrets) return;
-		const state = trackerStates.get(url) || { url, ws: null, connected: false, ready: false, lastError: '', failures: 0, backoffMs: INITIAL_RETRY_BACKOFF_MS, reconnectTimer: null, announceTimer: null, ackTimer: null };
+		const state = trackerStates.get(url) || { url, ws: null, connected: false, ready: false, awaitingAck: false, lastError: '', failures: 0, backoffMs: INITIAL_RETRY_BACKOFF_MS, reconnectTimer: null, announceTimer: null, ackTimer: null };
 		trackerStates.set(url, state);
 		clearTimeout(state.reconnectTimer);
 		clearTimeout(state.announceTimer);
@@ -403,15 +407,18 @@ export function createP2pHost({
 					downloaded: 0,
 					left: 1
 				}));
+				state.awaitingAck = true;
 				clearTimeout(state.ackTimer);
+				const ackTimeoutMs = state.ready ? TRACKER_REANNOUNCE_ACK_TIMEOUT_MS : TRACKER_HANDSHAKE_TIMEOUT_MS;
 				state.ackTimer = setTimeout(() => {
-					if (runGeneration !== generation || state.ws !== ws || state.ready) return;
+					if (runGeneration !== generation || state.ws !== ws || !state.awaitingAck) return;
+					state.awaitingAck = false;
 					state.lastError = 'Tracker announce acknowledgement timed out';
 					state.ready = false;
 					if (connectedTrackerCount() === 0) lastError = state.lastError;
 					notify();
-					try { ws.close(); } catch { }
-				}, TRACKER_HANDSHAKE_TIMEOUT_MS);
+					try { ws.terminate?.(); } catch { try { ws.close(); } catch { } }
+				}, ackTimeoutMs);
 			} catch (error) {
 				state.lastError = error?.message || 'Tracker announce failed';
 				lastError = state.lastError;
@@ -479,6 +486,7 @@ export function createP2pHost({
 			const hasAnnounceAck = Number.isFinite(message.interval) || Number.isFinite(message.complete) || Number.isFinite(message.incomplete) || Array.isArray(message.peers);
 			if (!message.offer && matchingRoom && hasAnnounceAck) {
 				state.ready = true;
+				state.awaitingAck = false;
 				state.lastError = '';
 				state.failures = 0;
 				state.backoffMs = INITIAL_RETRY_BACKOFF_MS;
@@ -507,6 +515,7 @@ export function createP2pHost({
 		ws.on('close', () => {
 			const wasConnected = state.connected;
 			state.connected = false;
+			state.awaitingAck = false;
 			state.ws = null;
 			clearTimeout(state.ackTimer);
 			clearTimeout(state.announceTimer);

@@ -91,7 +91,7 @@ export function createAccessLog(filePath) {
 		const value = snapshot();
 		for (const listener of [...listeners]) listener(value);
 	}
-	function record({ role = 'owner', event, ip = '', userAgent = '', channel = 'session', detail = '', attempt, sessionTag = '' }) {
+	function record({ role = 'owner', event, ip = '', userAgent = '', channel = 'session', detail = '', attempt, sessionTag = '', isP2p = false }) {
 		const entry = {
 			id: sequence + 1,
 			time: Date.now(),
@@ -100,6 +100,7 @@ export function createAccessLog(filePath) {
 			ip: normalizeIp(ip),
 			userAgent: typeof userAgent === 'string' ? userAgent.slice(0, 200) : '',
 			channel: String(channel || 'session'),
+			...(isP2p ? { isP2p: true } : {}),
 			...(detail ? { detail: String(detail).slice(0, 200) } : {}),
 			...(typeof attempt === 'string' ? { attempt: attempt.slice(0, 120) } : {}),
 			...(sessionTag ? { sessionTag: String(sessionTag).slice(0, 16) } : {})
@@ -142,7 +143,8 @@ export function createAccessLog(filePath) {
 			userAgent: typeof info.userAgent === 'string' ? info.userAgent.slice(0, 200) : '',
 			connectedAt: info.connectedAt || Date.now(),
 			watchingStream: Boolean(info.watchingStream),
-			sessionId: info.sessionId || ''
+			sessionId: info.sessionId || '',
+			isP2p: Boolean(info.isP2p)
 		});
 		publish();
 	}

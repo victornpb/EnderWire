@@ -6,7 +6,7 @@
 			<section class="auction-panel sell-controls" aria-label="Tracked auction slots">
 				<div v-if="!supported" class="message-bar">Load bridge API v1 to combine and sell matching stacks.</div>
 				<div id="sell-auction-body" class="auction-body">
-					<details class="auction-activity" open>
+					<details class="auction-activity" :open="panel.activityOpen" @toggle="setPanel('activityOpen', $event.target.open)">
 						<summary class="auction-column-header">
 							<h3>Auto Sell Activity <span v-if="run.running" class="run-badge online">Live</span><span v-else class="run-badge muted">Idle</span></h3>
 							<button v-if="run.running" class="sell-btn sell-btn-danger header-stop" type="button" aria-pressed="true" @click.stop="$emit('stop')">Stop</button>
@@ -30,11 +30,18 @@
 								<div class="sell-phase" role="status" :tabindex="run.phase === 'error' ? 0 : undefined">
 									<strong v-if="run.running && run.countdown?.kind === 'purchase'">Waiting for relist cooldown.</strong>
 									<strong v-else-if="run.refreshingAuction && !run.running">Checking Your Items</strong>
+									<strong v-else-if="run.refreshingContainers && !run.running">Checking nearby containers</strong>
 									<strong v-else-if="run.auctionError" class="error">{{ run.auctionError }}</strong>
+									<strong v-else-if="run.containerError" class="error">{{ run.containerError }}</strong>
 									<strong v-else-if="run.phase.startsWith('orders-')">Collecting delivered orders</strong>
+									<strong v-else-if="run.phase === 'checking-containers'">Checking nearby containers</strong>
+									<strong v-else-if="run.phase === 'container-walking'">Walking to container</strong>
+									<strong v-else-if="run.phase === 'container-opening'">Opening container</strong>
+									<strong v-else-if="run.phase.startsWith('container-')">Refilling from container</strong>
 									<strong v-else-if="run.phase === 'checking-auction'">Checking Your Items</strong>
 									<strong v-else-if="run.phase === 'idle'">Ready to start auto sell.</strong>
 									<strong v-else-if="run.refreshingAuction">Auction refresh queued</strong>
+									<strong v-else-if="run.refreshingContainers">Container recheck queued</strong>
 									<strong v-else-if="run.phase === 'opening'">Opening inventory</strong>
 									<strong v-else-if="run.phase === 'closing'">Closing inventory</strong>
 									<strong v-else-if="run.phase === 'combining'">Combining partial stacks</strong>
@@ -58,7 +65,7 @@
 							</footer>
 						</div>
 					</details>
-					<details class="auction-slots" open>
+					<details class="auction-slots" :open="panel.auctionSlotsOpen" @toggle="setPanel('auctionSlotsOpen', $event.target.open)">
 						<summary class="auction-column-header">
 							<h3><UiIcon name="inventory" />Auction slots</h3>
 							<span>{{ allocated }} / {{ config.settings.total }}</span>
@@ -119,47 +126,47 @@
 					</li>
 				</ul>
 			</section>
-			<div class="sell-inventory" :class="{ collapsed: !panel.inventoryOpen }">
-				<button type="button" class="text-button inventory-toggle" aria-label="Inventory preview" :aria-expanded="panel.inventoryOpen" aria-controls="sell-inventory-preview" @click="toggleInventory">
-					<span v-if="!panel.inventoryOpen">Inventory</span><UiIcon name="expand" />
-				</button>
-				<div id="sell-inventory-preview" class="inventory-preview">
-					<section v-if="container" class="sell-container" aria-label="Open container">
-						<h2>{{ container.title }}</h2>
-						<SlotGrid v-if="containerSlots.length" :items="containerSlots" :icons="icons" label="Container slots" layout disabled :tooltips="false" />
-						<div v-if="container.buttons.length" class="sell-menu-buttons">
-							<button v-for="button in container.buttons" :key="button.id" type="button" class="sell-btn sell-btn-sm" disabled>{{ button.label }}</button>
-						</div>
-					</section>
-					<div class="player-inventory" :class="{ 'game-closed': !inventoryOpen }">
-					<div class="inventory-heading">
-						<h2>Inventory</h2>
-						<div v-if="carried?.count" class="carried-stack" role="status" aria-label="Stack on cursor" :title="carried.name">
-							<UiIcon class="stack-pointer" name="interact" />
-							<div class="held-item">
-								<img v-if="icons[carried.iconKey]" :src="icons[carried.iconKey]" alt="">
-								<span class="stack-count">{{ carried.count }}</span>
+			<div class="sell-sidebar">
+				<div class="sell-inventory" :class="{ collapsed: !panel.inventoryOpen }">
+					<button type="button" class="text-button inventory-toggle" aria-label="Inventory preview" :aria-expanded="panel.inventoryOpen" aria-controls="sell-inventory-preview" @click="toggleInventory">
+						<span v-if="!panel.inventoryOpen">Inventory</span><UiIcon name="expand" />
+					</button>
+					<div id="sell-inventory-preview" class="inventory-preview">
+						<section v-if="container" class="sell-container" aria-label="Open container">
+							<h2>{{ container.title }}</h2>
+							<SlotGrid v-if="containerSlots.length" :items="containerSlots" :icons="icons" label="Container slots" layout disabled :tooltips="false" />
+							<div v-if="container.buttons.length" class="sell-menu-buttons">
+								<button v-for="button in container.buttons" :key="button.id" type="button" class="sell-btn sell-btn-sm" disabled>{{ button.label }}</button>
 							</div>
-							<span class="sr-only">Holding {{ carried.name }}</span>
+						</section>
+						<div class="player-inventory" :class="{ 'game-closed': !inventoryOpen }">
+						<div class="inventory-heading">
+							<h2>Inventory</h2>
+							<div v-if="carried?.count" class="carried-stack" role="status" aria-label="Stack on cursor" :title="carried.name">
+								<UiIcon class="stack-pointer" name="interact" />
+								<div class="held-item">
+									<img v-if="icons[carried.iconKey]" :src="icons[carried.iconKey]" alt="">
+									<span class="stack-count">{{ carried.count }}</span>
+								</div>
+								<span class="sr-only">Holding {{ carried.name }}</span>
+							</div>
 						</div>
-					</div>
-					<template v-if="container">
-						<SlotGrid v-if="playerSlots.length" :items="playerSlots" :icons="icons" label="Player inventory slots" :equipped-index="state.player.selectedSlot" layout disabled :tooltips="false" />
-					</template>
-					<template v-else>
-						<SlotGrid :items="backpack" :icons="icons" label="Live backpack" disabled :tooltips="false" />
-						<div class="sell-hotbar"><SlotGrid :items="hotbar" :icons="icons" label="Live hotbar" :equipped-index="state.player.selectedSlot" hotbar disabled :tooltips="false" /></div>
-					</template>
+						<template v-if="container">
+							<SlotGrid v-if="playerSlots.length" :items="playerSlots" :icons="icons" label="Player inventory slots" :equipped-index="state.player.selectedSlot" layout disabled :tooltips="false" />
+						</template>
+						<template v-else>
+							<SlotGrid :items="backpack" :icons="icons" label="Live backpack" disabled :tooltips="false" />
+							<div class="sell-hotbar"><SlotGrid :items="hotbar" :icons="icons" label="Live hotbar" :equipped-index="state.player.selectedSlot" hotbar disabled :tooltips="false" /></div>
+						</template>
+						</div>
 					</div>
 				</div>
-			</div>
-			<div class="sell-panels">
 				<div class="directive-list">
 					<header class="auction-column-header directive-header">
 						<h3>Sell directives</h3>
 						<button class="text-button info-button sell-info" type="button" popovertarget="sell-help" aria-label="How auto sell works" title="How auto sell works"><span class="info-symbol" aria-hidden="true">i</span></button>
 						<span>{{ cards.length }}</span>
-						<button type="button" class="text-button directive-toggle" aria-label="Toggle sell directives" :aria-expanded="panel.directivesOpen" aria-controls="sell-directives-content" @click="panel.directivesOpen = !panel.directivesOpen">
+						<button type="button" class="text-button directive-toggle" aria-label="Toggle sell directives" :aria-expanded="panel.directivesOpen" aria-controls="sell-directives-content" @click="setPanel('directivesOpen', !panel.directivesOpen)">
 							<UiIcon name="expand" />
 						</button>
 					</header>
@@ -187,14 +194,20 @@
 								<div class="directive-details">
 									<dl class="directive-totals">
 										<dt :class="{ 'over-capacity': overCapacity }">Auction slots</dt>
-										<dd :class="{ 'over-capacity': overCapacity }">{{ item.slots }}<span v-if="overCapacity"> (over capacity)</span></dd>
+										<dd :class="{ 'over-capacity': overCapacity }">{{ item.slots === 1 ? '1 slot' : `${item.slots} slots` }}<span v-if="overCapacity"> (over capacity)</span></dd>
 										<dt>Resell waits</dt><dd><template v-if="(item.relistThreshold ?? defaultRelistThreshold(item.slots)) === 1">1 sale</template><template v-else>{{ item.relistThreshold ?? defaultRelistThreshold(item.slots) }} sales</template></dd>
 										<dt>Collect orders</dt>
 										<dd v-if="!item.form.autoCollect">No</dd>
-										<dd v-else-if="item.form.collectStackLimit === null || item.form.collectStackLimit === undefined">Same as auctioned ({{ item.slots }})</dd>
+										<dd v-else-if="item.form.collectStackLimit === null || item.form.collectStackLimit === undefined">{{ item.slots === 1 ? '1 slot (auto)' : `${item.slots} slots (auto)` }}</dd>
 										<dd v-else-if="item.form.collectStackLimit === 0">Fill inventory</dd>
 										<dd v-else-if="item.form.collectStackLimit === 1">1 slot</dd>
 										<dd v-else>{{ item.form.collectStackLimit }} slots</dd>
+										<dt>Collect containers</dt>
+										<dd v-if="!item.form.autoRefill">No</dd>
+										<dd v-else-if="item.form.refillStackLimit === null || item.form.refillStackLimit === undefined">{{ item.slots === 1 ? '1 slot (auto)' : `${item.slots} slots (auto)` }}</dd>
+										<dd v-else-if="item.form.refillStackLimit === 0">Fill inventory</dd>
+										<dd v-else-if="item.form.refillStackLimit === 1">1 slot</dd>
+										<dd v-else>{{ item.form.refillStackLimit }} slots</dd>
 									</dl>
 										<button type="button" class="text-button compact-button directive-stats-button" :popovertarget="'directive-stats-' + item.id" :aria-label="'Stats for ' + item.selection.name">Stats</button>
 								</div>
@@ -204,6 +217,7 @@
 										<span v-if="stats.reason === 'hotbar-full'">No usable hotbar slots</span>
 										<span v-else-if="stats.reason === 'full'">Inventory full</span>
 										<span v-else-if="stats.reason === 'empty'">No more delivered orders to collect</span>
+										<span v-else-if="stats.reason === 'container-empty'">No more matching items in checked containers</span>
 										<span v-else-if="stats.reason === 'limit'">Collected items did not make a full stack</span>
 										<span v-else>No more matching stacks to list</span>
 									</p>
@@ -241,8 +255,27 @@
 						</footer>
 					</div>
 				</div>
-				<details class="sell-settings" :open="config.settingsOpen">
-					<summary class="auction-column-header" @click.prevent="$emit('settings-toggle', !config.settingsOpen)">
+			</div>
+			<div class="sell-panels">
+				<SellContainersPanel
+					:open="panel.containersOpen"
+					:supported="containersSupported"
+					:containers="nearbyContainers"
+					:player="state.player"
+					:icons="icons"
+					:directives="config.directives"
+					:radius="config.settings.containerRadius ?? 16"
+					:refreshing="run.refreshingContainers || run.phase === 'checking-containers'"
+					:can-refresh="canRefreshContainers"
+					:active-key="run.activeContainerKey"
+					:active-path="run.activeContainerPath"
+					:error="run.containerError"
+					@update:open="setPanel('containersOpen', $event)"
+					@update:containers="$emit('update:containers', $event)"
+					@refresh="$emit('refresh-containers', $event)"
+				/>
+				<details class="sell-settings" :open="panel.settingsOpen">
+					<summary class="auction-column-header" @click.prevent="toggleSettingsPanel">
 						<h3>Sell settings</h3>
 						<UiIcon name="expand" />
 					</summary>
@@ -271,6 +304,49 @@
 							<label class="setting-row">
 								<span>Resync Your Items on mismatch</span>
 								<input class="sell-toggle" type="checkbox" :checked="config.settings.inspectOnMismatch" :disabled="locked || editor.open" @change="updateSettings('inspectOnMismatch', $event.target.checked)">
+							</label>
+							<label class="setting-row">
+								<span>Recheck containers when starting</span>
+								<input class="sell-toggle" type="checkbox" :checked="Boolean(config.settings.recheckContainersOnStart)" :disabled="locked || editor.open" @change="updateSettings('recheckContainersOnStart', $event.target.checked)">
+							</label>
+							<label class="setting-row">
+								<span>Include Ender Chests in nearby containers</span>
+								<input class="sell-toggle" type="checkbox" :checked="Boolean(config.settings.includeEnderChests)" :disabled="locked || editor.open" @change="updateSettings('includeEnderChests', $event.target.checked)">
+							</label>
+							<div class="setting-row">
+								<div>
+									<label for="sell-container-radius">Container search radius (blocks)</label>
+									<p class="setting-note muted">Limits how far auto sell looks for chests and shulkers.</p>
+								</div>
+								<input id="sell-container-radius" type="number" min="2" max="48" step="1" :value="config.settings.containerRadius ?? 16" :disabled="locked || editor.open" @input="updateSettings('containerRadius', $event.target.valueAsNumber)">
+							</div>
+							<div class="setting-row">
+								<label for="sell-container-turn">Container camera turn speed</label>
+								<select id="sell-container-turn" :value="config.settings.containerTurnSpeed ?? 'natural'" :disabled="locked || editor.open" @change="updateSettings('containerTurnSpeed', $event.target.value)">
+									<option value="slow">Slow &amp; deliberate</option>
+									<option value="natural">Natural</option>
+									<option value="fast">Fast &amp; efficient</option>
+								</select>
+							</div>
+							<div class="setting-row">
+								<label for="sell-container-move">Container movement style</label>
+								<select id="sell-container-move" :value="config.settings.containerMoveStyle ?? 'walk'" :disabled="locked || editor.open" @change="updateSettings('containerMoveStyle', $event.target.value)">
+									<option value="walk">Walk</option>
+									<option value="sprint">Sprint on straightaways</option>
+									<option value="sneak">Sneak (careful)</option>
+								</select>
+							</div>
+							<div class="setting-row">
+								<label for="sell-container-naturalness">Human-like movement variation</label>
+								<select id="sell-container-naturalness" :value="config.settings.containerNaturalness ?? 'medium'" :disabled="locked || editor.open" @change="updateSettings('containerNaturalness', $event.target.value)">
+									<option value="low">Low (crisp)</option>
+									<option value="medium">Medium (balanced)</option>
+									<option value="high">High (relaxed)</option>
+								</select>
+							</div>
+							<label class="setting-row">
+								<span>Return to starting spot after refilling</span>
+								<input class="sell-toggle" type="checkbox" :checked="Boolean(config.settings.containerReturnToOrigin)" :disabled="locked || editor.open" @change="updateSettings('containerReturnToOrigin', $event.target.checked)">
 							</label>
 							<div class="setting-row hotbar-setting">
 								<label for="sell-hotbar-mode">Hotbar</label>
@@ -317,18 +393,40 @@
 						<div class="sell-hotbar"><SlotGrid :items="hotbar" :icons="icons" label="Sell hotbar" :disabled="editorLocked" :selected="selectedSlot" hotbar local-tooltip @select="select" /></div>
 					</section>
 					<div class="sell-form">
-						<div class="sale-fields">
-							<label for="sell-stack">Stack</label>
-							<input id="sell-stack" type="number" min="1" :max="selected?.maxStackSize || 64" step="1" :disabled="editorLocked" :value="form.stackSize" @input="update('stackSize', $event.target.valueAsNumber)">
-							<label for="sell-price">Price <span>$</span></label>
-							<input id="sell-price" :value="form.price" placeholder="45k" autocomplete="off" :disabled="editorLocked" @input="update('price', $event.target.value)">
-							<fieldset class="price-basis" :disabled="editorLocked">
-								<legend class="sr-only">Price basis</legend>
-								<label :class="{ active: form.basis === 'before' }"><input type="radio" name="price-basis" :checked="form.basis === 'before'" @change="update('basis', 'before')">Before tax</label>
-								<label :class="{ active: form.basis === 'after' }"><input type="radio" name="price-basis" :checked="form.basis === 'after'" @change="update('basis', 'after')">After tax</label>
-							</fieldset>
-							<label for="sell-tax">Tax</label>
-							<div class="tax-input"><input id="sell-tax" type="number" min="0" max="100" step="0.1" :value="form.tax" :disabled="editorLocked" @input="update('tax', $event.target.valueAsNumber)"><span>%</span></div>
+						<div class="sell-left-col">
+							<div v-if="selected" class="market-quote-block" aria-label="Market price suggestion">
+								<div class="market-quote-head">
+									<span class="market-quote-title">Market price</span>
+									<span v-if="marketSuggestions" class="market-quote-meta">{{ marketSuggestions.observations }} seen</span>
+									<button type="button" class="sell-btn sell-btn-sm market-refresh-btn" :class="{ spinning: marketQuote.refreshing }" :disabled="!canRefreshMarket || marketQuote.refreshing || editorLocked" title="Quickly open /ah search and check page 1" @click="refreshEditorMarket"><UiIcon name="refresh" /><span>{{ marketQuote.refreshing ? 'Checking...' : 'Refresh' }}</span></button>
+								</div>
+								<div v-if="marketSuggestions" class="market-quote-chips">
+									<button type="button" class="market-chip" :disabled="editorLocked" title="Use single-item market price" @click="applyMarketSuggestion(1, marketSuggestions.singlePrice)">
+										<span class="market-chip-qty">1x</span>
+										<strong>{{ money(marketSuggestions.singlePrice) }}</strong>
+									</button>
+									<button v-if="marketSuggestions.stackPrice" type="button" class="market-chip" :disabled="editorLocked" title="Use full-stack market price" @click="applyMarketSuggestion(marketSuggestions.maxStack, marketSuggestions.stackPrice)">
+										<span class="market-chip-qty">{{ marketSuggestions.maxStack }}x</span>
+										<strong>{{ money(marketSuggestions.stackPrice) }}</strong>
+									</button>
+								</div>
+								<p v-else-if="marketQuote.loading" class="market-quote-note">Checking recorded market prices...</p>
+								<p v-else-if="marketQuote.error" class="error market-quote-note">{{ marketQuote.error }}</p>
+								<p v-else class="market-quote-note">No market data yet. Refresh to check page 1.</p>
+							</div>
+							<div class="sale-fields">
+								<label for="sell-stack">Stack</label>
+								<input id="sell-stack" type="number" min="1" :max="selected?.maxStackSize || 64" step="1" :disabled="editorLocked" :value="form.stackSize" @input="update('stackSize', $event.target.valueAsNumber)">
+								<label for="sell-price">Price <span>$</span></label>
+								<input id="sell-price" :value="form.price" placeholder="45k" autocomplete="off" :disabled="editorLocked" @input="update('price', $event.target.value)">
+								<fieldset class="price-basis" :disabled="editorLocked">
+									<legend class="sr-only">Price basis</legend>
+									<label :class="{ active: form.basis === 'before' }"><input type="radio" name="price-basis" :checked="form.basis === 'before'" @change="update('basis', 'before')">Before tax</label>
+									<label :class="{ active: form.basis === 'after' }"><input type="radio" name="price-basis" :checked="form.basis === 'after'" @change="update('basis', 'after')">After tax</label>
+								</fieldset>
+								<label for="sell-tax">Tax</label>
+								<div class="tax-input"><input id="sell-tax" type="number" min="0" max="100" step="0.1" :value="form.tax" :disabled="editorLocked" @input="update('tax', $event.target.valueAsNumber)"><span>%</span></div>
+							</div>
 						</div>
 						<div class="sell-summary">
 							<div class="target-picker">
@@ -370,22 +468,36 @@
 									</select>
 								</div>
 							</section>
-							<section class="sell-section order-options">
+							<section class="sell-section restock-options">
 								<div class="section-copy">
-									<h2>Order collection</h2>
-									<p class="muted">Keep selling when matching items are delivered to your orders.</p>
+									<h2>Restock inventory</h2>
 								</div>
-								<label class="auto-collect"><span>Collect delivered orders when sellable inventory runs out</span><input class="sell-toggle" type="checkbox" :checked="form.autoCollect" :disabled="editorLocked" @change="update('autoCollect', $event.target.checked)"></label>
-								<label v-if="form.autoCollect" class="collect-limit"><span>Auto collect</span>
-									<select :value="form.collectStackLimit ?? ''" :disabled="editorLocked" @change="update('collectStackLimit', $event.target.value === '' ? null : Number($event.target.value))">
-										<option value="">Same as auctioned ({{ editorSlots }})</option>
-										<option v-for="slots in collectionSlotOptions" :key="slots" :value="slots">
-											<template v-if="slots === 0">Fill inventory</template>
-											<template v-else-if="slots === 1">1 Slot</template>
-											<template v-else>{{ slots }} Slots</template>
-										</option>
-									</select>
-								</label>
+								<div class="restock-group">
+									<label class="auto-collect"><span>Collect delivered orders</span><input class="sell-toggle" type="checkbox" aria-label="Collect delivered orders when sellable inventory runs out" :checked="form.autoCollect" :disabled="editorLocked" @change="update('autoCollect', $event.target.checked)"></label>
+									<label v-if="form.autoCollect" class="collect-limit"><span>Amount</span>
+										<select aria-label="Auto collect" :value="form.collectStackLimit ?? ''" :disabled="editorLocked" @change="update('collectStackLimit', $event.target.value === '' ? null : Number($event.target.value))">
+											<option value="">Same as auctioned ({{ editorSlots }})</option>
+											<option v-for="slots in collectionSlotOptions" :key="slots" :value="slots">
+												<template v-if="slots === 0">Fill inventory</template>
+												<template v-else-if="slots === 1">1 Slot</template>
+												<template v-else>{{ slots }} Slots</template>
+											</option>
+										</select>
+									</label>
+								</div>
+								<div class="restock-group">
+									<label class="auto-collect"><span>Collect items from chests nearby</span><input class="sell-toggle" type="checkbox" :checked="Boolean(form.autoRefill)" :disabled="editorLocked" @change="update('autoRefill', $event.target.checked)"></label>
+									<label v-if="form.autoRefill" class="collect-limit"><span>Amount</span>
+										<select aria-label="Refill limit" :value="form.refillStackLimit ?? ''" :disabled="editorLocked" @change="update('refillStackLimit', $event.target.value === '' ? null : Number($event.target.value))">
+											<option value="">Same as auctioned ({{ editorSlots }})</option>
+											<option v-for="slots in collectionSlotOptions" :key="slots" :value="slots">
+												<template v-if="slots === 0">Fill inventory</template>
+												<template v-else-if="slots === 1">1 Slot</template>
+												<template v-else>{{ slots }} Slots</template>
+											</option>
+										</select>
+									</label>
+								</div>
 							</section>
 						</div>
 						<p v-if="duplicate" class="error sell-section">A directive already sells this item.</p>
@@ -403,29 +515,71 @@
 	</section>
 </template>
 <script setup>
-import { computed, reactive, useTemplateRef } from 'vue';
+import { computed, reactive, useTemplateRef, watch } from 'vue';
 import { validateSellTiming } from '../../../shared/sell-timing.js';
 import JobCountdown from './JobCountdown.vue';
 import SellActivityTimeline from './SellActivityTimeline.vue';
+import SellContainersPanel from './SellContainersPanel.vue';
 import SlotGrid from './SlotGrid.vue';
 import UiIcon from './UiIcon.vue';
 import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultRelistThreshold, defaultSellForm, formatAuctionPrice, matchesAuctionItem, sameAuctionItem, validateAuctionSlots } from '../../../shared/auction.js';
+import { DEFAULT_CONTAINER_RADIUS, mergeNearbyContainers } from '../../../shared/containers.js';
 import { supportsBridge } from '../../../shared/bridge.js';
 import { createRequestId } from '../request-id.js';
 
-const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, config: { type: Object, required: true }, run: { type: Object, required: true }, enabled: Boolean, available: Boolean, canRefreshAuction: Boolean, canSkipCooldown: Boolean });
-const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'settings-toggle', 'update:settings', 'update:directives', 'update:disabled-directive', 'open-settings', 'refresh-auction', 'skip-cooldown']);
+const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, config: { type: Object, required: true }, run: { type: Object, required: true }, enabled: Boolean, available: Boolean, canRefreshAuction: Boolean, canRefreshMarket: Boolean, canSkipCooldown: Boolean, loadMarketQuote: { type: Function, default: null }, refreshMarketQuote: { type: Function, default: null } });
+const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'settings-toggle', 'update:settings', 'update:directives', 'update:disabled-directive', 'open-settings', 'refresh-auction', 'refresh-containers', 'update:containers', 'skip-cooldown']);
 const editorDialog = useTemplateRef('editor-dialog');
 const inventoryPreferenceKey = `${__APP_SLUG_NAME__}:sell-inventory-open`;
+const panelsPreferenceKey = `${__APP_SLUG_NAME__}:sell-panels`;
+function loadSavedPanels() {
+	try {
+		const raw = localStorage.getItem(panelsPreferenceKey);
+		const parsed = raw ? JSON.parse(raw) : null;
+		return parsed && typeof parsed === 'object' ? parsed : {};
+	} catch { return {}; }
+}
+const savedPanels = loadSavedPanels();
 let savedInventoryPreference = null;
 try { savedInventoryPreference = localStorage.getItem(inventoryPreferenceKey); } catch { }
 const defaultInventoryOpen = window.matchMedia('(min-width: 900px)').matches;
-const panel = reactive({ inventoryOpen: savedInventoryPreference === null ? defaultInventoryOpen : savedInventoryPreference === 'true', directivesOpen: true, deleteDirectiveId: null });
+const panel = reactive({
+	inventoryOpen: savedPanels.inventoryOpen ?? (savedInventoryPreference === null ? defaultInventoryOpen : savedInventoryPreference === 'true'),
+	activityOpen: savedPanels.activityOpen ?? true,
+	auctionSlotsOpen: savedPanels.auctionSlotsOpen ?? true,
+	directivesOpen: savedPanels.directivesOpen ?? true,
+	containersOpen: savedPanels.containersOpen ?? false,
+	settingsOpen: savedPanels.settingsOpen ?? Boolean(props.config.settingsOpen),
+	deleteDirectiveId: null
+});
 const auctionTooltip = reactive({ item: null, left: 0, top: 0 });
+function savePanels() {
+	try {
+		localStorage.setItem(panelsPreferenceKey, JSON.stringify({
+			inventoryOpen: panel.inventoryOpen,
+			activityOpen: panel.activityOpen,
+			auctionSlotsOpen: panel.auctionSlotsOpen,
+			directivesOpen: panel.directivesOpen,
+			containersOpen: panel.containersOpen,
+			settingsOpen: panel.settingsOpen
+		}));
+	} catch { }
+}
+function setPanel(key, value) {
+	if (panel[key] === Boolean(value)) return;
+	panel[key] = Boolean(value);
+	savePanels();
+}
 
 function toggleInventory() {
 	panel.inventoryOpen = !panel.inventoryOpen;
 	try { localStorage.setItem(inventoryPreferenceKey, String(panel.inventoryOpen)); } catch { }
+	savePanels();
+}
+function toggleSettingsPanel() {
+	panel.settingsOpen = !panel.settingsOpen;
+	savePanels();
+	emit('settings-toggle', panel.settingsOpen);
 }
 const editor = reactive({ open: false, id: null, enabled: true, selection: null, icon: '', slots: 1, relistThreshold: null, form: { ...defaultSellForm } });
 const selected = computed(() => editor.selection);
@@ -486,12 +640,16 @@ const auctionRows = computed(() => {
 	}
 	return [...rows.values()];
 });
-const locked = computed(() => props.run.running || props.run.starting || props.run.refreshingAuction);
+const locked = computed(() => props.run.running || props.run.starting || props.run.refreshingAuction || props.run.refreshingContainers);
 function canEditDirective(item) {
-	return !locked.value || Boolean(props.run.running && !props.run.starting && !props.run.refreshingAuction && item && !item.enabled && item.id !== props.run.activeDirectiveId);
+	return !locked.value || Boolean(props.run.running && !props.run.starting && !props.run.refreshingAuction && !props.run.refreshingContainers && item && !item.enabled && item.id !== props.run.activeDirectiveId);
 }
 const editorLocked = computed(() => !canEditDirective(props.config.directives.find(item => item.id === editor.id)));
-const canRefresh = computed(() => props.canRefreshAuction && supported.value && !editor.open && !carried.value?.count && !props.run.refreshingAuction && props.run.phase !== 'checking-auction' && (props.run.running || settingsValid.value && timingValid.value));
+const canRefresh = computed(() => props.canRefreshAuction && supported.value && !editor.open && !carried.value?.count && !props.run.refreshingAuction && !props.run.refreshingContainers && props.run.phase !== 'checking-auction' && (props.run.running || settingsValid.value && timingValid.value));
+const containersSupported = computed(() => Boolean(props.state.capabilities?.nearbyContainers || Array.isArray(props.state.nearbyContainers)));
+const nearbyContainers = computed(() => mergeNearbyContainers(props.run.containers ?? [], props.state.nearbyContainers ?? [], { radius: props.config.settings.containerRadius ?? DEFAULT_CONTAINER_RADIUS, includeEnderChests: Boolean(props.config.settings.includeEnderChests) }));
+const checkedContainerCount = computed(() => nearbyContainers.value.filter(entry => entry.enabled).length);
+const canRefreshContainers = computed(() => props.canRefreshAuction && containersSupported.value && !editor.open && !carried.value?.count && !props.run.refreshingContainers && !props.run.refreshingAuction && props.run.phase !== 'checking-containers' && (props.run.running || settingsValid.value && timingValid.value));
 const selectedSlot = computed(() => editor.open ? selected.value?.slot ?? selected.value?.index : -1);
 const target = computed(() => selected.value ? { ...selected.value, count: form.value.stackSize } : null);
 const matchingCount = computed(() => Number.isInteger(target.value?.count) && target.value.count > 0 ? countAuctionStacks(props.state.inventory, target.value) : 0);
@@ -533,7 +691,7 @@ const canSave = computed(() => selected.value && !editorLocked.value && !duplica
 	&& Number.isInteger(editor.slots) && editor.slots >= 1 && editor.slots <= maxEditorSlots.value
 	&& (editor.relistThreshold === null || editor.relistThreshold <= editor.slots));
 const canStart = computed(() => (props.enabled || (props.available && resumable.value)) && !locked.value
-	&& cards.value.some(({ item, matching }) => item.enabled && (matching || item.form.autoCollect))
+	&& cards.value.some(({ item, matching }) => item.enabled && (matching || item.form.autoCollect || (item.form.autoRefill && checkedContainerCount.value > 0)))
 	&& !carried.value?.count && supported.value && timingValid.value && settingsValid.value && allocated.value <= props.config.settings.total);
 const formatter = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 function money(value) { return '$' + formatter.format(value); }
@@ -556,6 +714,53 @@ function directiveIcon(selection, savedIcon) {
 	const matchingStack = props.state.inventory.find(item => props.icons[item.iconKey] && matchesAuctionItem(item, selection));
 	return matchingStack ? props.icons[matchingStack.iconKey] : savedIcon;
 }
+const marketQuote = reactive({ loading: false, refreshing: false, data: null, error: '' });
+let marketQuoteAbort;
+watch([() => editor.open, selected], async ([open, selection]) => {
+	marketQuoteAbort?.abort();
+	marketQuote.data = null;
+	marketQuote.error = '';
+	if (!open || !selection || !props.loadMarketQuote) { marketQuote.loading = false; return; }
+	const controller = new AbortController();
+	marketQuoteAbort = controller;
+	marketQuote.loading = true;
+	try {
+		const quote = await props.loadMarketQuote(selection, controller.signal);
+		if (!controller.signal.aborted) marketQuote.data = quote;
+	} catch (error) {
+		if (!controller.signal.aborted) marketQuote.error = error?.message || 'Market lookup failed';
+	} finally {
+		if (!controller.signal.aborted) marketQuote.loading = false;
+	}
+}, { immediate: true });
+const marketSuggestions = computed(() => {
+	const unit = marketQuote.data?.unitPrice;
+	if (!Number.isFinite(unit) || unit <= 0 || !selected.value) return null;
+	const singlePrice = Math.max(1, Math.round(unit));
+	const maxStack = selected.value.maxStackSize || 64;
+	const stackPrice = maxStack > 1 ? Math.max(1, Math.round(unit * maxStack)) : null;
+	return { singlePrice, maxStack, stackPrice, observations: marketQuote.data.observations || 0 };
+});
+async function refreshEditorMarket() {
+	if (!selected.value || !props.refreshMarketQuote || marketQuote.refreshing || !props.canRefreshMarket) return;
+	marketQuote.refreshing = true;
+	marketQuote.error = '';
+	try {
+		const quote = await props.refreshMarketQuote(selected.value);
+		if (quote) marketQuote.data = quote;
+	} catch (error) {
+		marketQuote.error = error?.message || 'Refresh failed';
+	} finally {
+		marketQuote.refreshing = false;
+	}
+}
+function applyMarketSuggestion(stackSize, amount) {
+	if (editorLocked.value || !selected.value) return;
+	editor.form.stackSize = stackSize;
+	editor.form.basis = 'before';
+	editor.form.price = formatAuctionPrice(amount);
+}
+
 function update(field, value) { editor.form[field] = value; }
 function updateAllocation(slots) {
 	editor.slots = slots;
@@ -759,6 +964,7 @@ function toggle(item, event) {
 .sell-view { container: sell-view / inline-size; width: 100%; }
 .sell-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--panel-gap); max-width: var(--sell-content-width); margin-inline: auto; }
 .sell-panels { container-type: inline-size; display: grid; gap: var(--panel-gap); min-width: 0; }
+.sell-sidebar { container-type: inline-size; display: grid; gap: var(--panel-gap); align-content: start; min-width: 0; }
 @container sell-view (min-width: 900px) {
 	.sell-layout {
 		grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
@@ -769,13 +975,13 @@ function toggle(item, event) {
 	}
 	.auction-panel { grid-area: auction; }
 	.sell-panels { grid-area: panels; }
-	.sell-inventory { grid-area: inventory; align-self: start; }
+	.sell-sidebar { grid-area: inventory; align-self: start; }
 }
 
 /* Top Cards: Activity & Auction Slots */
 .sell-view .auction-panel { container-type: inline-size; display: grid; gap: var(--panel-gap); min-width: 0; padding: 0; border: 0; background: transparent; }
 .auction-body { display: grid; align-items: start; gap: var(--panel-gap); }
-.auction-slots, .auction-activity, .directive-list, .sell-settings {
+.auction-slots, .auction-activity, .directive-list, .sell-containers, .sell-settings {
 	min-width: 0;
 	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
 	border-radius: 4px;
@@ -1378,6 +1584,7 @@ button.auction-counts:hover { background: var(--market-hover); color: var(--text
 .tax-input input { max-width: 88px; }
 
 .sell-summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.sell-left-col { display: grid; gap: 12px; min-width: 0; align-content: start; }
 .target-picker { position: relative; min-width: 0; }
 .target-picker-tooltip {
 	display: none;
@@ -1429,6 +1636,77 @@ dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; }
 .command-preview { min-block-size: 1lh; font-size: 11px; color: var(--muted); }
 .command-preview code { padding: 1px 5px; border-radius: 2px; background: #1e1e1e; color: var(--text); font-family: inherit; }
 
+.market-quote-block {
+	display: grid;
+	gap: 7px;
+	margin-bottom: 2px;
+}
+.market-quote-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.market-quote-title {
+	font-size: 11px;
+	text-transform: uppercase;
+	letter-spacing: .04em;
+	color: var(--muted);
+}
+.market-quote-meta {
+	font-size: 10.5px;
+	color: var(--muted);
+	margin-inline-start: auto;
+}
+.market-refresh-btn {
+	margin-inline-start: auto;
+}
+.market-quote-meta + .market-refresh-btn {
+	margin-inline-start: 0;
+}
+.market-refresh-btn svg {
+	width: 12px;
+	height: 12px;
+}
+.market-refresh-btn.spinning svg {
+	animation: sell-spin 1s linear infinite;
+}
+@keyframes sell-spin {
+	to { transform: rotate(360deg); }
+}
+.market-quote-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.market-chip {
+	flex: 1 1 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 28px;
+	padding: 3px 8px;
+	border: 1px solid color-mix(in srgb, var(--accent-dim) 45%, var(--line));
+	border-radius: 3px;
+	background: #161616;
+	color: var(--text);
+	font-size: 11.5px;
+	cursor: pointer;
+}
+.market-chip:hover:not(:disabled) {
+	background: #201f15;
+	border-color: var(--accent);
+	color: var(--white);
+}
+.market-chip:disabled { opacity: .5; cursor: not-allowed; }
+.market-chip-qty { color: var(--muted); font-size: 11px; }
+.market-chip strong { font-weight: normal; color: var(--price-listed); font-variant-numeric: tabular-nums; }
+.market-quote-note {
+	margin: 0;
+	font-size: 11px;
+	color: var(--muted);
+}
+
 .sell-options { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .sell-section {
 	grid-column: 1 / -1;
@@ -1446,7 +1724,11 @@ dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; }
 .listing-fields label { color: var(--muted); font-size: 11.5px; }
 .listing-fields label[title] { cursor: help; }
 .listing-fields input[type="number"] { width: 88px; font-variant-numeric: tabular-nums; }
-.order-options { align-content: start; }
+.restock-options { align-content: start; gap: 12px; }
+.restock-group {
+	display: grid;
+	gap: 6px;
+}
 .auto-collect {
 	display: flex;
 	align-items: center;
@@ -1466,6 +1748,64 @@ dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; }
 	font-size: 11.5px;
 }
 .warning-note { max-width: 34ch; margin: 0 auto 0 0; color: var(--price-tax); font-size: 11px; text-align: start; }
+
+/* Refill Containers Panel */
+.containers-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--gap-sm);
+}
+.containers-hint { font-size: 11.5px; line-height: 1.35; flex: 1; min-width: 180px; }
+.containers-toolbar-actions { display: inline-flex; align-items: center; gap: 4px; }
+.container-empty-note, .container-error-note { margin: 0; font-size: 12px; }
+.container-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 6px;
+	max-block-size: 240px;
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+	scrollbar-width: thin;
+}
+.container-row {
+	border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+	border-radius: 3px;
+	background: #101010;
+	padding: 6px 8px;
+}
+.container-row.enabled { border-color: color-mix(in srgb, var(--online) 55%, var(--line)); background: #121812; }
+.container-row.unreachable { border-color: color-mix(in srgb, var(--error) 60%, var(--line)); }
+.container-check {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	cursor: pointer;
+}
+.container-check input[type="checkbox"] {
+	margin-top: 2px;
+	flex: none;
+	accent-color: var(--online);
+	cursor: pointer;
+}
+.container-meta { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.container-title-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--white); }
+.container-title-line strong { font-weight: normal; }
+.container-kind {
+	padding: 0 5px;
+	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+	border-radius: 2px;
+	background: #1e1e1e;
+	color: var(--muted);
+	font-size: 10px;
+	text-transform: capitalize;
+}
+.container-coords { font-size: 11px; font-variant-numeric: tabular-nums; margin-left: auto; }
+.container-contents { font-size: 11px; overflow-wrap: anywhere; }
+.container-items-summary { color: var(--text); }
 
 @container (max-width: 560px) {
 	.sell-form { grid-template-columns: minmax(0, 1fr); }

@@ -36,11 +36,22 @@ function base64ToBytes(encoded) {
 	return out;
 }
 
+const ICE_GATHER_TIMEOUT_MS = 4_500;
+const ICE_SRFLX_SETTLE_MS = 500;
+const ICE_SRFLX_MAX_MS = 1_200;
+
 // Both peers send a single SDP, so late STUN candidates cannot be added later.
+// Finish early once public (srflx/relay) candidates have settled instead of
+// waiting several seconds for dead/virtual network interfaces to time out STUN.
 export async function gatherIceAfter(pc, action) {
-	let timer;
+	let hardTimer;
+	let settleTimer;
+	let srflxMaxTimer;
 	let finish;
 	let settled = false;
+	let actionDone = false;
+	let gatheringComplete = false;
+	let hasPublicCandidate = false;
 	const gathered = new Promise(resolve => {
 		finish = () => {
 			if (settled) return;
@@ -48,20 +59,45 @@ export async function gatherIceAfter(pc, action) {
 			resolve();
 		};
 	});
+	function armPublicSettle() {
+		if (settled || !actionDone || !hasPublicCandidate) return;
+		clearTimeout(settleTimer);
+		settleTimer = setTimeout(finish, ICE_SRFLX_SETTLE_MS);
+		if (!srflxMaxTimer) {
+			srflxMaxTimer = setTimeout(finish, ICE_SRFLX_MAX_MS);
+		}
+	}
 	const timeout = new Promise((_, reject) => {
-		timer = setTimeout(() => reject(new Error('ICE gathering timed out.')), 7000);
+		hardTimer = setTimeout(() => reject(new Error('ICE gathering timed out.')), ICE_GATHER_TIMEOUT_MS);
 	});
 	pc.onicegatheringstatechange = () => {
-		if (pc.iceGatheringState === 'complete') finish();
+		if (pc.iceGatheringState === 'complete') {
+			gatheringComplete = true;
+			if (actionDone) finish();
+		}
 	};
 	pc.onicecandidate = event => {
-		if (!event?.candidate) finish();
+		if (!event?.candidate) {
+			gatheringComplete = true;
+			if (actionDone) finish();
+			return;
+		}
+		const cand = typeof event.candidate.candidate === 'string' ? event.candidate.candidate : '';
+		if (/\btyp\s+(?:srflx|relay)\b/i.test(cand)) {
+			hasPublicCandidate = true;
+		}
+		if (hasPublicCandidate && actionDone) armPublicSettle();
 	};
 	try {
 		await Promise.race([action(), timeout]);
-		if (pc.iceGatheringState !== 'complete') await Promise.race([gathered, timeout.catch(() => {})]);
+		actionDone = true;
+		if (gatheringComplete || pc.iceGatheringState === 'complete') return;
+		if (hasPublicCandidate) armPublicSettle();
+		await Promise.race([gathered, timeout.catch(() => {})]);
 	} finally {
-		clearTimeout(timer);
+		clearTimeout(hardTimer);
+		clearTimeout(settleTimer);
+		clearTimeout(srflxMaxTimer);
 		pc.onicegatheringstatechange = null;
 		pc.onicecandidate = null;
 	}

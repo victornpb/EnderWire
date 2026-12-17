@@ -12,26 +12,32 @@ function sessionTag(id) {
 }
 
 export function attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled = () => false, isNetworkAllowed = () => true, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp = request => request.socket.remoteAddress || '', request: dispatch, channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, updateChecker, onConnection = () => {} }) {
-	const sockets = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
+	const sockets = new WebSocketServer({ noServer: true, maxPayload: 131_072, perMessageDeflate: false });
 	const clients = new Set();
 	function syncStreamStatus() {
 		if (!accessLog) return;
 		const streamSessions = new Set();
+		const streamPeers = new Set();
 		const streamIps = new Set();
 		for (const client of clients) {
 			if (client.readyState === WebSocket.OPEN && client.authenticated && client.path === '/api/screenshots') {
 				if (client.sessionId) streamSessions.add(client.sessionId);
+				else if (client.p2pPeerId) streamPeers.add(client.p2pPeerId);
 				else if (client.ip) streamIps.add(client.ip);
 			}
 		}
 		for (const client of clients) {
 			if (client.readyState === WebSocket.OPEN && client.authenticated && client.path === '/api/control' && client.connId) {
-				const watching = client.sessionId ? streamSessions.has(client.sessionId) : streamIps.has(client.ip);
+				const watching = client.sessionId
+					? streamSessions.has(client.sessionId)
+					: client.p2pPeerId
+						? streamPeers.has(client.p2pPeerId)
+						: streamIps.has(client.ip);
 				accessLog.updateActive(client.connId, { watchingStream: watching });
 			}
 		}
 	}
-	function attachClient(ws, { path, request = null, ip = '', userAgent = '', sessionIdValue = '', isP2p = false }) {
+	function attachClient(ws, { path, request = null, ip = '', userAgent = '', sessionIdValue = '', isP2p = false, p2pPeerId = '' }) {
 		clients.add(ws);
 		ws.on('error', () => {});
 		let authenticated = false;
@@ -42,6 +48,7 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 		ws.ip = ip;
 		ws.userAgent = userAgent;
 		ws.isP2p = isP2p;
+		ws.p2pPeerId = p2pPeerId;
 		ws.connId = path === '/api/control' ? randomBytes(6).toString('hex') : '';
 		ws.authenticated = false;
 		ws.closeDetail = '';
@@ -146,6 +153,7 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 						userAgent: ws.userAgent,
 						channel: path === '/api/screenshots' ? 'stream' : 'control',
 						detail,
+						isP2p: ws.isP2p,
 						...(detail === 'Invalid password' && message.type === 'auth' ? { attempt: String(message.password || '') } : {})
 					});
 					send({ type: 'error', error: authResult.error || (st === 429 ? 'Too many authentication attempts' : st === 503 ? BRIDGE_UNAVAILABLE_MESSAGE : 'Password is invalid') });
@@ -154,7 +162,7 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 				}
 				if (path === '/api/screenshots') {
 					if (guest && settings && settings.snapshot().guestStreamEnabled === false) {
-						accessLog?.record({ role: 'guest', event: 'ws-failed', ip: ws.ip, userAgent: ws.userAgent, channel: 'stream', detail: 'Stream disabled for guests', sessionTag: sessionTag(ws.sessionId) });
+						accessLog?.record({ role: 'guest', event: 'ws-failed', ip: ws.ip, userAgent: ws.userAgent, channel: 'stream', detail: 'Stream disabled for guests', sessionTag: sessionTag(ws.sessionId), isP2p: ws.isP2p });
 						send({ type: 'error', error: 'Stream viewing is disabled for guests' });
 						ws.close(4403, 'Stream viewing is disabled for guests');
 						return;
@@ -166,9 +174,9 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 				if (path === '/api/control' && process.env.ENDERWIRE_MINECRAFT_NOTICES === '1') console.log(`ENDERWIRE_BROWSER_CONNECTED:${guest ? 'guest' : 'owner'}`);
 				send({ type: 'ready', role: guest ? 'guest' : 'owner' });
 				if (path === '/api/control') {
-					if (process.env.ENDERWIRE_MINECRAFT_NOTICES !== '1') onConnection(`[EnderWire] ${guest ? 'Guest' : 'Owner'} connected.`);
-					accessLog?.setActive(ws.connId, { role: guest ? 'guest' : 'owner', ip: ws.ip, userAgent: ws.userAgent, connectedAt: Date.now(), watchingStream: false, sessionId: guest ? (ws.sessionId || ws.connId) : '' });
-					accessLog?.record({ role: guest ? 'guest' : 'owner', event: 'connected', ip: ws.ip, userAgent: ws.userAgent, channel: 'control', sessionTag: sessionTag(ws.sessionId) });
+					if (process.env.ENDERWIRE_MINECRAFT_NOTICES !== '1') onConnection(`[EnderWire] ${guest ? 'Guest' : 'Owner'} connected${ws.isP2p ? ' via P2P' : ''}.`);
+					accessLog?.setActive(ws.connId, { role: guest ? 'guest' : 'owner', ip: ws.ip, userAgent: ws.userAgent, connectedAt: Date.now(), watchingStream: false, sessionId: guest ? (ws.sessionId || ws.connId) : '', isP2p: ws.isP2p });
+					accessLog?.record({ role: guest ? 'guest' : 'owner', event: 'connected', ip: ws.ip, userAgent: ws.userAgent, channel: 'control', sessionTag: sessionTag(ws.sessionId), isP2p: ws.isP2p });
 					syncStreamStatus();
 					if (!guest) {
 						unsubscribeAccess = accessLog?.subscribe(value => publish('access', { ...value, yourConnId: ws.connId }));
@@ -211,7 +219,7 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 				catch { send({ type: 'error', error: 'Could not configure preview settings' }); }
 				return;
 			}
-			if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'connect', 'disconnect', 'enable', 'stop', 'suggest', 'sell-start', 'sell-configure', 'sell-resume', 'sell-toggle', 'sell-refresh', 'sell-skip-cooldown', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings', 'save-settings', 'access', 'access-history', 'blocked-ips', 'block-ip', 'unblock-ip', 'touch-layouts', 'save-touch-layout', 'disconnect-guest', 'disconnect-all-guests', 'ip-lookup', 'p2p-status', 'p2p-rotate', 'network-config', 'save-network-config', 'set-owner-password', 'update-status', 'check-updates'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'settings', 'access', 'blocked-ips', 'touch-layouts', 'disconnect-all-guests', 'p2p-status', 'p2p-rotate', 'network-config', 'update-status', 'check-updates'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
+			if (path !== '/api/control' || message.type !== 'request' || typeof message.id !== 'string' || message.id.length > 80 || !['state', 'capabilities', 'action', 'connect', 'disconnect', 'enable', 'stop', 'suggest', 'sell-start', 'sell-configure', 'sell-resume', 'sell-toggle', 'sell-refresh', 'sell-containers', 'sell-refresh-containers', 'sell-skip-cooldown', 'sell-status', 'orders-collect', 'orders-resume', 'orders-status', 'market-start', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings', 'save-settings', 'access', 'access-history', 'blocked-ips', 'block-ip', 'unblock-ip', 'touch-layouts', 'save-touch-layout', 'disconnect-guest', 'disconnect-all-guests', 'ip-lookup', 'p2p-status', 'p2p-rotate', 'network-config', 'save-network-config', 'set-owner-password', 'update-status', 'check-updates'].includes(message.method) || (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'settings', 'access', 'blocked-ips', 'touch-layouts', 'disconnect-all-guests', 'p2p-status', 'p2p-rotate', 'network-config', 'update-status', 'check-updates'].includes(message.method) && (!message.body || Array.isArray(message.body) || typeof message.body !== 'object'))) { ws.close(4400, 'Invalid request'); return; }
 			if (guest && !['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'journal-history', 'settings', 'touch-layouts'].includes(message.method)) { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
 			if (guest && message.method === 'auction-history' && message.body.operation !== 'list') { send({ type: 'response', id: message.id, status: 403, body: { error: 'Guest access is read-only' } }); return; }
 			if (pending >= 32) { send({ type: 'response', id: message.id, status: 429, body: { error: 'Too many pending requests' } }); return; }
@@ -256,7 +264,7 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 			if (authenticated && path === '/api/control') {
 				if (process.env.ENDERWIRE_MINECRAFT_NOTICES !== '1') onConnection(`[EnderWire] ${guest ? 'Guest' : 'Owner'} disconnected.`);
 				accessLog?.setActive(ws.connId, null);
-				accessLog?.record({ role: guest ? 'guest' : 'owner', event: 'disconnected', ip: ws.ip, userAgent: ws.userAgent, channel: 'control', detail: ws.closeDetail || '', sessionTag: sessionTag(ws.sessionId) });
+				accessLog?.record({ role: guest ? 'guest' : 'owner', event: 'disconnected', ip: ws.ip, userAgent: ws.userAgent, channel: 'control', detail: ws.closeDetail || '', sessionTag: sessionTag(ws.sessionId), isP2p: ws.isP2p });
 			} else if (authenticated && path === '/api/screenshots') {
 				syncStreamStatus();
 			}
@@ -301,18 +309,36 @@ export function attachSockets(server, { authenticate, authenticateGuest, isGuest
 		for (const ws of clients) {
 			if (!ws.guest || !ws.authenticated || ws.readyState !== WebSocket.OPEN) continue;
 			const key = ws.sessionId || ws.connId;
-			const existing = bySession.get(key) || { id: ws.sessionId || ws.connId, connectedAt: Date.now(), ip: ws.ip, userAgent: ws.userAgent, watchingStream: false };
+			const existing = bySession.get(key) || { id: ws.sessionId || ws.connId, connectedAt: Date.now(), ip: ws.ip, userAgent: ws.userAgent, watchingStream: false, isP2p: Boolean(ws.isP2p) };
 			if (ws.path === '/api/screenshots') existing.watchingStream = true;
 			bySession.set(key, existing);
 		}
 		return [...bySession.values()];
 	};
 	close.revokeSession = (id, detail = 'Session ended') => {
-		if (!id) return;
-		for (const ws of [...clients]) if (ws.sessionId === id || ws.connId === id) { ws.closeDetail = detail; ws.close(4401, detail); }
+		if (!id) return null;
+		let revoked = null;
+		for (const ws of [...clients]) {
+			if (ws.sessionId === id || ws.connId === id) {
+				if (!revoked || ws.path === '/api/control') {
+					revoked = { ip: ws.ip, userAgent: ws.userAgent, isP2p: Boolean(ws.isP2p) };
+				}
+				ws.closeDetail = detail;
+				ws.close(4401, detail);
+			}
+		}
+		return revoked;
 	};
 	close.revokeAllGuests = (detail = 'Guest session ended') => {
-		for (const ws of [...clients]) if (ws.guest) { ws.closeDetail = detail; ws.close(4401, detail); }
+		let count = 0;
+		for (const ws of [...clients]) {
+			if (ws.guest) {
+				if (ws.path === '/api/control') count++;
+				ws.closeDetail = detail;
+				ws.close(4401, detail);
+			}
+		}
+		return count;
 	};
 	close.revokeIp = (targetIp, detail = 'IP blocked') => {
 		if (!targetIp) return;

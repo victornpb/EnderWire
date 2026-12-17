@@ -45,6 +45,7 @@ function classifyIpScope(rawIp) {
 }
 async function lookupIpInfo(ip) {
 	const cleanIp = parseValidIp(ip) || normalizeIp(ip);
+	if (cleanIp === 'p2p') return { ip: cleanIp, scope: 'p2p', label: 'P2P WebRTC peer (IP hidden by browser)' };
 	const scope = classifyIpScope(cleanIp);
 	if (scope === 'localhost') return { ip: cleanIp, scope, label: 'Localhost (loopback)' };
 	if (scope === 'lan') return { ip: cleanIp, scope, label: 'Private local network (LAN)' };
@@ -456,16 +457,26 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			const id = typeof body?.id === 'string' ? body.id : '';
 			const info = guests.get(id);
 			guests.delete(id);
-			server.closeSockets.revokeSession(id, 'Disconnected by owner');
-			accessLog.record({ role: 'guest', event: 'revoked', ip: info?.ip || '', userAgent: info?.userAgent || '', channel: 'session', detail: 'Disconnected by owner', sessionTag: sessionTag(id) });
+			const revoked = server.closeSockets.revokeSession(id, 'Disconnected by owner');
+			accessLog.record({
+				role: 'guest',
+				event: 'revoked',
+				ip: info?.ip || revoked?.ip || '',
+				userAgent: info?.userAgent || revoked?.userAgent || '',
+				channel: 'session',
+				detail: 'Disconnected by owner',
+				sessionTag: sessionTag(id),
+				isP2p: Boolean(revoked?.isP2p)
+			});
 			return { status: 200, body: { ok: true } };
 		}
 		if (method === 'disconnect-all-guests') {
-			if (guests.size) {
-				guests.clear();
-				accessLog.record({ role: 'guest', event: 'revoked', ip: context.clientIp || '', userAgent: context.userAgent || '', channel: 'session', detail: 'Disconnected all guests' });
+			const hadHttpGuests = guests.size > 0;
+			if (hadHttpGuests) guests.clear();
+			const revokedCount = server.closeSockets.revokeAllGuests('Disconnected by owner');
+			if (hadHttpGuests || revokedCount > 0) {
+				accessLog.record({ role: 'guest', event: 'revoked', ip: context.clientIp || '', userAgent: context.userAgent || '', channel: 'session', detail: 'Disconnected all guests', isP2p: Boolean(context.p2pAdapter) });
 			}
-			server.closeSockets.revokeAllGuests('Disconnected by owner');
 			return { status: 200, body: { ok: true } };
 		}
 		if (method === 'ip-lookup') {
@@ -566,18 +577,20 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			if (sell.active() || orders.active()) return { status: 409, body: { error: 'Stop the current inventory job before searching the market.' } };
 			return { status: 200, body: await market.start(body) };
 		}
-		if (market.active() && ['sell-start', 'sell-resume', 'sell-refresh', 'orders-collect', 'orders-resume'].includes(method)) return { status: 409, body: { error: 'Stop the market search before starting an inventory job.' } };
+		if (market.active() && ['sell-start', 'sell-resume', 'sell-refresh', 'sell-refresh-containers', 'orders-collect', 'orders-resume'].includes(method)) return { status: 409, body: { error: 'Stop the market search before starting an inventory job.' } };
 		if (method === 'orders-status') return { status: 200, body: orders.snapshot() };
 		if (['orders-collect', 'orders-resume'].includes(method)) {
 			if (sell.active()) return { status: 409, body: { error: 'Stop auto sell before starting a separate order collection.' } };
 			return { status: 200, body: await (method === 'orders-collect' ? orders.start(body) : orders.resume(body)) };
 		}
-		if (orders.active() && ['sell-start', 'sell-resume', 'sell-refresh'].includes(method)) return { status: 409, body: { error: 'Stop order collection before starting auto sell.' } };
+		if (orders.active() && ['sell-start', 'sell-resume', 'sell-refresh', 'sell-refresh-containers'].includes(method)) return { status: 409, body: { error: 'Stop order collection before starting auto sell.' } };
 		if (method === 'sell-status') return { status: 200, body: sell.snapshot() };
 		if (method === 'sell-configure') return { status: 200, body: sell.configure(body) };
 		if (method === 'sell-resume') return { status: 200, body: await sell.resume(body) };
 		if (method === 'sell-start') return { status: 200, body: await sell.start(body) };
 		if (method === 'sell-refresh') return { status: 200, body: sell.refreshAuction(body) };
+		if (method === 'sell-containers') return { status: 200, body: sell.setContainers(body) };
+		if (method === 'sell-refresh-containers') return { status: 200, body: sell.refreshContainers(body) };
 		if (method === 'sell-skip-cooldown') return { status: 200, body: sell.skipCooldown(body) };
 		if (method === 'sell-toggle') return { status: 200, body: sell.toggle(body) };
 		if (method === 'suggest') {
@@ -827,6 +840,8 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 				if (url.pathname === '/api/touch-layouts') endpoints['/api/touch-layouts'] = request.method === 'POST' ? ['POST', 'save-touch-layout'] : ['GET', 'touch-layouts'];
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
 				if (url.pathname === '/api/sell/refresh') endpoints['/api/sell/refresh'] = ['POST', 'sell-refresh'];
+				if (url.pathname === '/api/sell/containers') endpoints['/api/sell/containers'] = ['POST', 'sell-containers'];
+				if (url.pathname === '/api/sell/containers/refresh') endpoints['/api/sell/containers/refresh'] = ['POST', 'sell-refresh-containers'];
 				if (url.pathname === '/api/sell/skip-cooldown') endpoints['/api/sell/skip-cooldown'] = ['POST', 'sell-skip-cooldown'];
 				if (url.pathname === '/api/suggest') endpoints['/api/suggest'] = ['POST', 'suggest'];
 				if (url.pathname === '/api/sell/toggle') endpoints['/api/sell/toggle'] = ['POST', 'sell-toggle'];

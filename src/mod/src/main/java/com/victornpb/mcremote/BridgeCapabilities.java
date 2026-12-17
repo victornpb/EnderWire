@@ -16,6 +16,8 @@ final class BridgeCapabilities {
 		data.addProperty("keyboardInput", true);
 		data.addProperty("menuPointer", true);
 		data.addProperty("menuMouseButtons", 3);
+		data.addProperty("nearbyContainers", true);
+		data.addProperty("pathfinding", true);
 		var guards = new JsonArray(); guards.add("equals"); data.add("guards", guards);
 		var inputs = new JsonArray(); for (var input : ContainerInput.values()) inputs.add(input.name()); data.add("containerInputs", inputs);
 		var limits = new JsonObject();

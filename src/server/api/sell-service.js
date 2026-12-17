@@ -2,16 +2,23 @@ import { isDonutSmp } from '../shared/donutsmp.js';
 import { orderMenus, deliveredOrder } from '../shared/orders.js';
 import { defaultSellTiming, restoreSellTiming, sellDelayMs, validateSellTiming } from '../shared/sell-timing.js';
 import { randomUUID } from 'node:crypto';
-import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultAuctionSlots, defaultSellForm, matchesAuctionItem, restoreSellConfig, sameAuctionItem, validateAuctionSlots } from '../shared/auction.js';
+import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultAuctionSlots, defaultContainerSettings, defaultSellForm, matchesAuctionItem, restoreSellConfig, sameAuctionItem, validateAuctionSlots } from '../shared/auction.js';
 import { defaultSellRunLimit } from '../shared/sell-run-limit.js';
+import { containerKey, normalizeTrackedContainer } from '../shared/containers.js';
 import { runAutoSell } from './auto-sell.js';
+import { inspectContainers } from './container-refill.js';
 import { appendSellActivity, auctionSlots, finishSellActivity, inspectAuction, runSellDirectives } from './sell-directives.js';
 import { delay } from '../shared/async.js';
 import { supportsBridge } from '../shared/bridge.js';
 
 export function createSellService({ bridge, channel, preferences, run = runAutoSell, mode = 'sell' }) {
-	let job = { mode, collected: 0, collectionReason: '', id: null, version: 0, running: false, activity: [], refreshingAuction: false, auctionError: '', phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '', target: null, form: { ...defaultSellForm }, price: null, timing: { ...defaultSellTiming }, directives: [], settings: { ...defaultAuctionSlots, runLimit: { ...defaultSellRunLimit } }, countdown: null };
 	const saved = preferences?.read();
+	const containerTracker = new Map();
+	for (const entry of saved?.containers ?? []) {
+		const normalized = normalizeTrackedContainer(entry);
+		if (normalized) containerTracker.set(normalized.key, normalized);
+	}
+	let job = { mode, collected: 0, collectionReason: '', id: null, version: 0, running: false, activity: [], refreshingAuction: false, auctionError: '', refreshingContainers: false, containerError: '', activeContainerKey: null, activeContainerPath: null, containers: [...containerTracker.values()], phase: 'idle', listed: 0, remaining: 0, slot: 0, error: '', target: null, form: { ...defaultSellForm }, price: null, timing: { ...defaultSellTiming }, directives: [], settings: { ...defaultAuctionSlots, runLimit: { ...defaultSellRunLimit } }, countdown: null };
 	const savedDirectiveStatus = saved?.lastJob?.directiveStatus;
 	const totals = new Map(Object.entries(saved?.directiveTotals ?? {}));
 	const counterKeys = ['listed', 'collected', 'slotsCollected', 'soldAmount'];
@@ -43,9 +50,18 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 	const events = new EventTarget();
 	let ledger = saved?.ledger;
 	let activeDirectives;
+	let pendingContainerRefreshKeys = null;
 	function snapshot() { const value = structuredClone(job); if (value.countdown) value.countdown.remainingMs = Math.max(0, value.countdown.endsAt - Date.now()); return value; }
 	function persist(fields = {}) {
-		preferences?.save({ target: job.target, form: job.form, timing: job.timing, directives: job.directives, settings: job.settings, ledger, lastJob: null, ...fields, directiveTotals: Object.fromEntries(totals) });
+		preferences?.save({ target: job.target, form: job.form, timing: job.timing, directives: job.directives, settings: job.settings, ledger, containers: [...containerTracker.values()], lastJob: null, ...fields, directiveTotals: Object.fromEntries(totals) });
+	}
+	function onContainerUpdate(entry) {
+		const normalized = normalizeTrackedContainer(entry);
+		if (!normalized) return;
+		containerTracker.set(normalized.key, normalized);
+		const containers = [...containerTracker.values()];
+		persist();
+		publish({ containers });
 	}
 	function publish(fields) {
 		job = { ...job, ...fields, version: job.version + 1 };
@@ -68,10 +84,13 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 		if (form.autoCollect !== undefined && typeof form.autoCollect !== 'boolean') throw publicError('autoCollect must be a boolean', 400);
 		const collectStackLimit = form.collectStackLimit === undefined ? defaultSellForm.collectStackLimit : form.collectStackLimit;
 		if (collectStackLimit !== null && !collectionSlotOptions.includes(collectStackLimit)) throw publicError('Choose a valid number of collection slots', 400);
+		if (form.autoRefill !== undefined && typeof form.autoRefill !== 'boolean') throw publicError('autoRefill must be a boolean', 400);
+		const refillStackLimit = form.refillStackLimit === undefined ? defaultSellForm.refillStackLimit : form.refillStackLimit;
+		if (refillStackLimit !== null && !collectionSlotOptions.includes(refillStackLimit)) throw publicError('Choose a valid number of refill slots', 400);
 		let price;
 		try { price = calculateAuctionPrice(form.price, form.tax, form.basis).listed; }
 		catch (error) { throw publicError(error.message, 400); }
-		return { price, form: { price: form.price, tax: form.tax, basis: form.basis, stackSize: form.stackSize, autoCollect: form.autoCollect === true, collectStackLimit } };
+		return { price, form: { price: form.price, tax: form.tax, basis: form.basis, stackSize: form.stackSize, autoCollect: form.autoCollect === true, collectStackLimit, autoRefill: form.autoRefill === true, refillStackLimit } };
 	}
 	function connectToGame(initial, activeController) {
 		const session = initial.session;
@@ -94,13 +113,19 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				if (result.status >= 400) throw new Error(result.body.error || 'Minecraft action failed');
 				if (result.body.state && result.body.state.session === state.session && current?.session === state.session) observe(result.body.state);
 				return result.body;
+			},
+			async findPath(params, signal) {
+				signal?.throwIfAborted();
+				const result = await bridge('/path', 'POST', params);
+				if (result.status >= 400) return { reachable: false, reason: result.body?.error || 'Pathfinding failed' };
+				return result.body;
 			}
 		};
 		return { remote, sameSession: () => current?.session === session, close() { upstream.close(); observers.clear(); } };
 	}
 	const service = {
 		snapshot,
-		active() { return starting || job.running || job.refreshingAuction; },
+		active() { return starting || job.running || job.refreshingAuction || job.refreshingContainers; },
 		subscribe(listener) { listeners.add(listener); listener(snapshot()); return () => listeners.delete(listener); },
 		configure(request) {
 			if (mode === 'sell' && request?.disabledDirective) {
@@ -280,8 +305,8 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 					try {
 						const signal = activeController.signal;
 						function onProgress(progress) { if (!signal.aborted) publish(progress); }
-						if (managed) await runSellDirectives({ remote, directives, settings, runLimit: settings.runLimit, timing, signal, ledger, events, recoverCarried, run, onProgress, activity: job.activity, initialListed: resumeFrom?.listed, initialCollected: resumeFrom?.collected, refreshRequested: () => job.refreshingAuction });
-						else await run({ ...form, initialCollected: resumeFrom?.collected || 0, mode, timing, runLimit: defaultSellRunLimit, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target, price: single.price, signal, onProgress });
+						if (managed) await runSellDirectives({ remote, directives, settings, runLimit: settings.runLimit, timing, signal, ledger, events, recoverCarried, run, onProgress, activity: job.activity, initialListed: resumeFrom?.listed, initialCollected: resumeFrom?.collected, refreshRequested: () => job.refreshingAuction, containerTracker, onContainerUpdate, containerRefreshRequested: () => job.refreshingContainers, containerRefreshKeys: () => { const keys = pendingContainerRefreshKeys; pendingContainerRefreshKeys = null; return keys; } });
+						else await run({ ...form, initialCollected: resumeFrom?.collected || 0, mode, timing, runLimit: defaultSellRunLimit, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target, price: single.price, signal, onProgress, containerTracker, containerRadius: job.settings?.containerRadius ?? defaultContainerSettings.containerRadius, includeEnderChests: Boolean(job.settings?.includeEnderChests), containerMovement: { turnSpeed: job.settings?.containerTurnSpeed, moveStyle: job.settings?.containerMoveStyle, naturalness: job.settings?.containerNaturalness, returnToOrigin: job.settings?.containerReturnToOrigin }, onContainerUpdate });
 					} catch (error) {
 						const working = job.activity.find(step => step.status === 'working');
 						const finished = working ? finishSellActivity(job.activity, working.id, 'skipped') : job.activity;
@@ -296,7 +321,7 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 							if (sameSession()) { try { await bridge('/stop', 'POST', {}); } catch { } }
 						}
 					} finally {
-						close(); activeDirectives = null; publish({ running: false, countdown: null, refreshingAuction: false });
+						close(); activeDirectives = null; publish({ running: false, countdown: null, refreshingAuction: false, refreshingContainers: false, activeContainerKey: null, activeContainerPath: null });
 						const lastJob = ['stopped', 'error'].includes(job.phase) ? { id: job.id, version: job.version, session: job.session, phase: job.phase, listed: job.listed, remaining: job.remaining, error: job.error, collected: job.collected, collectionReason: job.collectionReason, directiveStatus: job.directiveStatus, activity: job.activity } : null;
 						try {
 							persist({ lastJob });
@@ -360,6 +385,128 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				} finally {
 					connection?.close();
 					publish({ refreshingAuction: false });
+				}
+			});
+			return snapshot();
+		},
+		setContainers(request) {
+			if (mode !== 'sell') throw publicError('Containers are only available for auto sell', 400);
+			const list = Array.isArray(request?.containers) ? request.containers : request?.key ? [request] : null;
+			if (!list || !list.length || list.length > 256) throw publicError('Provide one or more containers to update', 400);
+			for (const entry of list) {
+				if (!entry || (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') || (entry.label !== undefined && typeof entry.label !== 'string')) throw publicError('Invalid container selection', 400);
+				const key = containerKey(entry);
+				const otherKey = entry.doubleChest && Number.isInteger(entry.otherX) && Number.isInteger(entry.otherY) && Number.isInteger(entry.otherZ)
+					? `${entry.dimension || 'minecraft:overworld'}:${entry.otherX},${entry.otherY},${entry.otherZ}`
+					: '';
+				const existing = containerTracker.get(key) || (otherKey ? containerTracker.get(otherKey) : null);
+				if (otherKey && existing && existing.key === otherKey && otherKey !== key) containerTracker.delete(otherKey);
+				const nextEnabled = entry.enabled !== undefined ? entry.enabled : (existing?.enabled ?? false);
+				const nextLabel = entry.label !== undefined ? entry.label.trim().slice(0, 40) : (existing?.label ?? '');
+				const merged = normalizeTrackedContainer({
+					...existing,
+					...entry,
+					key,
+					enabled: nextEnabled,
+					label: nextLabel,
+					scanned: existing ? existing.scanned : false,
+					checkedAt: existing ? existing.checkedAt : null,
+					unreachable: nextEnabled ? false : (existing?.unreachable ?? false),
+					items: existing ? existing.items : []
+				});
+				if (!merged) throw publicError('Invalid container coordinates', 400);
+				containerTracker.set(merged.key, merged);
+			}
+			const containers = [...containerTracker.values()];
+			persist();
+			publish({ containers });
+			events.dispatchEvent(new Event('change'));
+			return snapshot();
+		},
+		refreshContainers(request) {
+			const keys = Array.isArray(request?.keys) && request.keys.length && request.keys.every(k => typeof k === 'string') ? [...new Set(request.keys)] : null;
+			if (job.running) {
+				if (!activeDirectives || request?.jobId !== job.id) throw publicError('The active sell job changed');
+				if (!job.refreshingContainers && job.phase !== 'checking-containers') {
+					pendingContainerRefreshKeys = keys;
+					publish({ refreshingContainers: true, containerError: '' });
+					events.dispatchEvent(new Event('change'));
+				}
+				return snapshot();
+			}
+			if (request?.jobId !== undefined || starting) throw publicError('The active sell job changed');
+			if (job.refreshingContainers || job.refreshingAuction) return snapshot();
+			let validated; let timing;
+			try {
+				validated = validateAuctionSlots(request?.settings ?? job.settings);
+				timing = validateSellTiming(request?.timing ?? job.timing);
+			} catch (error) { throw publicError(error.message, 400); }
+			const radius = validated.containerRadius;
+			const includeEnderChests = validated.includeEnderChests;
+			const movement = {
+				turnSpeed: validated.containerTurnSpeed,
+				moveStyle: validated.containerMoveStyle,
+				naturalness: validated.containerNaturalness,
+				returnToOrigin: validated.containerReturnToOrigin
+			};
+			controller = new AbortController();
+			const activeController = controller;
+			const { signal } = activeController;
+			const activity = appendSellActivity(job.activity, 'inspect-containers');
+			const scanId = activity.at(-1).id;
+			publish({ refreshingContainers: true, containerError: '', activity });
+			finished = Promise.resolve().then(async () => {
+				let connection;
+				try {
+					const initial = await bridge('/state', 'GET');
+					signal.throwIfAborted();
+					if (initial.status >= 400) throw new Error(initial.body.error || 'Could not read Minecraft state');
+					if (!isDonutSmp(initial.body) || !initial.body.enabled || initial.body.session !== request.session) throw new Error('Connect to DonutSMP and enable controls before checking containers');
+					if (!supportsBridge(initial.body, ['container-input', 'input', 'key-press', 'close-screen'])) throw new Error('Bridge API v1 with input controls is required to check containers');
+					connection = connectToGame(initial.body, activeController);
+					for (const entry of containerTracker.values()) {
+						if (keys ? keys.includes(entry.key) : entry.enabled) entry.unreachable = false;
+					}
+					const waitForContainer = async (predicate, timeoutMs = timing.responseTimeoutMs, timeoutMessage = 'Container action timed out') => {
+						const waitEnd = Date.now() + timeoutMs;
+						while (true) {
+							const next = await connection.remote.state(signal);
+							const res = predicate(next);
+							if (res) return { state: next, result: res };
+							if (Date.now() >= waitEnd) throw new Error(timeoutMessage);
+							await delay(Math.min(60, waitEnd - Date.now()), signal);
+						}
+					};
+					const dispatchContainer = async (action, fields = {}, kind) => {
+						const delayMs = sellDelayMs(timing, kind || 'action');
+						if (delayMs) await delay(delayMs, signal);
+						const fresh = await connection.remote.state(signal);
+						const payload = typeof fields === 'function' ? fields(fresh) : fields;
+						return connection.remote.action(fresh, action, payload, signal);
+					};
+					const result = await inspectContainers({
+						remote: connection.remote, tracker: containerTracker, timing, radius, includeEnderChests, movement, keys, signal,
+						read: () => connection.remote.state(signal),
+						dispatch: dispatchContainer,
+						waitFor: waitForContainer,
+						paceInspect: () => delay(sellDelayMs(timing, 'chestInspect'), signal),
+						onContainerUpdate,
+						onProgress({ stepProgress, activeContainerKey, activeContainerPath }) {
+							const updatedActivity = stepProgress ? job.activity.map(entry => entry.id === scanId ? { ...entry, progress: stepProgress } : entry) : job.activity;
+							publish({ activity: updatedActivity, activeContainerKey: activeContainerKey ?? null, activeContainerPath: activeContainerPath ?? null });
+						}
+					});
+					signal.throwIfAborted();
+					if (!result.checked && !result.unreachable) throw new Error(keys ? 'Selected container is no longer within range' : 'Check at least one nearby container before rechecking');
+					publish({ containers: [...containerTracker.values()], activity: finishSellActivity(job.activity, scanId, 'completed') });
+				} catch (error) {
+					publish({
+						activity: finishSellActivity(job.activity, scanId, 'skipped'),
+						...(error.name !== 'AbortError' && { containerError: error.message })
+					});
+				} finally {
+					connection?.close();
+					publish({ refreshingContainers: false, activeContainerKey: null, activeContainerPath: null });
 				}
 			});
 			return snapshot();

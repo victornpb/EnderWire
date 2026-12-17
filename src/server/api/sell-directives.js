@@ -1,8 +1,10 @@
 import { auctionChat, countAuctionStacks, defaultRelistThreshold, formatAuctionPrice, parsePrice, resolveCollectStackLimit, sameAuctionItem } from '../shared/auction.js';
+import { countContainerMatchingItems, mergeNearbyContainers } from '../shared/containers.js';
 import { expectValue } from '../shared/bridge.js';
 import { delay } from '../shared/async.js';
 import { auctionPage } from '../shared/market.js';
 import { sellDelayMs } from '../shared/sell-timing.js';
+import { inspectContainers } from './container-refill.js';
 
 export async function inspectAuction({ remote, timing, signal, paceContainer, paceNavigation, paceClose, paceCommand }) {
 	const emptySlot = item => item.itemId === 'minecraft:gray_stained_glass_pane' && item.name === 'List' && item.tooltip.includes('Click to sell an item');
@@ -146,13 +148,13 @@ export function finishSellActivity(activity, id, status) {
 			const { progress, ...record } = entry;
 			return { ...record, status };
 		}
-		if (!['collect', 'listing-batch'].includes(entry.kind) || !entry.progress) return { ...entry, status };
+		if (!['collect', 'refill-container', 'inspect-containers', 'listing-batch'].includes(entry.kind) || !entry.progress) return { ...entry, status };
 		const { phase, slot, assembly, ...progress } = entry.progress;
 		return { ...entry, status, progress };
 	});
 }
 
-export async function runSellDirectives({ remote, directives, settings, timing, runLimit = { mode: 'until-empty', value: 60 }, signal, ledger, events, onProgress, run, recoverCarried, activity = [], initialListed = 0, initialCollected = 0, refreshRequested = () => false }) {
+export async function runSellDirectives({ remote, directives, settings, timing, runLimit = { mode: 'until-empty', value: 60 }, signal, ledger, events, onProgress, run, recoverCarried, activity = [], initialListed = 0, initialCollected = 0, refreshRequested = () => false, containerTracker = null, onContainerUpdate = () => {}, containerRefreshRequested = () => false, containerRefreshKeys = () => null }) {
 	const deadline = runLimit.mode === 'time' ? Date.now() + runLimit.value * 60 * 1000 : Infinity;
 	let listedThisRun = initialListed;
 	let collectedThisRun = initialCollected;
@@ -195,8 +197,19 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 		selecting: 'listing-batch', listing: 'listing-batch', awaiting: 'listing-batch'
 	};
 	let scanned = false;
+	let containersScanned = false;
 	let auctionEmpty = null;
 	const refilling = new Set();
+	function canRefillDirective(item, state) {
+		if (!item.form.autoRefill || !containerTracker) return false;
+		const now = Date.now();
+		const nearby = mergeNearbyContainers(containerTracker, state.nearbyContainers, { radius: settings.containerRadius, includeEnderChests: settings.includeEnderChests });
+		return nearby.some(c => c.enabled && !c.unreachable && (!c.scanned || countContainerMatchingItems(c, item.target) > 0 || (c.checkedAt && now - c.checkedAt >= 10000)));
+	}
+	function hasEnabledContainers(state) {
+		if (!containerTracker) return false;
+		return mergeNearbyContainers(containerTracker, state.nearbyContainers, { radius: settings.containerRadius, includeEnderChests: settings.includeEnderChests }).some(c => c.enabled);
+	}
 	function freeSlots() { return Math.max(0, Math.min(settings.total - ledger.listings.length, auctionEmpty ?? Infinity)); }
 	function occupied(directive) { return ledger.listings.filter(item => sameAuctionItem(item, directive.target)).length; }
 	function unfilledAllocation(item) { return Math.max(0, item.slots - occupied(item)); }
@@ -226,7 +239,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			const queued = planned.find(entry => entry.kind === kind);
 			if (queued) return { ...queued, status };
 			const target = kind === 'listing-batch' && item ? { name: item.target.name, count: item.target.count, price: item.price }
-				: kind === 'collect' ? { name: item.target.name } : {};
+				: (kind === 'collect' || kind === 'refill-container') && item ? { name: item.target.name } : {};
 			activity = appendSellActivity(activity, kind, { directiveId, status, ...target });
 			return activity.findLast(entry => entry.kind === kind && entry.status === status && entry.directiveId === directiveId);
 		}
@@ -316,11 +329,70 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			const version = changed;
 			const state = await remote.state(signal);
 			purchases(state);
+			const manualContainerRefresh = containerRefreshRequested();
+			const requestedKeys = manualContainerRefresh ? containerRefreshKeys() : null;
+			const containerMovement = {
+				turnSpeed: settings.containerTurnSpeed,
+				moveStyle: settings.containerMoveStyle,
+				naturalness: settings.containerNaturalness,
+				returnToOrigin: settings.containerReturnToOrigin
+			};
+			const startContainerScan = Boolean(settings.recheckContainersOnStart && !containersScanned && containerTracker && directives.some(item => item.enabled && item.form.autoRefill) && hasEnabledContainers(state));
+			if (!recoverCarried && containerTracker && (manualContainerRefresh || startContainerScan)) {
+				for (const entry of containerTracker.values()) {
+					if (requestedKeys ? requestedKeys.includes(entry.key) : entry.enabled) entry.unreachable = false;
+				}
+				advanceStep(directives.find(item => item.enabled && item.phase !== 'complete') ?? directives[0], 'inspect-containers');
+				progress('checking-containers');
+				const waitForContainer = async (predicate, timeoutMs = timing.responseTimeoutMs, timeoutMessage = 'Container action timed out') => {
+					const waitEnd = Date.now() + timeoutMs;
+					while (true) {
+						const next = await remote.state(signal);
+						const res = predicate(next);
+						if (res) return { state: next, result: res };
+						if (Date.now() >= waitEnd) throw new Error(timeoutMessage);
+						await delay(Math.min(60, waitEnd - Date.now()), signal);
+					}
+				};
+				const dispatchContainer = async (action, fields = {}, kind) => {
+					const delayMs = sellDelayMs(timing, kind || 'action');
+					if (delayMs) await delay(delayMs, signal);
+					const fresh = await remote.state(signal);
+					const payload = typeof fields === 'function' ? fields(fresh) : fields;
+					return remote.action(fresh, action, payload, signal);
+				};
+				await inspectContainers({
+					remote, tracker: containerTracker, timing, radius: settings.containerRadius, includeEnderChests: settings.includeEnderChests, movement: containerMovement, keys: requestedKeys, signal,
+					read: () => remote.state(signal),
+					dispatch: dispatchContainer,
+					waitFor: waitForContainer,
+					paceInspect: () => delay(sellDelayMs(timing, 'chestInspect'), signal),
+					onContainerUpdate,
+					onProgress({ phase: cPhase, stepProgress, activeContainerKey, activeContainerPath }) {
+						if (step?.kind === 'inspect-containers' && stepProgress) {
+							step = { ...step, progress: stepProgress };
+							activity = activity.map(entry => entry.id === step.id ? step : entry);
+						}
+						progress(cPhase, { activeContainerKey: activeContainerKey ?? null, activeContainerPath: activeContainerPath ?? null });
+					}
+				});
+				containersScanned = true;
+				// Re-open any directives that had completed due to empty containers if matching stock was found.
+				for (const item of directives) {
+					if (item.enabled && item.phase === 'complete' && item.form.autoRefill && canRefillDirective(item, await remote.state(signal))) {
+						item.phase = 'ready';
+						item.reason = '';
+					}
+				}
+				finishStep();
+				progress('checking-containers', { refreshingContainers: false, activeContainerKey: null, activeContainerPath: null });
+				continue;
+			}
 			for (const item of directives) {
 				const inventory = settings.hotbarMode === 'swap' ? state.inventory : state.inventory.filter(slot => slot.index >= 9 || sameAuctionItem(slot, item.target) && slot.count === item.target.count);
 				item.remaining = countAuctionStacks(inventory, item.target);
 				if (recoverCarried && sameAuctionItem(state.screen.carried, item.target)) item.remaining++;
-				if (item.enabled && item.phase !== 'complete' && !item.remaining && !item.form.autoCollect) item.phase = 'complete';
+				if (item.enabled && item.phase !== 'complete' && !item.remaining && !item.form.autoCollect && !canRefillDirective(item, state)) item.phase = 'complete';
 			}
 			const pending = directives.filter(item => item.enabled && item.phase !== 'complete');
 			const manualRefresh = refreshRequested();
@@ -339,7 +411,7 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			};
 			const canBorrow = item => !unfilledAllocation(item) && spareSlots >= relistThreshold(item);
 			const next = (recoverCarried && pending.find(item => sameAuctionItem(state.screen.carried, item.target)))
-				|| pending.find(item => !item.remaining && item.form.autoCollect)
+				|| pending.find(item => !item.remaining && (canRefillDirective(item, state) || item.form.autoCollect))
 				|| (room && (pending.find(ownsRoom) || pending.find(canBorrow)));
 			const relist = refreshAfterPurchase && pending.find(item => item.remaining && purchasesSinceScan >= relistThreshold(item)
 				&& (item.slots - ledger.listings.filter(listing => !listing.sold && sameAuctionItem(listing, item.target)).length >= relistThreshold(item)
@@ -425,9 +497,12 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 			const initialListed = next.listed;
 			const result = await run({
 				remote, target: next.target, price: next.price, signal, timing, listingLimit: batchLimit, runLimit,
-				autoCollect: next.form.autoCollect, collectStackLimit: resolveCollectStackLimit(next.form.collectStackLimit, next.slots), hotbarMode: settings.hotbarMode,
+				autoCollect: next.form.autoCollect, collectStackLimit: resolveCollectStackLimit(next.form.collectStackLimit, next.slots),
+				autoRefill: next.form.autoRefill, refillStackLimit: resolveCollectStackLimit(next.form.refillStackLimit, next.slots),
+				containerTracker, containerRadius: settings.containerRadius, includeEnderChests: settings.includeEnderChests, containerMovement, onContainerUpdate,
+				hotbarMode: settings.hotbarMode,
 				recoverCarried, initialListed, initialCollected: next.collected, initialSlotsCollected: next.slotsCollected,
-				canList: () => next.enabled && canRefill && freeSlots() > 0 && !refreshRequested() && !mismatchRefresh && !payoutRefresh && !(recoverCarried && settings.inspectOnStart) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),
+				canList: () => next.enabled && canRefill && freeSlots() > 0 && !refreshRequested() && !containerRefreshRequested() && !mismatchRefresh && !payoutRefresh && !(recoverCarried && settings.inspectOnStart) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),
 				onListed(state, chatId) {
 					const { itemId, name, count, tooltip, iconKey } = next.target;
 					const buyerPrice = Math.min(1_000_000_000_000, Math.round(next.price * (1 + next.form.tax / 100)));
@@ -436,14 +511,14 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 					purchases(state);
 				},
 				onProgress({ phase, listed, collected, slotsCollected, remaining, completionReason, collectionReason, stepProgress, slot, ...fields }) {
-					advanceStep(next, phase.startsWith('orders-') ? 'collect' : listingSteps[phase]);
+					advanceStep(next, phase.startsWith('orders-') ? 'collect' : phase.startsWith('container-') ? 'refill-container' : listingSteps[phase]);
 					if (step?.kind === 'listing-batch') {
 						step = { ...step, progress: { current: listed - initialListed, total: batchLimit, phase, slot } };
 						activity = activity.map(entry => entry.id === step.id ? step : entry);
 					} else if (step?.kind === 'stage-hotbar') {
 						step = { ...step, progress: { phase, slot, assembly: stepProgress ?? step.progress?.assembly } };
 						activity = activity.map(entry => entry.id === step.id ? step : entry);
-					} else if (step?.kind === 'collect' && stepProgress) {
+					} else if ((step?.kind === 'collect' || step?.kind === 'refill-container') && stepProgress) {
 						step = { ...step, progress: stepProgress };
 						activity = activity.map(entry => entry.id === step.id ? step : entry);
 					}

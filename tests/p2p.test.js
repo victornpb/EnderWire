@@ -180,6 +180,7 @@ test('P2P WebRTC remote access is off by default and works end-to-end when enabl
 
 	// Connect an owner client purely over WebRTC P2P (no HTTP!)
 	const p2pUpdates = [];
+	let latestAccess = null;
 	const remote = createRemote({
 		password: 'owner-secret',
 		p2p: {
@@ -193,7 +194,8 @@ test('P2P WebRTC remote access is off by default and works end-to-end when enabl
 	});
 	t.after(() => remote.close());
 	const initialState = await remote.connect({
-		onP2p: value => p2pUpdates.push(value)
+		onP2p: value => p2pUpdates.push(value),
+		onAccess: value => { latestAccess = value; }
 	});
 	assert.equal(initialState.connected, true);
 
@@ -245,6 +247,31 @@ test('P2P WebRTC remote access is off by default and works end-to-end when enabl
 	assert.equal('p2pRoomCode' in guestSettings, false);
 	await assert.rejects(() => guestRemote.saveSettings({ p2pEnabled: false }), /read-only/i);
 
+	// Active connections and connection history record P2P transport and stream state
+	for (let i = 0; i < 40 && !(latestAccess?.active?.some(item => item.role === 'guest' && item.isP2p)); i++) {
+		await new Promise(r => setTimeout(r, 25));
+	}
+	const activeOwner = latestAccess.active.find(item => item.role === 'owner' && item.isP2p);
+	const activeGuest = latestAccess.active.find(item => item.role === 'guest' && item.isP2p);
+	assert.ok(activeOwner, 'Expected active P2P owner connection');
+	assert.equal(activeOwner.watchingStream, true);
+	assert.ok(activeGuest, 'Expected active P2P guest connection');
+	assert.equal(activeGuest.watchingStream, false);
+	assert.ok(latestAccess.entries.some(item => item.event === 'connected' && item.role === 'owner' && item.isP2p === true));
+	assert.ok(latestAccess.entries.some(item => item.event === 'connected' && item.role === 'guest' && item.isP2p === true));
+
+	// Disconnecting a P2P guest logs revoked event with P2P metadata
+	await remote.disconnectGuest(activeGuest.sessionId);
+	for (let i = 0; i < 40 && latestAccess.active.some(item => item.id === activeGuest.id); i++) {
+		await new Promise(r => setTimeout(r, 25));
+	}
+	assert.ok(latestAccess.entries.some(item => item.event === 'revoked' && item.role === 'guest' && item.isP2p === true && item.ip && item.ip !== 'unknown'));
+
+	// IP lookup handles synthetic 'p2p' peer address cleanly
+	const p2pLookup = await remote.ipLookup('p2p');
+	assert.equal(p2pLookup.scope, 'p2p');
+	assert.ok(p2pLookup.label);
+
 	// Invalid password over P2P is rejected cleanly
 	const badRemote = createRemote({
 		password: 'wrong-password',
@@ -259,6 +286,10 @@ test('P2P WebRTC remote access is off by default and works end-to-end when enabl
 	});
 	t.after(() => badRemote.close());
 	await assert.rejects(() => badRemote.connect(), /invalid/i);
+	for (let i = 0; i < 40 && !latestAccess.entries.some(item => item.event === 'ws-failed' && item.isP2p === true); i++) {
+		await new Promise(r => setTimeout(r, 25));
+	}
+	assert.ok(latestAccess.entries.some(item => item.event === 'ws-failed' && item.isP2p === true));
 
 	// Rotate room code via HTTP API
 	const rotateRes = await fetch(base + '/api/p2p/rotate', { method: 'POST', headers: ownerHeaders });

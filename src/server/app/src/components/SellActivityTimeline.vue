@@ -8,6 +8,7 @@
 					<circle cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="62 38" stroke-linecap="round" />
 				</svg>
 				<span v-if="event.kind === 'inspect'">Check Your Items for auction slots</span>
+				<span v-else-if="event.kind === 'inspect-containers'">Check nearby containers</span>
 				<span v-else-if="event.kind === 'inventory-open'">Open inventory</span>
 				<span v-else-if="event.kind === 'inventory-close'">Close inventory</span>
 				<span v-else-if="event.kind === 'stage-hotbar'">Prepare hotbar</span>
@@ -19,6 +20,11 @@
 					<template v-else-if="event.name">Collect {{ event.name }}</template>
 					<template v-else>Collect delivered orders</template>
 				</span>
+				<span v-else-if="event.kind === 'refill-container'">
+					<template v-if="event.progress?.count">Refill {{ event.progress.count }} {{ event.name }} from containers</template>
+					<template v-else-if="event.name">Refill {{ event.name }} from containers</template>
+					<template v-else>Refill from nearby containers</template>
+				</span>
 				<span v-else-if="event.kind === 'wait-slot'">Wait for auction slots</span>
 				<span v-else-if="event.kind === 'relist-delay'">Wait for relist cooldown</span>
 				<template v-else-if="event.kind === 'purchase'">
@@ -28,7 +34,7 @@
 				<span v-else-if="event.kind === 'run-complete'">Auto sell completed</span>
 				<span v-else-if="event.kind === 'run-stopped'">Auto sell stopped</span>
 				<span v-else-if="event.kind === 'run-error'">Auto sell stopped with an error</span>
-				<small v-if="event.progress?.total && (event.kind === 'collect' || event.status === 'working' && event.kind !== 'listing-batch')" class="step-status">{{ event.progress.current }}/{{ event.progress.total }}</small>
+				<small v-if="event.progress?.total && (event.kind === 'collect' || event.kind === 'refill-container' || event.kind === 'inspect-containers' || event.status === 'working' && event.kind !== 'listing-batch')" class="step-status">{{ event.progress.current }}/{{ event.progress.total }}</small>
 				<small v-if="event.status === 'working' && event.kind === 'listing-batch'" class="step-status">
 					<template v-if="event.progress?.phase === 'selecting'">Select hotbar slot {{ event.progress.slot + 1 }}</template>
 					<template v-else-if="event.progress?.phase === 'listing'">Listing for ${{ formatAuctionPrice(event.price) }}</template>
@@ -46,6 +52,18 @@
 					<template v-else-if="event.progress?.phase === 'orders-taking'">Taking stack</template>
 					<template v-else-if="event.progress?.phase === 'orders-storing'">Storing stack</template>
 					<template v-else>Collecting</template>
+				</small>
+				<small v-else-if="event.status === 'working' && event.kind === 'refill-container'" class="step-status">
+					<template v-if="event.progress?.phase === 'container-walking'">Walking to {{ event.progress.containerName || 'container' }}</template>
+					<template v-else-if="event.progress?.phase === 'container-opening'">Opening {{ event.progress.containerName || 'container' }}</template>
+					<template v-else-if="event.progress?.phase === 'container-taking'">Taking stack</template>
+					<template v-else-if="event.progress?.phase === 'container-storing'">Storing stack</template>
+					<template v-else>Refilling</template>
+				</small>
+				<small v-else-if="event.status === 'working' && event.kind === 'inspect-containers'" class="step-status">
+					<template v-if="event.progress?.phase === 'container-walking'">Walking to {{ event.progress.name || 'container' }}</template>
+					<template v-else-if="event.progress?.phase === 'container-opening'">Opening {{ event.progress.name || 'container' }}</template>
+					<template v-else>Checking containers</template>
 				</small>
 				<small v-else-if="event.status === 'working' && !event.progress" class="step-status">In progress</small>
 				<small v-else-if="event.status === 'queued'" class="step-status">Upcoming</small>
@@ -176,9 +194,9 @@ onUnmounted(() => resize.disconnect());
 .step-spinner { fill: none; stroke: currentColor; stroke-width: var(--slot-edge); animation: activity-spin .8s linear infinite; }
 .spinner-track { opacity: .25; }
 .activity-timeline :is(.purchase, .run-complete) { --step-color: var(--online); }
-.activity-timeline .inspect { --step-color: var(--price-tax); }
+.activity-timeline .inspect, .activity-timeline .inspect-containers { --step-color: var(--price-tax); }
 .activity-timeline .listing-batch { --step-color: var(--price-listed); }
-.activity-timeline .collect { --step-color: var(--auction-collection-color); }
+.activity-timeline .collect, .activity-timeline .refill-container { --step-color: var(--auction-collection-color); }
 .activity-timeline :is(.wait-slot, .relist-delay) { --step-color: var(--accent); }
 .activity-timeline .run-error { --step-color: var(--error); }
 .activity-timeline :is(.queued, .skipped) { color: color-mix(in srgb, var(--step-color) 30%, var(--muted)); }

@@ -622,3 +622,90 @@ test('multiple directive cards save, toggle, edit and delete independently', asy
 	await expect(diamond).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Edit Deepslate' })).toBeVisible();
 });
+
+test('sell directive modal groups refill toggles and applies/refreshes market price suggestions', async ({ page, request }) => {
+	const now = Date.now();
+	await request.post('/__fixture', {
+		data: {
+			full: false,
+			marketRows: [
+				{ id: 'd1', scanId: 's1', observedAt: now, page: 1, slot: 0, itemId: 'minecraft:diamond', name: 'Diamond', quantity: 10, price: 15000, priceCents: 1500000, unitPrice: 1500, details: [], tooltip: ['Diamond', '$15k'], variant: 'diamond', iconUrl: '' },
+				{ id: 'd2', scanId: 's1', observedAt: now, page: 1, slot: 1, itemId: 'minecraft:diamond', name: 'Diamond', quantity: 64, price: 96000, priceCents: 9600000, unitPrice: 1500, details: [], tooltip: ['Diamond', '$96k'], variant: 'diamond', iconUrl: '' }
+			]
+		}
+	});
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await page.getByRole('button', { name: 'Add item to sell' }).click();
+	const editor = page.getByRole('dialog', { name: 'Add sell directive' });
+	await expect(editor).toBeVisible();
+	await editor.getByRole('group', { name: 'Sell hotbar', exact: true }).getByRole('button', { name: 'Slot 54: Diamond, 16' }).click();
+
+	const restock = editor.locator('.restock-options');
+	await expect(restock.getByLabel('Collect delivered orders when sellable inventory runs out')).toBeVisible();
+	await expect(restock.getByLabel('Collect items from chests nearby')).toBeVisible();
+
+	const marketCard = editor.getByLabel('Market price suggestion');
+	await expect(marketCard).toContainText('1x');
+	await expect(marketCard).toContainText('$1.5K');
+	await expect(marketCard).toContainText('64x');
+	await expect(marketCard).toContainText('$96K');
+	await page.screenshot({ path: '.local/sell-modal-redesign.png' });
+
+	await marketCard.getByRole('button', { name: /64x/ }).click();
+	await expect(editor.getByLabel('Stack', { exact: true })).toHaveValue('64');
+	await expect(editor.getByLabel('Price $', { exact: true })).toHaveValue('96k');
+
+	await marketCard.getByRole('button', { name: /1x/ }).click();
+	await expect(editor.getByLabel('Stack', { exact: true })).toHaveValue('1');
+	await expect(editor.getByLabel('Price $', { exact: true })).toHaveValue('1.5k');
+
+	await marketCard.getByRole('button', { name: 'Refresh', exact: true }).click();
+	await expect(marketCard.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled({ timeout: 8000 });
+	const { calls } = await (await request.get('/__fixture')).json();
+	expect(calls.some(call => call.action === 'command' && call.text === 'ah Diamond')).toBe(true);
+});
+
+test('nearby storage remembers zoom and toggles, defaults match view off and 5x zoom, and resets with Fit', async ({ page, request }) => {
+	const { state } = await (await request.get('/__fixture')).json();
+	state.capabilities.nearbyContainers = true;
+	state.nearbyContainers = [
+		{ key: 'chest-1', kind: 'chest', name: 'Chest', x: 130, y: 64, z: -32, aimX: 130.5, aimY: 64.5, aimZ: -31.5, distance: 2.0, enabled: false, scanned: false, items: [] },
+		{ key: 'barrel-1', kind: 'barrel', name: 'Barrel', x: 125, y: 64, z: -30, aimX: 125.5, aimY: 64.5, aimZ: -29.5, distance: 3.9, enabled: false, scanned: false, items: [] }
+	];
+	await request.post('/__fixture', { data: { state } });
+	await page.setViewportSize({ width: 1280, height: 900 });
+
+	const storage = page.locator('.sell-containers');
+	await expect(storage.locator('summary')).toContainText('0 / 2');
+	await storage.locator('summary').click();
+	await expect(storage.getByRole('button', { name: 'Enable all', exact: true })).toBeVisible();
+	await expect(storage.getByRole('button', { name: 'Disable all', exact: true })).toBeVisible();
+	await expect(storage.getByRole('button', { name: 'Check all containers', exact: true })).toBeVisible();
+
+	const matchBtn = storage.getByRole('button', { name: 'Match view', exact: true });
+	const centerBtn = storage.getByRole('button', { name: 'Center player', exact: true });
+	await expect(matchBtn).toHaveAttribute('aria-pressed', 'false');
+	await expect(centerBtn).toHaveAttribute('aria-pressed', 'false');
+
+	await storage.getByRole('button', { name: 'Enable all', exact: true }).click();
+	await expect(storage.locator('summary')).toContainText('2 / 2');
+	await page.screenshot({ path: '.local/nearby-storage-controls.png' });
+
+	await matchBtn.click();
+	await centerBtn.click();
+	await storage.getByRole('button', { name: '+', exact: true }).click();
+	await expect(matchBtn).toHaveAttribute('aria-pressed', 'true');
+	await expect(centerBtn).toHaveAttribute('aria-pressed', 'true');
+
+	const savedBeforeReload = await page.evaluate(() => JSON.parse(localStorage.getItem('enderwire:sell-containers-view') || 'null'));
+	expect(savedBeforeReload).toMatchObject({ followView: true, lockPlayer: true });
+	expect(savedBeforeReload.zoom).toBeCloseTo(2.49 * 1.2, 2);
+
+	await page.reload();
+	await expect(matchBtn).toHaveAttribute('aria-pressed', 'true');
+	await expect(centerBtn).toHaveAttribute('aria-pressed', 'true');
+
+	await storage.getByRole('button', { name: 'Fit', exact: true }).click();
+	const savedAfterFit = await page.evaluate(() => JSON.parse(localStorage.getItem('enderwire:sell-containers-view') || 'null'));
+	expect(savedAfterFit.zoom).toBe(1);
+});

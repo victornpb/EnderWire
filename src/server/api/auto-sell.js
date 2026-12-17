@@ -1,5 +1,6 @@
 import { orderMenus } from '../shared/orders.js';
 import { collectOrders } from './order-collect.js';
+import { refillFromContainers } from './container-refill.js';
 import { planStackAssembly } from './stack-plan.js';
 import { defaultSellTiming, sellDelayMs, validateSellTiming } from '../shared/sell-timing.js';
 import { delay } from '../shared/async.js';
@@ -7,7 +8,7 @@ import { matchesAuctionStack, matchesAuctionItem, sameAuctionItem, isAuctionValu
 import { supportsBridge, expectValue } from '../shared/bridge.js';
 import { auctionPage } from '../shared/market.js';
 
-export async function runAutoSell({ remote, target, price, signal, onProgress = () => {}, onState = () => {}, random = Math.random, sleep = delay, initialListed = 0, initialCollected = 0, initialSlotsCollected = 0, recoverCarried = false, autoCollect = false, collectStackLimit = 0, hotbarMode = 'swap', mode = 'sell', timing = defaultSellTiming, listingLimit = Infinity, runLimit = { mode: 'until-empty', value: 60 }, canList = () => true, onListed = () => {} }) {
+export async function runAutoSell({ remote, target, price, signal, onProgress = () => {}, onState = () => {}, random = Math.random, sleep = delay, initialListed = 0, initialCollected = 0, initialSlotsCollected = 0, recoverCarried = false, autoCollect = false, collectStackLimit = 0, autoRefill = false, refillStackLimit = 0, containerTracker = null, containerRadius = 16, includeEnderChests = false, containerMovement = null, onContainerUpdate = () => {}, hotbarMode = 'swap', mode = 'sell', timing = defaultSellTiming, listingLimit = Infinity, runLimit = { mode: 'until-empty', value: 60 }, canList = () => true, onListed = () => {} }) {
 	if (!target || !Number.isInteger(target.count) || target.count < 1 || typeof target.itemId !== 'string' || typeof target.name !== 'string') throw new Error('Select a stack before starting');
 	if (!Number.isSafeInteger(price) || price < 1 || price > 1_000_000_000_000) throw new Error('Invalid listing price');
 	timing = validateSellTiming(timing);
@@ -36,7 +37,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 	function limitError() { const error = new Error('Auto-sell run limit reached'); error.name = 'AutoSellLimitReached'; return error; }
 	const wake = new Set();
 	let currentSlot = 0;
-	function progress(next, slot = currentSlot, countdown = null, stepProgress) { phase = next; currentSlot = slot; onProgress({ phase, slot, listed, remaining, credits: credits.length, countdown, collected, slotsCollected, collectionReason, completionReason, stepProgress }); }
+	function progress(next, slot = currentSlot, countdown = null, stepProgress, extra = {}) { phase = next; currentSlot = slot; onProgress({ phase, slot, listed, remaining, credits: credits.length, countdown, collected, slotsCollected, collectionReason, completionReason, stepProgress, ...extra }); }
 	function canUseHotbarSlot(item) { return hotbarMode === 'swap' || !item.count || matchesAuctionStack(item, target); }
 	function saleInventory(state) { return state.inventory.filter(item => item.index >= 9 || canUseHotbarSlot(item)); }
 	function countRemaining(state) { return countAuctionStacks(saleInventory(state), target); }
@@ -218,9 +219,35 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 		collectionReason = result.reason;
 		return result;
 	}
+	async function refillContainers() {
+		const result = await refillFromContainers({
+			target, remote, tracker: containerTracker, timing, radius: containerRadius, includeEnderChests, movement: containerMovement, signal,
+			read, dispatch, waitFor, sleep, random,
+			paceAction: () => waitDelay('action', duration('action')),
+			paceInspect: () => waitDelay('chestInspect', duration('chestInspect')),
+			slotLimit: mode === 'sell' ? refillStackLimit : 0,
+			onContainerUpdate,
+			onProgress(value) {
+				collected = value.refilled + collectedBefore;
+				slotsCollected = slotsCollectedBefore + value.slotsRefilled;
+				progress(value.phase, currentSlot, null, value.stepProgress, {
+					activeContainerKey: value.activeContainerKey ?? null,
+					activeContainerPath: value.activeContainerPath ?? null
+				});
+			}
+		});
+		collectionReason = result.reason === 'empty' ? 'container-empty' : result.reason;
+		return result;
+	}
 	let collectedBefore = initialCollected;
 	let slotsCollectedBefore = initialSlotsCollected;
 	async function refill() {
+		if (autoRefill && containerTracker) {
+			collectedBefore = collected;
+			slotsCollectedBefore = slotsCollected;
+			await refillContainers();
+			if (countRemaining(await read()) > 0) return true;
+		}
 		if (!autoCollect) return false;
 		collectedBefore = collected;
 		slotsCollectedBefore = slotsCollected;
@@ -250,7 +277,7 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 			if (limitReached()) return limitedResult();
 			state = await read();
 			remaining = countRemaining(state);
-			if (!hotbarCapacity(state) && (remaining || autoCollect)) {
+			if (!hotbarCapacity(state) && (remaining || autoCollect || autoRefill)) {
 				completionReason = 'hotbar-full';
 				progress('complete');
 				return { listed, collected };

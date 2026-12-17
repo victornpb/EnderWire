@@ -66,23 +66,26 @@
 				<div class="cp-segmented" role="group" aria-label="Filter active connections">
 					<button type="button" class="cp-seg-btn" :class="{ active: activeFilter === 'all' }" :aria-pressed="activeFilter === 'all'" @click="activeFilter = 'all'">All ({{ activeAll.length }})</button>
 					<button type="button" class="cp-seg-btn" :class="{ active: activeFilter === 'guests' }" :aria-pressed="activeFilter === 'guests'" @click="activeFilter = 'guests'">Guests ({{ activeGuests.length }})</button>
+					<button type="button" class="cp-seg-btn" :class="{ active: activeFilter === 'p2p' }" :aria-pressed="activeFilter === 'p2p'" @click="activeFilter = 'p2p'">P2P ({{ activeP2p.length }})</button>
 				</div>
 				<button v-if="activeGuests.length > 1" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-all-guests')">Disconnect all guests</button>
 			</div>
 		</div>
 		<div class="cp-card-body">
-			<p v-if="!filteredActive.length" class="guest-empty">{{ activeFilter === 'guests' ? 'No guests currently connected.' : 'No active connections.' }}</p>
-			<ul v-else class="guest-active-list" :aria-label="activeFilter === 'guests' ? 'Connected guests' : 'Active connections'">
+			<p v-if="!filteredActive.length" class="guest-empty">{{ activeFilter === 'guests' ? 'No guests currently connected.' : activeFilter === 'p2p' ? 'No P2P peers currently connected.' : 'No active connections.' }}</p>
+			<ul v-else class="guest-active-list" :aria-label="activeFilter === 'guests' ? 'Connected guests' : activeFilter === 'p2p' ? 'Active P2P connections' : 'Active connections'">
 				<li v-for="conn in filteredActive" :key="conn.id" class="guest-active-row">
 					<div class="guest-active-top">
 						<div class="guest-active-primary">
 							<span class="guest-live-dot" aria-hidden="true"></span>
-							<button type="button" class="history-ip-btn" :class="{ active: ipPopover.open && ipPopover.ip === conn.ip }" :title="'Inspect ' + conn.ip" @click.stop="openIpPopover($event, conn.ip)">{{ conn.ip }}</button>
+							<button v-if="isInspectableIp(conn.ip)" type="button" class="history-ip-btn" :class="{ active: ipPopover.open && ipPopover.ip === conn.ip }" :title="'Inspect ' + conn.ip" @click.stop="openIpPopover($event, conn.ip)">{{ conn.ip }}</button>
+							<span v-else class="history-ip-static">{{ formatDisplayIp(conn.ip) }}</span>
+							<span v-if="conn.isP2p" class="conn-p2p-pill">P2P</span>
 							<span v-if="isKnownIp(conn.ip)" class="ip-known-pill">Known</span>
 						</div>
 						<div class="guest-row-actions">
 							<span v-if="yourConnId && conn.id === yourConnId" class="history-self-tag">You</span>
-							<button v-if="canBlockIp(conn.ip) && !isBlocked(conn.ip)" type="button" class="inv-btn inv-btn-sm" :aria-label="'Block IP ' + conn.ip" @click="$emit('block-ip', conn.ip, { reason: 'Blocked from active connections' })">Block IP</button>
+							<button v-if="(!yourConnId || conn.id !== yourConnId) && canBlockIp(conn.ip) && !isBlocked(conn.ip)" type="button" class="inv-btn inv-btn-sm" :aria-label="'Block IP ' + conn.ip" @click="$emit('block-ip', conn.ip, { reason: 'Blocked from active connections' })">Block IP</button>
 							<button v-if="conn.role === 'guest'" type="button" class="inv-btn inv-btn-sm inv-btn-danger" @click="$emit('disconnect-guest', conn.sessionId)">Disconnect</button>
 						</div>
 					</div>
@@ -111,7 +114,7 @@
 			<div class="history-toolbar">
 				<div class="history-search-wrap">
 					<UiIcon name="search" class="history-search-icon" />
-					<input v-model="historySearch" class="history-search-input" type="search" aria-label="Search connection history" placeholder="Search IP, device, event..." autocomplete="off" spellcheck="false">
+					<input v-model="historySearch" class="history-search-input" type="search" aria-label="Search connection history" placeholder="Search IP, P2P, device, event..." autocomplete="off" spellcheck="false">
 					<button v-if="historySearch" type="button" class="history-search-clear" aria-label="Clear search" title="Clear search" @click="historySearch = ''"><UiIcon name="close" /></button>
 				</div>
 				<button type="button" class="history-filter-trigger" :class="{ active: activeFilterToggleCount > 0 }" popovertarget="history-filter-menu" aria-label="Filter connection history" title="Filter connection history">
@@ -150,6 +153,23 @@
 							<span>Failed &amp; blocked</span>
 							<span class="cp-switch-wrap">
 								<input id="hf-ev-failed" v-model="historyFilters.failed" class="cp-toggle-input" type="checkbox">
+								<span class="cp-switch" aria-hidden="true"></span>
+							</span>
+						</label>
+					</div>
+					<div class="history-filter-section">
+						<div class="history-filter-heading">Connection</div>
+						<label class="history-filter-row" for="hf-conn-direct">
+							<span>Direct HTTP</span>
+							<span class="cp-switch-wrap">
+								<input id="hf-conn-direct" v-model="historyFilters.direct" class="cp-toggle-input" type="checkbox">
+								<span class="cp-switch" aria-hidden="true"></span>
+							</span>
+						</label>
+						<label class="history-filter-row" for="hf-conn-p2p">
+							<span>P2P</span>
+							<span class="cp-switch-wrap">
+								<input id="hf-conn-p2p" v-model="historyFilters.p2p" class="cp-toggle-input" type="checkbox">
 								<span class="cp-switch" aria-hidden="true"></span>
 							</span>
 						</label>
@@ -211,11 +231,13 @@
 					<div class="history-row-head">
 						<div class="history-row-left">
 							<time class="history-time">{{ formatTime(entry.time) }}</time>
-							<button type="button" class="history-ip-btn" :class="{ active: (ipPopover.open && ipPopover.ip === entry.ip) || isFilteringIp(entry.ip) }" :title="'Inspect ' + entry.ip" @click.stop="openIpPopover($event, entry.ip)">{{ entry.ip }}</button>
+							<button v-if="isInspectableIp(entry.ip)" type="button" class="history-ip-btn" :class="{ active: (ipPopover.open && ipPopover.ip === entry.ip) || isFilteringIp(entry.ip) }" :title="'Inspect ' + entry.ip" @click.stop="openIpPopover($event, entry.ip)">{{ entry.ip }}</button>
+							<span v-else class="history-ip-static">{{ formatDisplayIp(entry.ip) }}</span>
+							<span v-if="entry.isP2p" class="conn-p2p-pill">P2P</span>
 							<span v-if="isKnownIp(entry.ip)" class="ip-known-pill">Known</span>
 						</div>
 						<div class="history-row-right">
-							<span v-if="yourIp && entry.ip === yourIp" class="history-self-tag">You</span>
+							<span v-if="isInspectableIp(entry.ip) && yourIp && entry.ip === yourIp" class="history-self-tag">You</span>
 							<button v-else-if="canBlockIp(entry.ip) && isBlocked(entry.ip)" type="button" class="history-action-btn is-unblock" :aria-label="'Unblock IP ' + entry.ip" @click="$emit('unblock-ip', entry.ip)">Unblock</button>
 							<button v-else-if="canBlockIp(entry.ip)" type="button" class="history-action-btn is-block" :aria-label="'Block IP ' + entry.ip" @click="$emit('block-ip', entry.ip, { reason: 'Blocked from connection history' })">Block</button>
 						</div>
@@ -391,6 +413,8 @@ const defaultHistoryFilters = {
 	guest: true,
 	success: true,
 	failed: true,
+	direct: true,
+	p2p: true,
 	localhost: true,
 	lan: true,
 	external: true,
@@ -466,9 +490,25 @@ const activeCooldowns = computed(() => props.ipGuard?.cooldowns || []);
 const blockedSet = computed(() => new Set(blockedIps.value.map(item => item.ip)));
 const activeAll = computed(() => props.access.active || []);
 const activeGuests = computed(() => activeAll.value.filter(item => item.role === 'guest'));
-const filteredActive = computed(() => activeFilter.value === 'guests' ? activeGuests.value : activeAll.value);
+const activeP2p = computed(() => activeAll.value.filter(item => item.isP2p));
+const filteredActive = computed(() => {
+	if (activeFilter.value === 'guests') return activeGuests.value;
+	if (activeFilter.value === 'p2p') return activeP2p.value;
+	return activeAll.value;
+});
+function isInspectableIp(rawIp) {
+	const ip = String(rawIp || '').trim().toLowerCase();
+	return Boolean(ip && ip !== 'unknown' && ip !== 'p2p');
+}
+function formatDisplayIp(rawIp) {
+	const ip = String(rawIp || '').trim();
+	if (!ip || ip === 'unknown') return 'unknown';
+	if (ip.toLowerCase() === 'p2p') return 'P2P peer';
+	return ip;
+}
 function classifyIp(rawIp) {
 	let ip = String(rawIp || '').trim().toLowerCase();
+	if (ip === 'p2p') return 'p2p';
 	if (!ip || ip === 'unknown') return 'external';
 	if (ip.startsWith('::ffff:')) ip = ip.slice(7);
 	if (ip === '::1' || ip === 'localhost' || /^127\./.test(ip)) return 'localhost';
@@ -479,10 +519,10 @@ function classifyIp(rawIp) {
 const knownIps = computed(() => props.settings.knownIps || []);
 const knownSet = computed(() => new Set(knownIps.value));
 function isKnownIp(ip) {
-	return Boolean(ip && knownSet.value.has(ip));
+	return Boolean(isInspectableIp(ip) && knownSet.value.has(ip));
 }
 function toggleKnownIp(ip) {
-	if (!ip || ip === 'unknown' || props.saving) return;
+	if (!isInspectableIp(ip) || props.saving) return;
 	const next = isKnownIp(ip)
 		? knownIps.value.filter(item => item !== ip)
 		: [...knownIps.value, ip];
@@ -519,16 +559,17 @@ const filteredEntries = computed(() => {
 		const roleOk = item.role === 'guest' ? historyFilters.guest : historyFilters.owner;
 		const isFailed = failedEvents.has(item.event);
 		const eventOk = isFailed ? historyFilters.failed : historyFilters.success;
+		const connOk = item.isP2p ? historyFilters.p2p : historyFilters.direct;
 		const net = classifyIp(item.ip);
-		const netOk = Boolean(historyFilters[net]);
+		const netOk = net === 'p2p' ? true : Boolean(historyFilters[net]);
 		const knownOk = !historyFilters.hideKnown || !isKnownIp(item.ip);
 		const exactEventOk = !historyFilters.event || item.event === historyFilters.event;
-		return roleOk && eventOk && netOk && knownOk && exactEventOk;
+		return roleOk && eventOk && connOk && netOk && knownOk && exactEventOk;
 	});
 	const query = historySearch.value.trim().toLowerCase();
 	if (query) {
 		items = items.filter(item => {
-			const hay = [item.ip, isKnownIp(item.ip) ? 'known' : '', item.role, eventLabel(item.event), formatAgent(item.userAgent), item.userAgent, item.detail]
+			const hay = [item.ip, item.isP2p ? 'p2p' : 'direct http', isKnownIp(item.ip) ? 'known' : '', item.role, eventLabel(item.event), formatAgent(item.userAgent), item.userAgent, item.detail]
 				.filter(Boolean)
 				.join(' ')
 				.toLowerCase();
@@ -559,6 +600,7 @@ onUnmounted(() => {
 function scopeLabel(scope) {
 	if (scope === 'localhost') return 'Localhost';
 	if (scope === 'lan') return 'LAN';
+	if (scope === 'p2p') return 'P2P';
 	return 'External';
 }
 function formatLookupLocation(data) {
@@ -584,7 +626,7 @@ function positionIpPopover(el) {
 	ipPopover.y = below + 160 > window.innerHeight ? Math.max(8, rect.top - 155) : below;
 }
 async function openIpPopover(event, ip) {
-	if (!ip || ip === 'unknown') return;
+	if (!isInspectableIp(ip)) return;
 	if (ipPopover.open && ipPopover.ip === ip) {
 		ipPopover.open = false;
 		return;
@@ -616,7 +658,7 @@ function isBlocked(ip) {
 	return Boolean(ip && blockedSet.value.has(ip));
 }
 function canBlockIp(ip) {
-	return Boolean(ip && ip !== 'unknown' && ip !== props.yourIp);
+	return Boolean(isInspectableIp(ip) && ip !== props.yourIp);
 }
 
 function savePassword() {
@@ -1305,6 +1347,21 @@ function formatTime(value) {
 	background: color-mix(in srgb, var(--online) 12%, #141414);
 	border: 1px solid color-mix(in srgb, var(--online) 35%, transparent);
 	color: var(--online);
+}
+.conn-p2p-pill {
+	padding: 0 5px;
+	border-radius: 2px;
+	font-size: 9.5px;
+	text-transform: uppercase;
+	letter-spacing: .04em;
+	background: color-mix(in srgb, #6fb6ff 14%, #141414);
+	border: 1px solid color-mix(in srgb, #6fb6ff 40%, transparent);
+	color: #8cc8ff;
+}
+.history-ip-static {
+	font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 11.5px;
+	color: var(--muted);
 }
 .ip-lookup-head strong {
 	font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);

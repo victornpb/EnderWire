@@ -13,6 +13,7 @@ final class BuildWalk {
 	private BlockPos goal;
 	private BlockPos destination;
 	private BlockPos climbWaypoint;
+	private BlockPos climbExit;
 	private BlockPos descent;
 	private int descentTicks;
 	private record Edge(BlockPos from, BlockPos to) {}
@@ -86,7 +87,18 @@ final class BuildWalk {
 			destination = null;
 			descent = null;
 			climbWaypoint = null;
+			climbExit = null;
 			travelTicks = 0;
+		}
+		if (climbExit != null) {
+			var offset = Vec3.atBottomCenterOf(climbExit).subtract(player.position());
+			if (!clear(client, climbExit) || !clear(client, climbExit.above())
+				|| !client.level.getBlockState(climbExit.below()).isCollisionShapeFullBlock(client.level, climbExit.below())
+				|| player.onGround() && start.equals(climbExit) && offset.horizontalDistanceSqr() < .09) {
+				climbExit = null;
+			} else {
+				return steerTo(client, target, run, climbExit);
+			}
 		}
 		if (climbWaypoint != null) {
 			if (player.getY() >= climbWaypoint.getY() || !climbable(client, start) && !climbable(client, start.below())) {
@@ -227,6 +239,10 @@ final class BuildWalk {
 		while (!previous.get(best).equals(start)) best = previous.get(best);
 		if (climbable(client, start) && best.getX() == start.getX() && best.getZ() == start.getZ()
 			&& best.getY() > start.getY()) climbWaypoint = best;
+		if ((climbable(client, start) || climbable(client, start.below())) && !climbable(client, best)
+			&& best.getY() >= start.getY() && best.getY() <= start.getY() + 1
+			&& best.atY(start.getY()).distSqr(start) == 1
+			&& client.level.getBlockState(best.below()).isCollisionShapeFullBlock(client.level, best.below())) climbExit = best;
 		if (best.getY() < start.getY() && (best.getX() != start.getX() || best.getZ() != start.getZ())) {
 			descent = best;
 			descentTicks = 0;
@@ -265,7 +281,7 @@ final class BuildWalk {
 		// movement directions independently of the camera.
 		var focus = Vec3.atCenterOf(target);
 		boolean alongRun = run != null && best.getY() == start.getY() && best.distSqr(start) == 1;
-		if (!alongRun && focus.subtract(player.position()).horizontalDistanceSqr() > 1.4) aim(client, focus);
+		if (climbExit == null && !alongRun && focus.subtract(player.position()).horizontalDistanceSqr() > 1.4) aim(client, focus);
 		double angleToStep = Math.atan2(delta.z, delta.x) - Math.PI / 2 - Math.toRadians(player.getYRot());
 		double forward = Math.cos(angleToStep);
 		double right = Math.sin(angleToStep);
@@ -321,6 +337,7 @@ final class BuildWalk {
 	}
 
 	boolean climbing(Minecraft client) {
+		if (climbExit != null) return true;
 		var feet = client.player.blockPosition();
 		return moving && destination != null && destination.getY() > feet.getY()
 			&& (climbable(client, feet) || climbable(client, feet.below()));
@@ -374,6 +391,7 @@ final class BuildWalk {
 	void hold(Minecraft client, boolean sneak) {
 		if (client.options == null) return;
 		moving = false;
+		climbExit = null;
 		movementEdge = null;
 		climbWaypoint = null;
 		descent = null;

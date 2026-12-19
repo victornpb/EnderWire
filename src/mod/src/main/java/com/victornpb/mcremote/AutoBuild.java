@@ -1005,9 +1005,9 @@ final class AutoBuild {
 		failures.merge(target, 1, Integer::sum);
 		if (!layer.isEmpty()) {
 			// Retry an interrupted run from a new angle before leaving the row.
-			boolean retry = lastCompleted != null && target.distSqr(lastCompleted) == 1
-				&& plan.get(lastCompleted).is(plan.get(target).getBlock()) && failures.get(target) <= 4
-				&& client.level.getBlockState(target).canBeReplaced();
+			boolean retry = lastCompleted != null && failures.get(target) <= 4
+				&& sameRow(lastCompleted, target, BuildPlacement.material(plan.get(lastCompleted)))
+				&& rowNeedsWork(client, target);
 			if (!retry) layer.addLast(layer.removeFirst());
 			if (!retry && lastCompleted != null) {
 				preferReadyNeighbor(client, lastCompleted, BuildPlacement.material(plan.get(lastCompleted)), target);
@@ -1020,10 +1020,31 @@ final class AutoBuild {
 
 	private void preferReadyNeighbor(Minecraft client, BlockPos from, Item item, BlockPos skip) {
 		var next = layer.peek();
+		if (next == null) return;
+		// Finish a hole bounded by completed row blocks before changing items.
+		BlockPos gap = null;
+		double gapDistance = 49;
+		for (var candidate : layer) {
+			double distance = client.player.blockPosition().distSqr(candidate);
+			if (candidate.equals(skip) || distance > gapDistance || failures.getOrDefault(candidate, 0) > 4
+				|| BuildPlacement.material(plan.get(candidate)) != item || !rowNeedsWork(client, candidate)) continue;
+			for (var direction : new Direction[]{Direction.EAST, Direction.SOUTH}) {
+				if (!completedRowBlock(client, candidate.relative(direction), item)
+					|| !completedRowBlock(client, candidate.relative(direction.getOpposite()), item)) continue;
+				gap = candidate;
+				gapDistance = distance;
+				break;
+			}
+		}
+		if (gap != null) {
+			layer.remove(gap);
+			layer.addFirst(gap);
+			return;
+		}
 		if (next != null && rowDirection != null && skip == null && sweepEnd == null) {
 			var straight = from.relative(rowDirection);
 			if (layer.contains(straight) && BuildPlacement.material(plan.get(straight)) == item
-				&& failures.getOrDefault(straight, 0) <= 4 && client.level.getBlockState(straight).canBeReplaced()) {
+				&& failures.getOrDefault(straight, 0) <= 4 && rowNeedsWork(client, straight)) {
 				layer.remove(straight);
 				layer.addFirst(straight);
 				return;
@@ -1036,7 +1057,7 @@ final class AutoBuild {
 			int length = 0;
 			for (var pos = from.relative(direction); layer.contains(pos) && !pos.equals(skip)
 				&& BuildPlacement.material(plan.get(pos)) == item
-				&& failures.getOrDefault(pos, 0) <= 4 && client.level.getBlockState(pos).canBeReplaced(); pos = pos.relative(direction)) {
+				&& failures.getOrDefault(pos, 0) <= 4 && rowNeedsWork(client, pos); pos = pos.relative(direction)) {
 				length++;
 			}
 			if (length > longest) {
@@ -1058,7 +1079,7 @@ final class AutoBuild {
 		double bestCost = Math.min(10, Math.sqrt(feet.distSqr(next)) + 6);
 		for (var candidate : layer) {
 			if (candidate.equals(skip) || candidate.distSqr(feet) > 100 || failures.getOrDefault(candidate, 0) != 0
-				|| !client.level.getBlockState(candidate).canBeReplaced()) continue;
+				|| !rowNeedsWork(client, candidate)) continue;
 			var desired = plan.get(candidate);
 			if (BuildPlacement.material(desired) != item) continue;
 			double cost = Math.sqrt(feet.distSqr(candidate));
@@ -1081,6 +1102,31 @@ final class AutoBuild {
 		if (best != null) {
 			layer.remove(best);
 			layer.addFirst(best);
+		}
+	}
+
+	private boolean rowNeedsWork(Minecraft client, BlockPos pos) {
+		var desired = plan.get(pos);
+		var actual = client.level.getBlockState(pos);
+		return !BuildPlacement.matches(actual, desired) && (actual.canBeReplaced()
+			|| actual.is(desired.getBlock()) && desired.hasProperty(BlockStateProperties.OPEN)
+				&& BuildPlacement.placeable(actual, desired));
+	}
+
+	private boolean completedRowBlock(Minecraft client, BlockPos pos, Item item) {
+		var desired = plan.get(pos);
+		return desired != null && BuildPlacement.material(desired) == item
+			&& BuildPlacement.matches(client.level.getBlockState(pos), desired);
+	}
+
+	private boolean sameRow(BlockPos from, BlockPos target, Item item) {
+		if (from.getY() != target.getY() || from.distSqr(target) > 49 || from.equals(target)
+			|| from.getX() != target.getX() && from.getZ() != target.getZ()) return false;
+		var direction = Direction.getNearest(target.subtract(from), null);
+		for (var pos = from.relative(direction); ; pos = pos.relative(direction)) {
+			var state = plan.get(pos);
+			if (state == null || BuildPlacement.material(state) != item) return false;
+			if (pos.equals(target)) return true;
 		}
 	}
 

@@ -359,6 +359,30 @@
 								<span>Return to starting spot after refilling</span>
 								<input class="sell-toggle" type="checkbox" :checked="Boolean(config.settings.containerReturnToOrigin)" :disabled="locked || editor.open" @change="updateSettings('containerReturnToOrigin', $event.target.checked)">
 							</label>
+							<label class="setting-row">
+								<div>
+									<span>Unpack shulker boxes inside chests</span>
+									<p class="setting-note muted">Take matching shulker boxes from chests and place them on the ground to collect items.</p>
+								</div>
+								<input class="sell-toggle" type="checkbox" :checked="Boolean(config.settings.useShulkersInChests)" :disabled="locked || editor.open" @change="updateSettings('useShulkersInChests', $event.target.checked)">
+							</label>
+							<div v-if="config.settings.useShulkersInChests" class="setting-row">
+								<div>
+									<label for="sell-shulker-unpack-mode">Shulker unpack order</label>
+									<p class="setting-note muted">Deferred takes loose items from chests first; Eager unpacks shulkers as soon as it finds them.</p>
+								</div>
+								<select id="sell-shulker-unpack-mode" :value="config.settings.shulkerUnpackMode ?? 'deferred'" :disabled="locked || editor.open" @change="updateSettings('shulkerUnpackMode', $event.target.value)">
+									<option value="deferred">Deferred (loose items first)</option>
+									<option value="eager">Eager (unpack right away)</option>
+								</select>
+							</div>
+							<label v-if="config.settings.useShulkersInChests" class="setting-row">
+								<div>
+									<span>Put shulker boxes back in chest</span>
+									<p class="setting-note muted">Break the placed shulker box after collecting and return it to its source chest.</p>
+								</div>
+								<input class="sell-toggle" type="checkbox" :checked="config.settings.returnShulkersToChest !== false" :disabled="locked || editor.open" @change="updateSettings('returnShulkersToChest', $event.target.checked)">
+							</label>
 							<div class="setting-row hotbar-setting">
 								<label for="sell-hotbar-mode">Hotbar</label>
 								<select id="sell-hotbar-mode" :value="config.settings.hotbarMode" :disabled="locked" @change="updateSettings('hotbarMode', $event.target.value)">

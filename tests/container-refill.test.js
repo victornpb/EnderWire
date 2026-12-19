@@ -567,3 +567,106 @@ test('single-container on-demand check inspects only the requested container and
 	assert.equal(shulker.scanned, true);
 	assert.equal(shulker.items[0].name, 'Totem of Undying');
 });
+
+test('nested shulker box detection matches target items in shulker tooltips and validates settings', async () => {
+	const { countContainerMatchingItems, isShulkerBoxItem, shulkerContainsTarget } = await import('../src/server/shared/containers.js');
+	const { defaultAuctionSlots, validateAuctionSlots } = await import('../src/server/shared/auction.js');
+
+	const shulkerWithCane = {
+		itemId: 'minecraft:lime_shulker_box',
+		name: 'Lime Shulker Box',
+		count: 1,
+		tooltip: ['Lime Shulker Box', 'Sugar Cane x64', 'Sugar Cane x64', 'and 25 more...']
+	};
+	const shulkerWithOther = {
+		itemId: 'minecraft:shulker_box',
+		name: 'Shulker Box',
+		count: 1,
+		tooltip: ['Shulker Box', 'Cobblestone x64']
+	};
+	const caneTarget = { itemId: 'minecraft:sugar_cane', name: 'Sugar Cane', count: 64, tooltip: ['Sugar Cane'] };
+
+	assert.equal(isShulkerBoxItem(shulkerWithCane), true);
+	assert.equal(shulkerContainsTarget(shulkerWithCane, caneTarget), true);
+	assert.equal(shulkerContainsTarget(shulkerWithOther, caneTarget), false);
+
+	const chest = { items: [shulkerWithCane, shulkerWithOther] };
+	assert.equal(countContainerMatchingItems(chest, caneTarget, { includeNestedShulkers: false }), 0);
+	assert.equal(countContainerMatchingItems(chest, caneTarget, { includeNestedShulkers: true }), 128);
+
+	const shulkerWithHiddenTotems = {
+		itemId: 'minecraft:shulker_box',
+		name: 'Shulker Box',
+		count: 1,
+		tooltip: ['Shulker Box', '~$ 401K', 'Contains 27 stack(s)', 'Left Shift: view contents'],
+		contents: [{ itemId: 'minecraft:totem_of_undying', name: 'Totem of Undying', count: 27, maxStackSize: 1, iconKey: 'totem' }]
+	};
+	const totemTarget = { itemId: 'minecraft:totem_of_undying', name: 'Totem of Undying', count: 1, tooltip: ['Totem of Undying'] };
+	assert.equal(shulkerContainsTarget(shulkerWithHiddenTotems, totemTarget), true);
+
+	const validated = validateAuctionSlots({ ...defaultAuctionSlots, useShulkersInChests: true, shulkerUnpackMode: 'eager', returnShulkersToChest: false });
+	assert.equal(validated.useShulkersInChests, true);
+	assert.equal(validated.shulkerUnpackMode, 'eager');
+	assert.equal(validated.returnShulkersToChest, false);
+});
+
+test('shifted container constellation matching recovers checked state, labels, and cached contents across random (X, Z) offsets', async () => {
+	const { findShiftedContainerMatches, mergeNearbyContainers } = await import('../src/server/shared/containers.js');
+
+	const baseRoom = [
+		{ x: 100, y: -53, z: 200, kind: 'chest', doubleChest: true, otherX: 100, otherY: -53, otherZ: 201, enabled: true, label: 'Cane 1', scanned: true, items: [{ itemId: 'minecraft:sugar_cane', name: 'Sugar Cane', count: 3456 }] },
+		{ x: 101, y: -53, z: 200, kind: 'chest', doubleChest: true, otherX: 101, otherY: -53, otherZ: 201, enabled: true, label: 'Cane 2', scanned: true, items: [{ itemId: 'minecraft:sugar_cane', name: 'Sugar Cane', count: 1728 }] },
+		{ x: 102, y: -53, z: 200, kind: 'chest', doubleChest: true, otherX: 102, otherY: -53, otherZ: 201, enabled: false, label: '', scanned: false, items: [] },
+		{ x: 100, y: -52, z: 200, kind: 'chest', doubleChest: true, otherX: 100, otherY: -52, otherZ: 201, enabled: true, label: 'Top 1', scanned: true, items: [] }
+	].map(c => ({
+		...c,
+		dimension: 'minecraft:overworld',
+		key: `minecraft:overworld:${c.x},${c.y},${c.z}`,
+		blockId: 'minecraft:chest',
+		name: 'Double Chest'
+	}));
+
+	// Simulate DonutSMP shifting every chunk by a large random (dx, dz) offset on reconnect.
+	const dx = 187792;
+	const dz = -94217;
+	const shiftedNearby = baseRoom.map(c => ({
+		dimension: c.dimension,
+		key: `minecraft:overworld:${c.x + dx},${c.y},${c.z + dz}`,
+		kind: c.kind,
+		blockId: c.blockId,
+		name: c.name,
+		doubleChest: c.doubleChest,
+		x: c.x + dx,
+		y: c.y,
+		z: c.z + dz,
+		otherX: c.otherX + dx,
+		otherY: c.otherY,
+		otherZ: c.otherZ + dz
+	}));
+
+	const shifted = findShiftedContainerMatches(baseRoom, shiftedNearby);
+	assert.ok(shifted);
+	assert.equal(shifted.dx, dx);
+	assert.equal(shifted.dz, dz);
+	assert.equal(shifted.matches.size, 4);
+
+	const merged = mergeNearbyContainers(baseRoom, shiftedNearby);
+	assert.equal(merged.length, 4);
+	const byKey = new Map(merged.map(c => [c.key, c]));
+	const c0 = byKey.get(shiftedNearby[0].key);
+	const c2 = byKey.get(shiftedNearby[2].key);
+	const c3 = byKey.get(shiftedNearby[3].key);
+	assert.equal(c0.enabled, true);
+	assert.equal(c0.label, 'Cane 1');
+	assert.equal(c0.scanned, true);
+	assert.equal(c0.items[0].count, 3456);
+	assert.equal(c2.enabled, false);
+	assert.equal(c3.label, 'Top 1');
+
+	// A completely different room layout must NOT false-match.
+	const differentRoom = [
+		{ dimension: 'minecraft:overworld', key: 'minecraft:overworld:5000,-53,5000', kind: 'barrel', blockId: 'minecraft:barrel', name: 'Barrel', doubleChest: false, x: 5000, y: -53, z: 5000 },
+		{ dimension: 'minecraft:overworld', key: 'minecraft:overworld:5005,-53,5000', kind: 'shulker', blockId: 'minecraft:shulker_box', name: 'Shulker Box', doubleChest: false, x: 5005, y: -53, z: 5000 }
+	];
+	assert.equal(findShiftedContainerMatches(baseRoom, differentRoom), null);
+});

@@ -1,5 +1,5 @@
 import { defaultSellRunLimit, validateSellRunLimit } from './sell-run-limit.js';
-import { CONTAINER_MAX_RADIUS, CONTAINER_MIN_RADIUS, CONTAINER_MOVE_STYLES, CONTAINER_NATURALNESS_LEVELS, CONTAINER_TURN_SPEEDS, DEFAULT_CONTAINER_RADIUS } from './containers.js';
+import { CONTAINER_MAX_RADIUS, CONTAINER_MIN_RADIUS, CONTAINER_MOVE_STYLES, CONTAINER_NATURALNESS_LEVELS, CONTAINER_TURN_SPEEDS, DEFAULT_CONTAINER_RADIUS, SHULKER_UNPACK_MODES } from './containers.js';
 
 export const defaultSellForm = Object.freeze({ price: '45k', tax: 2, basis: 'before', stackSize: 64, autoCollect: false, collectStackLimit: null, autoRefill: false, refillStackLimit: null });
 export const collectionSlotOptions = Object.freeze([1, 9, 18, 27, 36, 0]);
@@ -8,6 +8,9 @@ export const defaultContainerSettings = Object.freeze({
 	containerRadius: DEFAULT_CONTAINER_RADIUS,
 	recheckContainersOnStart: false,
 	includeEnderChests: false,
+	useShulkersInChests: false,
+	shulkerUnpackMode: 'deferred',
+	returnShulkersToChest: true,
 	containerTurnSpeed: 'natural',
 	containerMoveStyle: 'walk',
 	containerNaturalness: 'medium',
@@ -55,6 +58,12 @@ export function validateAuctionSlots(settings) {
 	if (typeof recheckContainersOnStart !== 'boolean') throw new Error('Invalid container refill settings');
 	const includeEnderChests = settings.includeEnderChests === undefined ? defaultContainerSettings.includeEnderChests : settings.includeEnderChests;
 	if (typeof includeEnderChests !== 'boolean') throw new Error('Invalid Ender Chest setting');
+	const useShulkersInChests = settings.useShulkersInChests === undefined ? defaultContainerSettings.useShulkersInChests : settings.useShulkersInChests;
+	if (typeof useShulkersInChests !== 'boolean') throw new Error('Invalid shulkers-in-chests setting');
+	const shulkerUnpackMode = settings.shulkerUnpackMode === undefined ? defaultContainerSettings.shulkerUnpackMode : settings.shulkerUnpackMode;
+	if (!SHULKER_UNPACK_MODES.includes(shulkerUnpackMode)) throw new Error('Choose a valid shulker unpack order');
+	const returnShulkersToChest = settings.returnShulkersToChest === undefined ? defaultContainerSettings.returnShulkersToChest : settings.returnShulkersToChest;
+	if (typeof returnShulkersToChest !== 'boolean') throw new Error('Invalid return-shulkers-to-chest setting');
 	const containerTurnSpeed = settings.containerTurnSpeed === undefined ? defaultContainerSettings.containerTurnSpeed : settings.containerTurnSpeed;
 	if (!CONTAINER_TURN_SPEEDS.includes(containerTurnSpeed)) throw new Error('Choose a valid container turn speed');
 	const containerMoveStyle = settings.containerMoveStyle === undefined ? defaultContainerSettings.containerMoveStyle : settings.containerMoveStyle;
@@ -63,7 +72,7 @@ export function validateAuctionSlots(settings) {
 	if (!CONTAINER_NATURALNESS_LEVELS.includes(containerNaturalness)) throw new Error('Choose a valid container movement naturalness');
 	const containerReturnToOrigin = settings.containerReturnToOrigin === undefined ? defaultContainerSettings.containerReturnToOrigin : settings.containerReturnToOrigin;
 	if (typeof containerReturnToOrigin !== 'boolean') throw new Error('Invalid container return-to-origin setting');
-	return { total: settings.total, borrow: settings.borrow, inspectOnStart, inspectOnRelist, inspectOnMismatch, hotbarMode: settings.hotbarMode, containerRadius, recheckContainersOnStart, includeEnderChests, containerTurnSpeed, containerMoveStyle, containerNaturalness, containerReturnToOrigin, runLimit: validateSellRunLimit(settings.runLimit ?? defaultSellRunLimit) };
+	return { total: settings.total, borrow: settings.borrow, inspectOnStart, inspectOnRelist, inspectOnMismatch, hotbarMode: settings.hotbarMode, containerRadius, recheckContainersOnStart, includeEnderChests, useShulkersInChests, shulkerUnpackMode, returnShulkersToChest, containerTurnSpeed, containerMoveStyle, containerNaturalness, containerReturnToOrigin, runLimit: validateSellRunLimit(settings.runLimit ?? defaultSellRunLimit) };
 }
 
 export function parsePrice(text) {
@@ -99,7 +108,8 @@ export function calculateAuctionPrice(text, taxPercent, basis) {
 }
 
 export function sameAuctionItem(item, target) {
-	if (!item || item.itemId !== target.itemId || item.name !== target.name) return false;
+	if (!item || !target || item.itemId !== target.itemId || item.name !== target.name) return false;
+	if (!Array.isArray(item.tooltip) || !Array.isArray(target.tooltip)) return true;
 	function description(lines) { return lines.filter(line => !isAuctionValueLine(line)); }
 	return JSON.stringify(description(item.tooltip)) === JSON.stringify(description(target.tooltip));
 }

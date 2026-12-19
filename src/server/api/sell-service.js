@@ -4,7 +4,7 @@ import { defaultSellTiming, restoreSellTiming, sellDelayMs, validateSellTiming }
 import { randomUUID } from 'node:crypto';
 import { calculateAuctionPrice, collectionSlotOptions, countAuctionStacks, defaultAuctionSlots, defaultContainerSettings, defaultSellForm, matchesAuctionItem, restoreSellConfig, sameAuctionItem, validateAuctionSlots } from '../shared/auction.js';
 import { defaultSellRunLimit } from '../shared/sell-run-limit.js';
-import { containerKey, matchesContainerBlock, normalizeTrackedContainer, summarizeContainerSlots } from '../shared/containers.js';
+import { containerKey, findShiftedContainerMatches, matchesContainerBlock, normalizeTrackedContainer, summarizeContainerSlots } from '../shared/containers.js';
 import { auctionPage } from '../shared/market.js';
 import { runAutoSell } from './auto-sell.js';
 import { inspectContainers } from './container-refill.js';
@@ -313,7 +313,7 @@ export function createSellService({ bridge, channel, preferences, analytics = nu
 						function onProgress(progress) { if (!signal.aborted) publish(progress); }
 						const onAnalyticsEvent = event => { if (mode === 'sell') analytics?.recordEvent({ ...event, sessionId: request.id }); };
 						if (managed) await runSellDirectives({ remote, directives, settings, runLimit: settings.runLimit, timing, signal, ledger, events, recoverCarried, run, onProgress, activity: job.activity, initialListed: resumeFrom?.listed, initialCollected: resumeFrom?.collected, refreshRequested: () => job.refreshingAuction, containerTracker, onContainerUpdate, containerRefreshRequested: () => job.refreshingContainers, containerRefreshKeys: () => { const keys = pendingContainerRefreshKeys; pendingContainerRefreshKeys = null; return keys; }, onAnalyticsEvent });
-						else await run({ ...form, initialCollected: resumeFrom?.collected || 0, mode, timing, runLimit: defaultSellRunLimit, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target, price: single.price, signal, onProgress, containerTracker, containerRadius: job.settings?.containerRadius ?? defaultContainerSettings.containerRadius, includeEnderChests: Boolean(job.settings?.includeEnderChests), containerMovement: { turnSpeed: job.settings?.containerTurnSpeed, moveStyle: job.settings?.containerMoveStyle, naturalness: job.settings?.containerNaturalness, returnToOrigin: job.settings?.containerReturnToOrigin }, onContainerUpdate, onListed: () => onAnalyticsEvent({ type: 'listed', time: Date.now(), itemId: target?.itemId || '', name: target?.name || '', iconKey: target?.iconKey || '', count: target?.count || 1, price: single?.price ?? null }) });
+						else await run({ ...form, initialCollected: resumeFrom?.collected || 0, mode, timing, runLimit: defaultSellRunLimit, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target, price: single.price, signal, onProgress, containerTracker, containerRadius: job.settings?.containerRadius ?? defaultContainerSettings.containerRadius, includeEnderChests: Boolean(job.settings?.includeEnderChests), useShulkersInChests: Boolean(job.settings?.useShulkersInChests), shulkerUnpackMode: job.settings?.shulkerUnpackMode ?? 'deferred', returnShulkersToChest: job.settings?.returnShulkersToChest !== false, containerMovement: { turnSpeed: job.settings?.containerTurnSpeed, moveStyle: job.settings?.containerMoveStyle, naturalness: job.settings?.containerNaturalness, returnToOrigin: job.settings?.containerReturnToOrigin }, onContainerUpdate, onListed: () => onAnalyticsEvent({ type: 'listed', time: Date.now(), itemId: target?.itemId || '', name: target?.name || '', iconKey: target?.iconKey || '', count: target?.count || 1, price: single?.price ?? null }) });
 					} catch (error) {
 						const working = job.activity.find(step => step.status === 'working');
 						const finished = working ? finishSellActivity(job.activity, working.id, 'skipped') : job.activity;
@@ -570,13 +570,60 @@ export function createSellService({ bridge, channel, preferences, analytics = nu
 			items
 		});
 	}
+	let lastShiftCheckKey = '';
+	function syncShiftedContainers(state) {
+		const nearbyList = Array.isArray(state?.nearbyContainers) ? state.nearbyContainers : [];
+		if (nearbyList.length < 2 || !containerTracker.size) return;
+		const checkKey = `${state.session}:${nearbyList[0]?.key}:${nearbyList.length}`;
+		if (checkKey === lastShiftCheckKey) return;
+		lastShiftCheckKey = checkKey;
+		let exact = 0;
+		for (const raw of nearbyList) {
+			if (containerTracker.has(containerKey(raw))) exact++;
+		}
+		if (exact >= nearbyList.length * 0.5) return;
+		const shifted = findShiftedContainerMatches([...containerTracker.values()], nearbyList);
+		if (!shifted || !shifted.matches.size) return;
+		let changed = false;
+		for (const raw of nearbyList) {
+			const newKey = containerKey(raw);
+			const saved = shifted.matches.get(newKey);
+			if (!saved || saved.key === newKey) continue;
+			if (!containerTracker.has(newKey)) {
+				const migrated = normalizeTrackedContainer({
+					...saved,
+					...raw,
+					key: newKey,
+					enabled: saved.enabled,
+					label: saved.label,
+					scanned: saved.scanned,
+					checkedAt: saved.checkedAt,
+					unreachable: false,
+					unreachableReason: '',
+					items: saved.items
+				});
+				if (migrated) {
+					containerTracker.delete(saved.key);
+					containerTracker.set(newKey, migrated);
+					changed = true;
+				}
+			}
+		}
+		if (changed) {
+			const containers = [...containerTracker.values()];
+			persist();
+			publish({ containers });
+		}
+	}
 	const passiveSubscription = mode === 'sell' && channel ? channel('/events').subscribe(state => {
 		if (!state?.connected) {
 			flushManualContainer();
 			activeManual = null;
 			lastAimed = null;
+			lastShiftCheckKey = '';
 			return;
 		}
+		syncShiftedContainers(state);
 		if (service.active()) {
 			clearTimeout(activeManual?.timer);
 			activeManual = null;

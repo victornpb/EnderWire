@@ -5,8 +5,10 @@ import { expectValue } from '../shared/bridge.js';
 import {
 	DEFAULT_CONTAINER_RADIUS,
 	countContainerMatchingItems,
+	isShulkerBoxItem,
 	matchesContainerBlock,
 	mergeNearbyContainers,
+	shulkerContainsTarget,
 	summarizeContainerSlots
 } from '../shared/containers.js';
 
@@ -350,7 +352,7 @@ function createInputDriver({ remote, read, signal, sleep, random, movement }) {
 		}
 	}
 
-	return { lookAt, walkWaypoints, release, profile };
+	return { lookAt, walkWaypoints, release, send, profile };
 }
 
 async function ensureGameplay({ read, dispatch, waitFor, signal, timeoutMs }) {
@@ -719,8 +721,219 @@ export async function inspectContainers({
 	return { checked, unreachable };
 }
 
+async function placeShulkerOnGround({ shulkerHotbarSlot, shulkerItemId, remote, read, dispatch, waitFor, movement, signal, timing, sleep, random }) {
+	let state = await ensureGameplay({ read, dispatch, waitFor, signal, timeoutMs: timing.responseTimeoutMs });
+	if (state.player.selectedSlot !== shulkerHotbarSlot) {
+		await dispatch('select-hotbar', { slot: shulkerHotbarSlot }, 'hotbar');
+		state = (await waitFor(next => next.player.selectedSlot === shulkerHotbarSlot, timing.responseTimeoutMs, 'Could not select shulker hotbar slot')).state;
+	}
+	const driver = createInputDriver({ remote, read, signal, sleep, random, movement });
+	try {
+		const px = Math.floor(state.player.x);
+		const py = Math.floor(state.player.y);
+		const pz = Math.floor(state.player.z);
+		const floorY = py - 1;
+		const occupied = new Set();
+		for (const c of state.nearbyContainers ?? []) {
+			occupied.add(`${c.x},${c.y},${c.z}`);
+			if (c.doubleChest) occupied.add(`${c.otherX},${c.otherY},${c.otherZ}`);
+		}
+		// Candidate floor offsets around the player at comfortable placement distance (avoiding player's own feet block).
+		const offsets = [
+			[2, 0], [-2, 0], [0, 2], [0, -2],
+			[2, 1], [2, -1], [-2, 1], [-2, -1],
+			[1, 2], [-1, 2], [1, -2], [-1, -2],
+			[1, 1], [1, -1], [-1, 1], [-1, -1],
+			[1, 0], [-1, 0], [0, 1], [0, -1]
+		];
+		for (const [ox, oz] of offsets) {
+			signal?.throwIfAborted();
+			const bx = px + ox;
+			const bz = pz + oz;
+			if (occupied.has(`${bx},${py},${bz}`) || occupied.has(`${bx},${floorY},${bz}`)) continue;
+			const aimPoint = { x: bx + 0.5, y: floorY + 0.98, z: bz + 0.5 };
+			if (distance3D(eyePosition(state.player), aimPoint) > REACH_DISTANCE - 0.1) continue;
+			state = await driver.lookAt(aimPoint, { toleranceDeg: 1.4 });
+			if (state.target?.type !== 'block' || state.target.x !== bx || state.target.y !== floorY || state.target.z !== bz) {
+				try {
+					state = (await waitFor(next => next.target?.type === 'block' && next.target.x === bx && next.target.y === floorY && next.target.z === bz, 180, 'floor target sync')).state;
+				} catch {
+					state = await read();
+					continue;
+				}
+			}
+			// Right-click top of the clear floor block to place the shulker box.
+			try {
+				await dispatch('key-press', fresh => {
+					if (!fresh.screen.gameplay || fresh.player.selectedSlot !== shulkerHotbarSlot || !isShulkerBoxItem(fresh.inventory[shulkerHotbarSlot])) {
+						throw new Error('Shulker hotbar state changed before placing');
+					}
+					if (fresh.target?.type !== 'block' || fresh.target.x !== bx || fresh.target.y !== floorY || fresh.target.z !== bz) {
+						const err = new Error('Floor target moved before placing shulker');
+						err.code = 'SHULKER_PLACE_RETRY';
+						throw err;
+					}
+					return {
+						binding: 'key.use',
+						expect: [
+							expectValue(['screen', 'gameplay'], true),
+							expectValue(['player', 'selectedSlot'], shulkerHotbarSlot),
+							expectValue(['target', 'type'], 'block'),
+							expectValue(['target', 'x'], bx),
+							expectValue(['target', 'y'], floorY),
+							expectValue(['target', 'z'], bz)
+						]
+					};
+				}, 'chestInspect');
+			} catch (error) {
+				if (error.code === 'SHULKER_PLACE_RETRY' || /^Precondition failed: \["target",/.test(error.message)) continue;
+				throw error;
+			}
+			try {
+				const placed = await waitFor(
+					next => !next.inventory[shulkerHotbarSlot]?.count,
+					Math.min(timing.responseTimeoutMs, 1800),
+					'Shulker placement did not complete'
+				);
+				state = placed.state;
+				const dim = state.player.dimension || 'minecraft:overworld';
+				const found = (state.nearbyContainers ?? []).find(c => c.x === bx && c.y === py && c.z === bz);
+				const shulkerContainer = found || {
+					key: `${dim}:${bx},${py},${bz}`,
+					blockId: shulkerItemId || 'minecraft:shulker_box',
+					kind: 'shulker',
+					name: 'Shulker Box',
+					dimension: dim,
+					x: bx, y: py, z: bz,
+					aimX: bx + 0.5, aimY: py + 0.5, aimZ: bz + 0.5,
+					doubleChest: false,
+					enabled: true,
+					scanned: false,
+					items: []
+				};
+				return { placed: true, shulkerContainer, state };
+			} catch {
+				state = await read();
+			}
+		}
+		return { placed: false, shulkerContainer: null, state };
+	} finally {
+		await driver.release();
+	}
+}
+
+async function breakAndPickupShulker({ placedShulker, shulkerItemId, remote, read, dispatch, waitFor, movement, radius, signal, timing, sleep, random }) {
+	let state = await ensureGameplay({ read, dispatch, waitFor, signal, timeoutMs: timing.responseTimeoutMs });
+	// Select a pickaxe from the hotbar if available for fast breaking.
+	const pickaxe = state.inventory.find(item => item.index >= 0 && item.index < 9 && item.count > 0 && /_pickaxe$/i.test(item.itemId));
+	if (pickaxe && state.player.selectedSlot !== pickaxe.index) {
+		await dispatch('select-hotbar', { slot: pickaxe.index }, 'hotbar');
+		state = (await waitFor(next => next.player.selectedSlot === pickaxe.index, timing.responseTimeoutMs, 'Could not select pickaxe')).state;
+	}
+	const shulkerSlotsBefore = new Set(
+		state.inventory.filter(item => item.index >= 0 && item.index < 36 && item.count > 0 && isShulkerBoxItem(item)).map(item => item.index)
+	);
+	const findNewShulker = next => next.inventory.find(
+		item => item.index >= 0 && item.index < 36 && item.count > 0 && isShulkerBoxItem(item)
+			&& (!shulkerItemId || item.itemId === shulkerItemId)
+			&& !shulkerSlotsBefore.has(item.index)
+	) || next.inventory.find(
+		item => item.index >= 0 && item.index < 36 && item.count > 0 && isShulkerBoxItem(item)
+			&& !shulkerSlotsBefore.has(item.index)
+	);
+
+	const driver = createInputDriver({ remote, read, signal, sleep, random, movement });
+	try {
+		const aimCandidates = [
+			...visibleFaceCenters({ x: placedShulker.x, y: placedShulker.y, z: placedShulker.z }, eyePosition(state.player)),
+			{ x: placedShulker.x + 0.5, y: placedShulker.y + 0.92, z: placedShulker.z + 0.5 },
+			{ x: placedShulker.x + 0.5, y: placedShulker.y + 0.5, z: placedShulker.z + 0.5 }
+		];
+		let aimed = matchesContainerBlock(state.target, placedShulker);
+		if (!aimed) {
+			for (const pt of aimCandidates) {
+				state = await driver.lookAt(pt, { toleranceDeg: 1.0 });
+				if (matchesContainerBlock(state.target, placedShulker)) { aimed = true; break; }
+			}
+		}
+		if (!aimed) return { pickedUp: false, invIndex: -1 };
+
+		// Hold key.attack continuously until the shulker block actually breaks.
+		const breakDeadline = Date.now() + 7000;
+		const startedAt = Date.now();
+		let wasInNearby = (state.nearbyContainers ?? []).some(c => c.x === placedShulker.x && c.y === placedShulker.y && c.z === placedShulker.z);
+		let targetLostCount = 0;
+		while (Date.now() < breakDeadline) {
+			signal?.throwIfAborted();
+			state = await read();
+			if (!state.screen.gameplay) break;
+			if (findNewShulker(state)) break;
+			const inNearby = (state.nearbyContainers ?? []).some(c => c.x === placedShulker.x && c.y === placedShulker.y && c.z === placedShulker.z);
+			if (inNearby) wasInNearby = true;
+			const aimingAtShulker = matchesContainerBlock(state.target, placedShulker);
+			if (wasInNearby && !inNearby && Date.now() - startedAt > 200) break;
+			if (!aimingAtShulker && Date.now() - startedAt > 250) {
+				targetLostCount++;
+				if (targetLostCount >= 2) break;
+			} else {
+				targetLostCount = 0;
+			}
+			await driver.send(state, { controls: ['key.attack'], leaseMs: 360 });
+			await sleep(100, signal);
+		}
+		await driver.release();
+
+		// Wait briefly for the broken shulker drop to spawn, then walk over it (and sweep around if it bounced).
+		await sleep(140, signal);
+		state = await read();
+		let gained = findNewShulker(state);
+		if (!gained) {
+			const cx = placedShulker.x + 0.5;
+			const cy = placedShulker.y;
+			const cz = placedShulker.z + 0.5;
+			const startPos = { x: state.player.x, y: state.player.y, z: state.player.z };
+			const pickupPoints = [
+				{ x: cx, y: cy, z: cz, jump: false },
+				{ x: cx + 0.85, y: cy, z: cz, jump: false },
+				{ x: cx, y: cy, z: cz + 0.85, jump: false },
+				{ x: cx - 0.85, y: cy, z: cz, jump: false },
+				{ x: cx, y: cy, z: cz - 0.85, jump: false },
+				{ x: cx, y: cy, z: cz, jump: false }
+			];
+			for (const pt of pickupPoints) {
+				signal?.throwIfAborted();
+				state = await read();
+				gained = findNewShulker(state);
+				if (gained) break;
+				if (distance2D(state.player, pt) > 0.35) {
+					await driver.walkWaypoints([pt], {
+						startPos,
+						maxLeash: radius + 6,
+						maxWalkMs: 2200,
+						stopWhen: next => Boolean(findNewShulker(next))
+					});
+				}
+				state = await read();
+				gained = findNewShulker(state);
+				if (gained) break;
+			}
+		}
+		if (!gained) {
+			try {
+				const found = await waitFor(next => Boolean(findNewShulker(next)), 1800, 'Dropped shulker pickup timed out');
+				gained = findNewShulker(found.state);
+			} catch { }
+		}
+		return { pickedUp: Boolean(gained), invIndex: gained ? gained.index : -1 };
+	} finally {
+		await driver.release();
+	}
+}
+
 export async function refillFromContainers({
-	target, remote, tracker, timing, radius = DEFAULT_CONTAINER_RADIUS, includeEnderChests = false, movement, signal,
+	target, remote, tracker, timing, radius = DEFAULT_CONTAINER_RADIUS, includeEnderChests = false,
+	useShulkersInChests = false, shulkerUnpackMode = 'deferred', returnShulkersToChest = true,
+	movement, signal,
 	read, dispatch, waitFor,
 	paceAction = async () => {}, paceInspect = async () => {},
 	slotLimit = 0,
@@ -728,6 +941,13 @@ export async function refillFromContainers({
 	sleep = delay, random = Math.random
 }) {
 	function isEmptySlot(item) { return item.index >= 0 && item.index < 36 && !item.count; }
+	function countMatchingInv(inv) {
+		let total = 0;
+		for (const item of inv) {
+			if (item.index >= 0 && item.index < 36 && item.count > 0 && sameAuctionItem(item, target)) total += item.count;
+		}
+		return total;
+	}
 	let refilled = 0;
 	let filledSlots = 0;
 	const initial = await read();
@@ -738,6 +958,8 @@ export async function refillFromContainers({
 	if (!slotsToFill) return { refilled: 0, slotsRefilled: 0, reason: 'full' };
 
 	const attempted = new Set();
+	const attemptedShulker = new Set();
+	const eagerShulkers = shulkerUnpackMode === 'eager';
 	let lastOpened = null;
 
 	function pickNextInTier(list, player) {
@@ -764,61 +986,14 @@ export async function refillFromContainers({
 		});
 	}
 
-	while (filledSlots < slotsToFill) {
-		signal?.throwIfAborted();
-		const state = await read();
-		if (!state.inventory.some(isEmptySlot)) return { refilled, slotsRefilled: filledSlots, reason: 'full' };
-
-		const nearby = mergeNearbyContainers(tracker, state.nearbyContainers, { radius, includeEnderChests })
-			.filter(c => c.enabled && !attempted.has(c.key) && !c.unreachable);
-
-		// Priority 1: scanned containers known to contain the target item (vertical zig-zag / same column first).
-		const knownWithStock = nearby.filter(c => c.scanned && countContainerMatchingItems(c, target) > 0);
-		// Priority 2: unscanned containers (vertical zig-zag / same column first).
-		const unexplored = nearby.filter(c => !c.scanned);
-		// Priority 3: farm-stash fallback — previously-empty containers not checked recently.
-		const now = Date.now();
-		const staleEmpty = nearby.filter(c => c.scanned && countContainerMatchingItems(c, target) === 0 && (!c.checkedAt || now - c.checkedAt >= FARM_RECHECK_COOLDOWN_MS));
-
-		const candidate = pickNextInTier(knownWithStock, state.player) || pickNextInTier(unexplored, state.player) || pickNextInTier(staleEmpty, state.player);
-		if (!candidate) {
-			return { refilled, slotsRefilled: filledSlots, reason: refilled > 0 ? 'partial' : 'empty' };
-		}
-		attempted.add(candidate.key);
-		lastOpened = candidate;
-
-		const opened = await walkToAndOpenContainer({
-			container: candidate, remote, read, dispatch, waitFor, signal, radius, timing, movement,
-			paceInspect, sleep, random,
-			onPhase: (phase, nav) => emitProgress(phase, candidate, nav)
-		});
-		if (!opened.opened) {
-			const marked = { ...candidate, unreachable: true, unreachableReason: opened.reason || 'Could not reach or open' };
-			tracker.set(marked.key, marked);
-			onContainerUpdate(marked);
-			continue;
-		}
-
-		let openState = opened.state;
-		if (openState?.player) trail.push({ x: openState.player.x, y: openState.player.y, z: openState.player.z });
-		let tracked = recordContainerSnapshot(tracker, candidate, openState.screen);
-		onContainerUpdate(tracked);
-
-		// Take matching stacks from this container using Shift+Click (QUICK_MOVE), sweeping forward across slots so hopper-refilled slots don't churn.
-		function countMatchingInv(inv) {
-			let total = 0;
-			for (const item of inv) {
-				if (item.index >= 0 && item.index < 36 && item.count > 0 && sameAuctionItem(item, target)) total += item.count;
-			}
-			return total;
-		}
+	async function takeMatchingFromOpenContainer(container, { reserveEmptySlots = 0 } = {}) {
 		let lastSlot = -1;
 		let consecutiveMisses = 0;
 		while (filledSlots < slotsToFill) {
 			signal?.throwIfAborted();
-			openState = await read();
+			let openState = await read();
 			if (!openState.screen.interactive || openState.screen.inventory) break;
-			if (!openState.inventory.some(isEmptySlot)) break;
+			if (openState.inventory.filter(isEmptySlot).length <= reserveEmptySlots) break;
 			const matchingSlots = openState.screen.slots.filter(item => !item.playerInventory && item.count > 0 && sameAuctionItem(item, target));
 			if (!matchingSlots.length) break;
 			const minFull = target.count || 1;
@@ -828,7 +1003,7 @@ export async function refillFromContainers({
 				|| matchingSlots.find(item => item.slot > lastSlot)
 				|| matchingSlots[0];
 
-			emitProgress('container-taking', candidate);
+			emitProgress('container-taking', container);
 			const generation = openState.screen.generation;
 			const beforeInvCount = countMatchingInv(openState.inventory);
 			let slotChanged = false;
@@ -840,7 +1015,7 @@ export async function refillFromContainers({
 					if (fresh.screen.carried.count) {
 						throw new Error('Carried stack appeared before taking from container');
 					}
-					if (!fresh.inventory.some(isEmptySlot)) {
+					if (fresh.inventory.filter(isEmptySlot).length <= reserveEmptySlots) {
 						const err = new Error('Inventory filled before taking from container');
 						err.code = 'CONTAINER_SLOT_RETRY';
 						throw err;
@@ -900,15 +1075,203 @@ export async function refillFromContainers({
 			consecutiveMisses = 0;
 			refilled += gained;
 			filledSlots++;
-			emitProgress('container-taken', candidate);
+			emitProgress('container-taken', container);
+		}
+	}
+
+	while (filledSlots < slotsToFill) {
+		signal?.throwIfAborted();
+		const state = await read();
+		if (!state.inventory.some(isEmptySlot)) return { refilled, slotsRefilled: filledSlots, reason: 'full' };
+
+		const allEnabled = mergeNearbyContainers(tracker, state.nearbyContainers, { radius, includeEnderChests })
+			.filter(c => c.enabled && !c.unreachable);
+		const nearby = allEnabled.filter(c => !attempted.has(c.key));
+		const now = Date.now();
+		let candidate = null;
+		let allowUnpackHere = false;
+
+		if (eagerShulkers) {
+			// Eager mode: treat chests with loose items OR matching shulkers equally in Priority 1 and unpack immediately.
+			const knownWithStock = nearby.filter(c => c.scanned && countContainerMatchingItems(c, target, { includeNestedShulkers: useShulkersInChests }) > 0);
+			const unexplored = nearby.filter(c => !c.scanned);
+			const staleEmpty = nearby.filter(c => c.scanned && countContainerMatchingItems(c, target, { includeNestedShulkers: useShulkersInChests }) === 0 && (!c.checkedAt || now - c.checkedAt >= FARM_RECHECK_COOLDOWN_MS));
+			candidate = pickNextInTier(knownWithStock, state.player) || pickNextInTier(unexplored, state.player) || pickNextInTier(staleEmpty, state.player);
+			allowUnpackHere = useShulkersInChests;
+		} else {
+			// Deferred mode: exhaust loose items and unexplored chests first; only unpack shulker boxes once no loose items remain.
+			const knownLoose = nearby.filter(c => c.scanned && countContainerMatchingItems(c, target, { includeNestedShulkers: false }) > 0);
+			const unexplored = nearby.filter(c => !c.scanned);
+			const knownShulkers = useShulkersInChests
+				? allEnabled.filter(c => !attemptedShulker.has(c.key) && c.scanned && countContainerMatchingItems(c, target, { includeNestedShulkers: true }) > 0 && countContainerMatchingItems(c, target, { includeNestedShulkers: false }) === 0)
+				: [];
+			const staleEmpty = nearby.filter(c => c.scanned && countContainerMatchingItems(c, target, { includeNestedShulkers: false }) === 0 && (!c.checkedAt || now - c.checkedAt >= FARM_RECHECK_COOLDOWN_MS));
+			candidate = pickNextInTier(knownLoose, state.player) || pickNextInTier(unexplored, state.player);
+			if (!candidate && knownShulkers.length) {
+				candidate = pickNextInTier(knownShulkers, state.player);
+				allowUnpackHere = true;
+			}
+			if (!candidate) {
+				candidate = pickNextInTier(staleEmpty, state.player);
+				allowUnpackHere = useShulkersInChests;
+			}
 		}
 
-		// Update cached contents after taking items, then close.
+		if (!candidate) {
+			return { refilled, slotsRefilled: filledSlots, reason: refilled > 0 ? 'partial' : 'empty' };
+		}
+		attempted.add(candidate.key);
+		if (allowUnpackHere) attemptedShulker.add(candidate.key);
+		lastOpened = candidate;
+
+		const opened = await walkToAndOpenContainer({
+			container: candidate, remote, read, dispatch, waitFor, signal, radius, timing, movement,
+			paceInspect, sleep, random,
+			onPhase: (phase, nav) => emitProgress(phase, candidate, nav)
+		});
+		if (!opened.opened) {
+			const marked = { ...candidate, unreachable: true, unreachableReason: opened.reason || 'Could not reach or open' };
+			tracker.set(marked.key, marked);
+			onContainerUpdate(marked);
+			continue;
+		}
+
+		let openState = opened.state;
+		if (openState?.player) trail.push({ x: openState.player.x, y: openState.player.y, z: openState.player.z });
+		let tracked = recordContainerSnapshot(tracker, candidate, openState.screen);
+		onContainerUpdate(tracked);
+
+		// First take any loose matching stacks directly in this container.
+		await takeMatchingFromOpenContainer(candidate);
+
+		// If enabled (and allowed in this pass) and we still need items, check for a shulker box inside this chest containing the target item.
+		let extractedShulker = null;
+		if (useShulkersInChests && allowUnpackHere && filledSlots < slotsToFill && candidate.kind !== 'shulker') {
+			openState = await read();
+			if (openState.screen.interactive && !openState.screen.inventory) {
+				const shulkerSlot = openState.screen.slots.find(item => !item.playerInventory && item.count > 0 && shulkerContainsTarget(item, target));
+				const freeHotbar = openState.inventory.find(item => item.index >= 0 && item.index < 9 && !item.count);
+				const freeAny = freeHotbar || openState.inventory.find(isEmptySlot);
+				if (shulkerSlot && freeAny) {
+					const generation = openState.screen.generation;
+					const beforeShulkers = new Set(openState.inventory.filter(item => item.index >= 0 && item.index < 36 && item.count > 0 && isShulkerBoxItem(item)).map(item => item.index));
+					try {
+						await dispatch('container-input', fresh => {
+							const freshSlot = fresh.screen.slots[shulkerSlot.slot];
+							if (!fresh.screen.interactive || fresh.screen.generation !== generation || !freshSlot || !shulkerContainsTarget(freshSlot, target)) {
+								throw new Error('Shulker slot changed');
+							}
+							return {
+								expect: [
+									expectValue(['screen', 'generation'], generation),
+									expectValue(['screen', 'carried', 'count'], 0),
+									expectValue(['screen', 'slots', freshSlot.slot, 'itemId'], freshSlot.itemId)
+								],
+								clicks: [{ slot: freshSlot.slot, input: 'QUICK_MOVE', button: 0 }]
+							};
+						});
+						const moved = await waitFor(
+							next => next.inventory.some(item => item.index >= 0 && item.index < 36 && item.count > 0 && isShulkerBoxItem(item) && !beforeShulkers.has(item.index)),
+							Math.min(timing.responseTimeoutMs, 2000),
+							'Shulker quick-move did not complete'
+						);
+						openState = moved.state;
+						const received = openState.inventory.find(item => item.index >= 0 && item.index < 36 && item.count > 0 && isShulkerBoxItem(item) && !beforeShulkers.has(item.index));
+						if (received) {
+							let hotbarIndex = received.index;
+							// If the shulker landed in the backpack (9..35), swap it into a free hotbar slot (or slot 8) while the chest is open.
+							if (hotbarIndex >= 9) {
+								const targetHotbar = openState.inventory.find(item => item.index >= 0 && item.index < 9 && !item.count)?.index ?? 8;
+								const invScreenSlot = openState.screen.slots.find(s => s.playerInventory && s.inventoryIndex === received.index);
+								if (invScreenSlot) {
+									await dispatch('container-input', {
+										expect: [expectValue(['screen', 'generation'], generation)],
+										clicks: [{ slot: invScreenSlot.slot, input: 'SWAP', button: targetHotbar }]
+									});
+									openState = (await waitFor(next => isShulkerBoxItem(next.inventory[targetHotbar]), 1500, 'Shulker hotbar swap timed out')).state;
+									hotbarIndex = targetHotbar;
+								}
+							}
+							if (hotbarIndex >= 0 && hotbarIndex < 9 && isShulkerBoxItem(openState.inventory[hotbarIndex])) {
+								extractedShulker = { hotbarIndex, itemId: shulkerSlot.itemId };
+							}
+						}
+					} catch { }
+				}
+			}
+		}
+
+		// Update cached contents after taking items / shulker, then close.
 		const finalOpen = await read();
 		if (finalOpen.screen.interactive && !finalOpen.screen.inventory) {
 			tracked = recordContainerSnapshot(tracker, candidate, finalOpen.screen);
 			onContainerUpdate(tracked);
 			await closeContainer({ read, dispatch, waitFor, timing });
+		}
+
+		// Unpack extracted shulker box: place on ground -> open -> take matching items -> optionally break & return to chest.
+		if (extractedShulker) {
+			emitProgress('container-opening', candidate);
+			const placed = await placeShulkerOnGround({
+				shulkerHotbarSlot: extractedShulker.hotbarIndex,
+				shulkerItemId: extractedShulker.itemId,
+				remote, read, dispatch, waitFor, movement, signal, timing, sleep, random
+			});
+			if (placed.placed && placed.shulkerContainer) {
+				const shulkerOpened = await walkToAndOpenContainer({
+					container: placed.shulkerContainer, remote, read, dispatch, waitFor, signal, radius, timing, movement,
+					paceInspect, sleep, random,
+					onPhase: (phase, nav) => emitProgress(phase, placed.shulkerContainer, nav)
+				});
+				if (shulkerOpened.opened) {
+					await takeMatchingFromOpenContainer(placed.shulkerContainer, { reserveEmptySlots: returnShulkersToChest ? 1 : 0 });
+					const shulkerCloseState = await read();
+					if (shulkerCloseState.screen.interactive && !shulkerCloseState.screen.inventory) {
+						await closeContainer({ read, dispatch, waitFor, timing });
+					}
+				}
+				if (returnShulkersToChest) {
+					const broken = await breakAndPickupShulker({
+						placedShulker: placed.shulkerContainer,
+						shulkerItemId: extractedShulker.itemId,
+						remote, read, dispatch, waitFor, movement, radius, signal, timing, sleep, random
+					});
+					if (broken.pickedUp && broken.invIndex >= 0) {
+						const reopened = await walkToAndOpenContainer({
+							container: candidate, remote, read, dispatch, waitFor, signal, radius, timing, movement,
+							paceInspect, sleep, random,
+							onPhase: (phase, nav) => emitProgress(phase, candidate, nav)
+						});
+						if (reopened.opened) {
+							for (let attempt = 0; attempt < 2; attempt++) {
+								const cur = await read();
+								if (!cur.screen.interactive || cur.screen.inventory) break;
+								const backSlot = cur.screen.slots.find(s => s.playerInventory && s.inventoryIndex === broken.invIndex && isShulkerBoxItem(s));
+								if (!backSlot) break;
+								try {
+									await dispatch('container-input', {
+										expect: [
+											expectValue(['screen', 'generation'], cur.screen.generation),
+											expectValue(['screen', 'carried', 'count'], 0)
+										],
+										clicks: [{ slot: backSlot.slot, input: 'QUICK_MOVE', button: 0 }]
+									});
+									await waitFor(next => !next.inventory[broken.invIndex]?.count, 1800, 'Return shulker timed out');
+									break;
+								} catch {
+									await paceAction();
+								}
+							}
+							const afterReturn = await read();
+							if (afterReturn.screen.interactive && !afterReturn.screen.inventory) {
+								tracked = recordContainerSnapshot(tracker, candidate, afterReturn.screen);
+								onContainerUpdate(tracked);
+								await closeContainer({ read, dispatch, waitFor, timing });
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 

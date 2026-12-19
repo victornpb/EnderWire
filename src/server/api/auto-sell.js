@@ -8,7 +8,7 @@ import { matchesAuctionStack, matchesAuctionItem, sameAuctionItem, isAuctionValu
 import { supportsBridge, expectValue } from '../shared/bridge.js';
 import { auctionPage } from '../shared/market.js';
 
-export async function runAutoSell({ remote, target, price, signal, onProgress = () => {}, onState = () => {}, random = Math.random, sleep = delay, initialListed = 0, initialCollected = 0, initialSlotsCollected = 0, recoverCarried = false, autoCollect = false, collectStackLimit = 0, autoRefill = false, refillStackLimit = 0, containerTracker = null, containerRadius = 16, includeEnderChests = false, containerMovement = null, onContainerUpdate = () => {}, hotbarMode = 'swap', mode = 'sell', timing = defaultSellTiming, listingLimit = Infinity, runLimit = { mode: 'until-empty', value: 60 }, canList = () => true, onListed = () => {} }) {
+export async function runAutoSell({ remote, target, price, signal, onProgress = () => {}, onState = () => {}, random = Math.random, sleep = delay, initialListed = 0, initialCollected = 0, initialSlotsCollected = 0, recoverCarried = false, autoCollect = false, collectStackLimit = 0, autoRefill = false, refillStackLimit = 0, containerTracker = null, containerRadius = 16, includeEnderChests = false, useShulkersInChests = false, shulkerUnpackMode = 'deferred', returnShulkersToChest = true, containerMovement = null, onContainerUpdate = () => {}, hotbarMode = 'swap', mode = 'sell', timing = defaultSellTiming, listingLimit = Infinity, runLimit = { mode: 'until-empty', value: 60 }, canList = () => true, onListed = () => {} }) {
 	if (!target || !Number.isInteger(target.count) || target.count < 1 || typeof target.itemId !== 'string' || typeof target.name !== 'string') throw new Error('Select a stack before starting');
 	if (!Number.isSafeInteger(price) || price < 1 || price > 1_000_000_000_000) throw new Error('Invalid listing price');
 	timing = validateSellTiming(timing);
@@ -221,7 +221,8 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 	}
 	async function refillContainers() {
 		const result = await refillFromContainers({
-			target, remote, tracker: containerTracker, timing, radius: containerRadius, includeEnderChests, movement: containerMovement, signal,
+			target, remote, tracker: containerTracker, timing, radius: containerRadius, includeEnderChests,
+			useShulkersInChests, shulkerUnpackMode, returnShulkersToChest, movement: containerMovement, signal,
 			read, dispatch, waitFor, sleep, random,
 			paceAction: () => waitDelay('action', duration('action')),
 			paceInspect: () => waitDelay('chestInspect', duration('chestInspect')),

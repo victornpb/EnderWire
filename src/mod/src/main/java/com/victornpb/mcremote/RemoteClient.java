@@ -35,6 +35,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
@@ -393,6 +394,38 @@ public final class RemoteClient implements ClientModInitializer {
 		}
 		data.add("tooltip", tooltip);
 		data.add("tooltipRich", richTooltip);
+		if (!stack.isEmpty()) {
+			var containerContents = stack.get(DataComponents.CONTAINER);
+			if (containerContents != null) {
+				var grouped = new java.util.LinkedHashMap<String, JsonObject>();
+				for (var template : containerContents.nonEmptyItems()) {
+					ItemStack inner = template.create();
+					if (inner.isEmpty()) continue;
+					String innerId = BuiltInRegistries.ITEM.getKey(inner.getItem()).toString();
+					String innerName = inner.getHoverName().getString();
+					String innerIconKey = digest(inner.getItem() + ":" + inner.getComponents());
+					icons.request(innerIconKey, inner);
+					String groupKey = innerId + "|" + innerName;
+					var existing = grouped.get(groupKey);
+					if (existing != null) {
+						existing.addProperty("count", existing.get("count").getAsInt() + inner.getCount());
+					} else {
+						var entry = new JsonObject();
+						entry.addProperty("itemId", innerId);
+						entry.addProperty("name", innerName);
+						entry.addProperty("count", inner.getCount());
+						entry.addProperty("maxStackSize", inner.getMaxStackSize());
+						entry.addProperty("iconKey", innerIconKey);
+						grouped.put(groupKey, entry);
+					}
+				}
+				if (!grouped.isEmpty()) {
+					var nested = new JsonArray();
+					for (var entry : grouped.values()) nested.add(entry);
+					data.add("contents", nested);
+				}
+			}
+		}
 		return data;
 	}
 

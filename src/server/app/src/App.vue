@@ -1870,7 +1870,7 @@ function applyState(state) {
 	ui.lastContainer = container;
 }
 function applySell(sell) {
-	if (sell.id === ui.sell.id && sell.version < ui.sell.version) return;
+	if (sell.id === ui.sell.id && sell.version < ui.sell.version && sell.version !== 0) return;
 	const wasRunning = ui.sell.running;
 	const directivesChanged = sell.directiveRevision !== ui.sell.directiveRevision;
 	const hasServerConfig = Array.isArray(sell.directives) && sell.directives.length > 0 && sell.settings;

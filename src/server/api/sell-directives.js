@@ -204,7 +204,8 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 		if (!item.form.autoRefill || !containerTracker) return false;
 		const now = Date.now();
 		const nearby = mergeNearbyContainers(containerTracker, state.nearbyContainers, { radius: settings.containerRadius, includeEnderChests: settings.includeEnderChests });
-		return nearby.some(c => c.enabled && !c.unreachable && (!c.scanned || countContainerMatchingItems(c, item.target) > 0 || (c.checkedAt && now - c.checkedAt >= 10000)));
+		const includeNestedShulkers = Boolean(settings.useShulkersInChests);
+		return nearby.some(c => c.enabled && !c.unreachable && (!c.scanned || countContainerMatchingItems(c, item.target, { includeNestedShulkers }) > 0 || (c.checkedAt && now - c.checkedAt >= 10000)));
 	}
 	function hasEnabledContainers(state) {
 		if (!containerTracker) return false;
@@ -512,7 +513,9 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				remote, target: next.target, price: next.price, signal, timing, listingLimit: batchLimit, runLimit,
 				autoCollect: next.form.autoCollect, collectStackLimit: resolveCollectStackLimit(next.form.collectStackLimit, next.slots),
 				autoRefill: next.form.autoRefill, refillStackLimit: resolveCollectStackLimit(next.form.refillStackLimit, next.slots),
-				containerTracker, containerRadius: settings.containerRadius, includeEnderChests: settings.includeEnderChests, containerMovement, onContainerUpdate,
+				containerTracker, containerRadius: settings.containerRadius, includeEnderChests: settings.includeEnderChests,
+				useShulkersInChests: Boolean(settings.useShulkersInChests), shulkerUnpackMode: settings.shulkerUnpackMode ?? 'deferred', returnShulkersToChest: settings.returnShulkersToChest !== false,
+				containerMovement, onContainerUpdate,
 				hotbarMode: settings.hotbarMode,
 				recoverCarried, initialListed, initialCollected: next.collected, initialSlotsCollected: next.slotsCollected,
 				canList: () => next.enabled && canRefill && freeSlots() > 0 && !refreshRequested() && !containerRefreshRequested() && !mismatchRefresh && !payoutRefresh && !(recoverCarried && settings.inspectOnStart) && (occupied(next) < next.slots || settings.borrow && freeSlots() > unfilledAllocations()),

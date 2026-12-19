@@ -293,6 +293,17 @@
 						<strong>{{ slotTooltip.item.name }}</strong>
 						<span class="muted">{{ formatSlotCount(slotTooltip.item) }}</span>
 						<span v-if="slotTooltip.item.sellValue > 0" class="tooltip-price">$ {{ compactMoney(slotTooltip.item.sellValue) }}</span>
+						<div v-if="isShulkerBoxItem(slotTooltip.item)" class="tooltip-shulker-contents">
+							<template v-if="slotTooltip.item.contents?.length">
+								<div v-for="(inner, iIdx) in slotTooltip.item.contents" :key="iIdx" class="tooltip-shulker-row" :class="{ matching: matchesAnyDirective(inner) }">
+									<img v-if="itemIcon(inner)" :src="itemIcon(inner)" alt="">
+									<span class="tooltip-shulker-name">{{ inner.name }}</span>
+									<span class="tooltip-shulker-qty">&times;{{ inner.count }}</span>
+								</div>
+							</template>
+							<span v-else-if="shulkerFallbackLines(slotTooltip.item).length" class="muted">{{ shulkerFallbackLines(slotTooltip.item).join(' · ') }}</span>
+							<span v-else class="muted">Empty shulker</span>
+						</div>
 					</div>
 				</template>
 			</section>
@@ -306,6 +317,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import UiIcon from './UiIcon.vue';
 import { calculateAuctionPrice, sameAuctionItem } from '../../../shared/auction.js';
+import { isShulkerBoxItem, shulkerContainsTarget } from '../../../shared/containers.js';
 
 const props = defineProps({
 	open: Boolean,
@@ -447,7 +459,16 @@ function matchingDirective(item) {
 }
 
 function matchesAnyDirective(item) {
-	return Boolean(matchingDirective(item));
+	if (matchingDirective(item)) return true;
+	if (isShulkerBoxItem(item)) {
+		return props.directives.some(d => d.selection && shulkerContainsTarget(item, d.selection));
+	}
+	return false;
+}
+
+function shulkerFallbackLines(item) {
+	if (!Array.isArray(item?.tooltip) || item.tooltip.length <= 1) return [];
+	return item.tooltip.slice(1).filter(line => line && !/^~\$/.test(line.trim()) && !/left shift/i.test(line));
 }
 
 function directiveSellValue(item, directive = matchingDirective(item)) {
@@ -1705,6 +1726,26 @@ details:not([open]) > .auction-content { display: none; }
 }
 .storage-slot-tooltip strong { font-weight: normal; color: var(--white); font-size: 11.5px; }
 .storage-slot-tooltip .tooltip-price { color: var(--online); font-variant-numeric: tabular-nums; }
+.tooltip-shulker-contents {
+	margin-top: 4px;
+	padding-top: 4px;
+	border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+	display: grid;
+	gap: 3px;
+	max-width: 220px;
+}
+.tooltip-shulker-row {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 10.5px;
+	color: var(--text);
+}
+.tooltip-shulker-row.matching { color: var(--online); }
+.tooltip-shulker-row img { width: 14px; height: 14px; flex: none; object-fit: contain; image-rendering: pixelated; }
+.tooltip-shulker-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tooltip-shulker-qty { font-variant-numeric: tabular-nums; color: var(--muted); }
+.tooltip-shulker-row.matching .tooltip-shulker-qty { color: var(--online); }
 .storage-mode-toggle {
 	display: inline-flex;
 	align-items: center;

@@ -12,6 +12,7 @@ import { createAuctionHistory } from './auction-history.js';
 import { createSellPreferences } from './sell-preferences.js';
 import { createSellAnalytics } from './sell-analytics.js';
 import { createSellService } from './sell-service.js';
+import { createAutoBuildSupply } from './auto-build-supply.js';
 import { prepareAction } from './actions.js';
 import { createMarketRecorder } from './market-recorder.js';
 import { createMarketService } from './market-service.js';
@@ -79,12 +80,22 @@ async function lookupIpInfo(ip) {
 }
 
 function redactState(state) {
-	if (!state?.player) return state;
-	const player = { ...state.player };
-	delete player.x; delete player.y; delete player.z;
-	const target = state.target ? { ...state.target } : state.target;
-	if (target) { delete target.x; delete target.y; delete target.z; }
-	return { ...state, player, target };
+	if (!state) return state;
+	const copy = { ...state };
+	delete copy.autoBuild;
+	if (state.player) {
+		copy.player = { ...state.player };
+		delete copy.player.x;
+		delete copy.player.y;
+		delete copy.player.z;
+	}
+	if (state.target) {
+		copy.target = { ...state.target };
+		delete copy.target.x;
+		delete copy.target.y;
+		delete copy.target.z;
+	}
+	return copy;
 }
 
 function redactSettings(value) {
@@ -163,6 +174,16 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		const scope = raw?.networkScope;
 		return {
 			autoSellEnabled: raw?.autoSellEnabled === true,
+			autoBuildEnabled: raw?.autoBuildEnabled === true,
+			autoBuildSkipWater: raw?.autoBuildSkipWater !== false,
+			autoBuildSkipLava: raw?.autoBuildSkipLava !== false,
+			autoBuildAllowGive: raw?.autoBuildAllowGive === true,
+			autoBuildCollectChests: raw?.autoBuildCollectChests === true,
+			autoBuildCollectOrders: raw?.autoBuildCollectOrders === true,
+			autoBuildBuyAuction: raw?.autoBuildBuyAuction === true,
+			autoBuildStashInventory: raw?.autoBuildStashInventory === true,
+			autoBuildFillContainers: raw?.autoBuildFillContainers === true,
+			autoBuildMaxAuctionPrice: Number.isSafeInteger(raw?.autoBuildMaxAuctionPrice) && raw.autoBuildMaxAuctionPrice >= 0 ? raw.autoBuildMaxAuctionPrice : 0,
 			guestEnabled: typeof raw?.guestEnabled === 'boolean' ? raw.guestEnabled : Boolean(guestEnabled),
 			guestPassword: typeof raw?.guestPassword === 'string' ? raw.guestPassword : String(guestPassword || ''),
 			guestStreamEnabled: typeof raw?.guestStreamEnabled === 'boolean' ? raw.guestStreamEnabled : true,
@@ -221,6 +242,16 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			if (Object.hasOwn(patch, 'autoSellEnabled')) {
 				if (typeof patch.autoSellEnabled !== 'boolean') { const error = new Error('autoSellEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.autoSellEnabled = patch.autoSellEnabled;
+			}
+			for (const key of ['autoBuildEnabled', 'autoBuildSkipWater', 'autoBuildSkipLava', 'autoBuildAllowGive', 'autoBuildCollectChests', 'autoBuildCollectOrders', 'autoBuildBuyAuction', 'autoBuildStashInventory', 'autoBuildFillContainers']) {
+				if (Object.hasOwn(patch, key)) {
+					if (typeof patch[key] !== 'boolean') { const error = new Error(`${key} must be a boolean.`); error.status = 400; error.publicMessage = error.message; throw error; }
+					next[key] = patch[key];
+				}
+			}
+			if (Object.hasOwn(patch, 'autoBuildMaxAuctionPrice')) {
+				if (!Number.isSafeInteger(patch.autoBuildMaxAuctionPrice) || patch.autoBuildMaxAuctionPrice < 0) { const error = new Error('autoBuildMaxAuctionPrice must be a nonnegative integer.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.autoBuildMaxAuctionPrice = patch.autoBuildMaxAuctionPrice;
 			}
 			if (Object.hasOwn(patch, 'guestEnabled')) {
 				if (typeof patch.guestEnabled !== 'boolean') { const error = new Error('guestEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
@@ -328,6 +359,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			return value;
 		}
 	};
+	const autoBuild = createAutoBuildSupply({ bridge, channel: streams.channel, settings });
 	const marketDatabase = marketStore || createMarketStore();
 	const market = createMarketService({ bridge, channel: streams.channel, store: marketDatabase });
 	let recorder; let journalRecorder;
@@ -424,6 +456,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			return { status: 200, body: { ...p2p.snapshot(), roomCode: nextCode } };
 		}
 		if (method === 'update-status') return { status: 200, body: updateChecker.snapshot() };
+		if (method === 'auto-build-status') return { status: 200, body: autoBuild.snapshot() };
 		if (method === 'check-updates') return { status: 200, body: await updateChecker.check() };
 		if (method === 'network-config') {
 			return { status: 200, body: { host: liveHost, port: livePort, canChangeHost: Boolean(setHost), canChangePassword: Boolean(setOwnerPassword) } };
@@ -557,7 +590,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		}
 		try {
 			const result = await execute(method, body);
-			if (!['state', 'capabilities', 'sell-status', 'sell-analytics', 'orders-status', 'market-status', 'market-catalog', 'market-history', 'auction-history', 'journal-history', 'settings', 'access', 'access-history', 'blocked-ips'].includes(method) && !(method === 'action' && ['input', 'menu-pointer'].includes(body?.action))) {
+			if (!['state', 'capabilities', 'sell-status', 'sell-analytics', 'orders-status', 'auto-build-status', 'market-status', 'market-catalog', 'market-history', 'auction-history', 'journal-history', 'settings', 'access', 'access-history', 'blocked-ips'].includes(method) && !(method === 'action' && ['input', 'menu-pointer'].includes(body?.action))) {
 				try { journal.event((method === 'action' && typeof body?.action === 'string' ? body.action : method) + (result.status >= 400 ? ' failed: ' + result.body.error : ' requested.'), { kind: result.status >= 400 ? 'error' : 'info' }); } catch (error) { journal.failure('Log recording failed: ' + error.message); }
 			}
 			return result;
@@ -576,16 +609,17 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		if (method === 'market-catalog') { try { return { status: 200, body: await market.catalog(body) }; } catch (error) { return { status: 400, body: { error: error.message } }; } }
 		if (method === 'market-history') { try { return { status: 200, body: await market.history(body) }; } catch (error) { return { status: 400, body: { error: error.message } }; } }
 		if (method === 'market-start') {
-			if (sell.active() || orders.active()) return { status: 409, body: { error: 'Stop the current inventory job before searching the market.' } };
+			if (sell.active() || orders.active() || autoBuild.active()) return { status: 409, body: { error: 'Stop the current inventory job before searching the market.' } };
 			return { status: 200, body: await market.start(body) };
 		}
-		if (market.active() && ['sell-start', 'sell-resume', 'sell-refresh', 'sell-refresh-containers', 'orders-collect', 'orders-resume'].includes(method)) return { status: 409, body: { error: 'Stop the market search before starting an inventory job.' } };
+		if (['sell-start', 'sell-resume', 'orders-collect', 'orders-resume', 'market-start'].includes(method) && autoBuild.active()) return { status: 409, body: { error: 'Stop Auto Build before starting another inventory job.' } };
+		if ((market.active() || autoBuild.active()) && ['sell-start', 'sell-resume', 'sell-refresh', 'sell-refresh-containers', 'orders-collect', 'orders-resume'].includes(method)) return { status: 409, body: { error: 'Stop the market search or Auto Build before starting an inventory job.' } };
 		if (method === 'orders-status') return { status: 200, body: orders.snapshot() };
 		if (['orders-collect', 'orders-resume'].includes(method)) {
-			if (sell.active()) return { status: 409, body: { error: 'Stop auto sell before starting a separate order collection.' } };
+			if (sell.active() || autoBuild.active()) return { status: 409, body: { error: 'Stop Auto Build or auto sell before starting a separate order collection.' } };
 			return { status: 200, body: await (method === 'orders-collect' ? orders.start(body) : orders.resume(body)) };
 		}
-		if (orders.active() && ['sell-start', 'sell-resume', 'sell-refresh', 'sell-refresh-containers'].includes(method)) return { status: 409, body: { error: 'Stop order collection before starting auto sell.' } };
+		if ((orders.active() || autoBuild.active()) && ['sell-start', 'sell-resume', 'sell-refresh', 'sell-refresh-containers'].includes(method)) return { status: 409, body: { error: 'Stop Auto Build or order collection before starting auto sell.' } };
 		if (method === 'sell-status') return { status: 200, body: sell.snapshot() };
 		if (method === 'sell-analytics') return { status: 200, body: sell.analytics(body ?? {}) };
 		if (method === 'sell-configure') return { status: 200, body: sell.configure(body) };
@@ -606,18 +640,23 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		}
 		if (method === 'connect') {
 			if (!body || typeof body.address !== 'string' || body.address.length < 1 || body.address.length > 255 || /[\u0000-\u0020\u007f]/.test(body.address)) return { status: 400, body: { error: 'address must be a nonempty server address without whitespace or control characters.' } };
-			sell.cancel(); orders.cancel(); market.cancel();
+			sell.cancel(); orders.cancel(); market.cancel(); autoBuild.cancel();
 			return bridge('/connect', 'POST', { address: body.address });
 		}
 		if (method === 'disconnect') {
-			sell.cancel(); orders.cancel(); market.cancel();
+			sell.cancel(); orders.cancel(); market.cancel(); autoBuild.cancel();
 			return bridge('/disconnect', 'POST', {});
 		}
-		if (method === 'stop') { sell.cancel(); orders.cancel(); market.cancel(); }
+		if (method === 'stop') { sell.cancel(); orders.cancel(); market.cancel(); autoBuild.cancel(); }
 		const releasingInput = body?.action === 'input' && Array.isArray(body.controls) && body.controls.length === 0
 			&& (body.keyboard === undefined || Array.isArray(body.keyboard) && body.keyboard.every(event => event?.action === 0));
-		if ((sell.active() || orders.active() || market.active()) && (method === 'enable' || method === 'action' && !releasingInput)) return { status: 409, body: { error: 'An inventory job is running. Stop it before issuing manual actions.' } };
+		if ((sell.active() || orders.active() || market.active() || autoBuild.active()) && (method === 'enable' || method === 'action' && !releasingInput && body?.action !== 'auto-build')) return { status: 409, body: { error: 'An inventory job is running. Stop it before issuing manual actions.' } };
 		if (method === 'action') {
+			if (body?.action === 'auto-build') {
+				if (body.operation === 'start' && (sell.active() || orders.active() || market.active()))
+					return { status: 409, body: { error: 'Stop the current inventory job before starting Auto Build.' } };
+				return autoBuild.action(body);
+			}
 			try { body = prepareAction(body); }
 			catch (error) { return { status: 400, body: { error: error.message } }; }
 		}
@@ -735,7 +774,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 				}
 				if (url.pathname === '/api/session' && request.method === 'DELETE') {
 					const wasGuest = Boolean(guestSession(request));
-					if (!wasGuest && (sell.active() || orders.active() || market.active())) { sell.cancel(); orders.cancel(); market.cancel(); try { await bridge('/stop', 'POST', {}); } catch { } }
+					if (!wasGuest && (sell.active() || orders.active() || market.active() || autoBuild.active())) { sell.cancel(); orders.cancel(); market.cancel(); void autoBuild.cancel(); try { await bridge('/stop', 'POST', {}); } catch { } }
 					const id = sessionId(request);
 					if (wasGuest) guests.delete(id);
 					else sessions.delete(id);
@@ -838,7 +877,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 					if (!bytes) { json(404, { error: 'Market icon not found' }); return; }
 					response.writeHead(200, { 'Content-Type': 'image/png' }); response.end(bytes); return;
 				}
-				const endpoints = { '/api/blocked-ips': ['POST', 'block-ip'], '/api/access': ['GET', 'access'], '/api/access/history': ['POST', 'access-history'], '/api/journal': ['GET', 'journal'], '/api/journal/history': ['POST', 'journal-history'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/connect': ['POST', 'connect'], '/api/disconnect': ['POST', 'disconnect'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/configure': ['POST', 'sell-configure'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
+				const endpoints = { '/api/blocked-ips': ['POST', 'block-ip'], '/api/access': ['GET', 'access'], '/api/access/history': ['POST', 'access-history'], '/api/journal': ['GET', 'journal'], '/api/journal/history': ['POST', 'journal-history'], '/api/state': ['GET', 'state'], '/api/capabilities': ['GET', 'capabilities'], '/api/action': ['POST', 'action'], '/api/connect': ['POST', 'connect'], '/api/disconnect': ['POST', 'disconnect'], '/api/enable': ['POST', 'enable'], '/api/stop': ['POST', 'stop'], '/api/sell': ['GET', 'sell-status'], '/api/sell/configure': ['POST', 'sell-configure'], '/api/sell/resume': ['POST', 'sell-resume'], '/api/orders': ['GET', 'orders-status'], '/api/orders/resume': ['POST', 'orders-resume'], '/api/auto-build': ['GET', 'auto-build-status'], '/api/market': ['GET', 'market-status'], '/api/market/history': ['POST', 'market-history'], '/api/market/catalog': ['POST', 'market-catalog'], '/api/auction-history': ['POST', 'auction-history'] };
 				if (url.pathname === '/api/settings') endpoints['/api/settings'] = request.method === 'POST' ? ['POST', 'save-settings'] : ['GET', 'settings'];
 				if (url.pathname === '/api/touch-layouts') endpoints['/api/touch-layouts'] = request.method === 'POST' ? ['POST', 'save-touch-layout'] : ['GET', 'touch-layouts'];
 				if (url.pathname === '/api/sell' && request.method === 'POST') endpoints['/api/sell'] = ['POST', 'sell-start'];
@@ -896,6 +935,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 	});
 	server.sell = sell;
 	server.orders = orders;
+	server.autoBuild = autoBuild;
 	server.market = market;
 	server.settings = settings;
 	server.ipGuard = ipGuard;
@@ -928,7 +968,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 	server.updateChecker = updateChecker;
 	server.closeSockets = attachSockets(server, { authenticate, authenticateGuest, isGuestEnabled: () => globalSettings.guestEnabled === true, isNetworkAllowed, hasSession, guestSession, redactState, redactSettings, sessionId, resolveClientIp, request: dispatch, channel: streams.channel, sell, orders, market, journal, settings, ipGuard, accessLog, p2p, updateChecker, onConnection: postBridgeMessage });
 	server.on('listening', () => { if (getPassword) void watchPassword(); syncP2pFromSettings(); if (checkUpdatesOnStart) updateChecker.schedule(); journalRecorder = recordJournal({ journal, channel: streams.channel, sell, orders, market }); if (recordMarket) recorder = createMarketRecorder({ channel: streams.channel, store: marketDatabase, isScanning: market.active, onStatus: market.captureStatus }); });
-	server.on('close', () => { clearTimeout(passwordWatch); updateChecker.stop(); p2p.stop(); recorder?.close(); journalRecorder?.close(); sell.close?.(); sell.cancel(); orders.close?.(); orders.cancel(); market.cancel(); streams.close(); });
+	server.on('close', () => { clearTimeout(passwordWatch); updateChecker.stop(); p2p.stop(); recorder?.close(); journalRecorder?.close(); sell.close?.(); sell.cancel(); orders.close?.(); orders.cancel(); market.cancel(); void autoBuild.cancel(); streams.close(); });
 	return server;
 }
 
@@ -1069,9 +1109,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		if (stopping) return;
 		stopping = true;
 		try {
-			if (server.sell.active() || server.orders.active() || server.market.active()) {
+			if (server.sell.active() || server.orders.active() || server.market.active() || server.autoBuild.active()) {
 				await server.dispatch('stop', {});
-				await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]);
+				await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled(), server.autoBuild.cancel()]);
 			}
 		} catch { }
 		await serverVite?.close();

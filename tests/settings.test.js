@@ -42,6 +42,16 @@ test('global settings persist across restarts, redact guestPassword from guests,
 	const initial = await (await fetch(base + '/api/settings', { headers: ownerHeaders })).json();
 	assert.deepEqual(initial, {
 		autoSellEnabled: false,
+		autoBuildEnabled: false,
+		autoBuildSkipWater: true,
+		autoBuildSkipLava: true,
+		autoBuildAllowGive: false,
+		autoBuildCollectChests: false,
+		autoBuildCollectOrders: false,
+		autoBuildBuyAuction: false,
+		autoBuildStashInventory: false,
+		autoBuildFillContainers: false,
+		autoBuildMaxAuctionPrice: 0,
 		guestEnabled: true,
 		guestPassword: 'guest',
 		guestStreamEnabled: true,
@@ -135,7 +145,7 @@ test('global settings persist across restarts, redact guestPassword from guests,
 
 	// Changing guest password revokes active guest control socket
 	const controlClosed = once(guestControl, 'close');
-	await remoteA.saveSettings({ autoSellEnabled: true, guestPassword: 'new-guest-pw' });
+	await remoteA.saveSettings({ autoSellEnabled: true, autoBuildEnabled: true, autoBuildSkipLava: false, autoBuildMaxAuctionPrice: 40_000, guestPassword: 'new-guest-pw' });
 	const [controlCloseCode] = await controlClosed;
 	assert.equal(controlCloseCode, 4401);
 	await new Promise(resolve => setTimeout(resolve, 30));
@@ -157,6 +167,16 @@ test('global settings persist across restarts, redact guestPassword from guests,
 	const afterRestart = await (await fetch(restartedBase + '/api/settings', { headers: ownerHeaders })).json();
 	assert.deepEqual(afterRestart, {
 		autoSellEnabled: true,
+		autoBuildEnabled: true,
+		autoBuildSkipWater: true,
+		autoBuildSkipLava: false,
+		autoBuildAllowGive: false,
+		autoBuildCollectChests: false,
+		autoBuildCollectOrders: false,
+		autoBuildBuyAuction: false,
+		autoBuildStashInventory: false,
+		autoBuildFillContainers: false,
+		autoBuildMaxAuctionPrice: 40_000,
 		guestEnabled: false,
 		guestPassword: 'new-guest-pw',
 		guestStreamEnabled: false,

@@ -1,0 +1,30 @@
+import { test, expect } from '@playwright/test';
+import { fixture } from '../fixture.js';
+
+test('Automation enables the single-player Auto Build tab, start and stop, and live steps', async ({ page, request }) => {
+	const state = fixture();
+	state.session = 'auto-build-ui';
+	state.enabled = true;
+	state.multiplayer = false;
+	delete state.serverAddress;
+	state.capabilities.actions.push('auto-build');
+	Object.assign(state.screen, { interactive: false, gameplay: true, slots: [] });
+	await request.post('/__fixture', { data: { state } });
+	await page.goto('/settings/automation');
+	await page.getByLabel('Password', { exact: true }).fill('foobar');
+	await page.getByRole('button', { name: 'Connect to your client' }).click();
+	const tab = page.getByRole('navigation', { name: 'Remote views' }).getByRole('button', { name: 'Auto Build', exact: true });
+	await expect(tab).toHaveCount(0);
+	await page.getByLabel('Enable Auto Build tab').check();
+	await tab.click();
+	await expect(page).toHaveURL(/\/auto-build$/);
+	await expect(page.getByLabel('Skip water')).toBeChecked();
+	await expect(page.getByLabel('Skip lava')).toBeChecked();
+	await expect(page.getByLabel('Allow /give in multiplayer')).not.toBeChecked();
+	await page.getByRole('button', { name: 'Start build' }).click();
+	await expect(page.getByRole('progressbar', { name: 'Verified blocks' })).toHaveAttribute('value', '8');
+	await expect(page.getByRole('list', { name: 'Build steps' })).toContainText('Verified stone');
+	await expect(page.getByRole('img', { name: 'Top-down view of your position, build target, storage and current walking route' })).toBeVisible();
+	await page.getByRole('button', { name: 'Stop build' }).click();
+	await expect(page.getByText('Stopped.', { exact: true })).toBeVisible();
+});

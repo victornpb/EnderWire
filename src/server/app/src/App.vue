@@ -280,6 +280,11 @@
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :view="ui.market.view" :capture="ui.market.run.capture" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :last-item="ui.market.lastItem" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @close="closeMarketItem" @open-buy="openMarketItemInBuy" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
+				<AutoBuildView v-else-if="ui.tab === 'auto-build' && autoBuildAvailable"
+					:run="ui.state.autoBuild" :supply="ui.buildSupply" :state="ui.state" :settings="ui.globalSettings"
+					:active="buildActive" :can-start="canAct && !buildStartHint" :can-stop="ui.state.enabled && !ui.offline"
+					:busy="ui.buildBusy" :saving="ui.settingsSaving" :start-hint="buildStartHint"
+					@start="controlAutoBuild('start')" @stop="controlAutoBuild('stop')" @setting="saveBuildSetting" />
 				<template v-else-if="boardView">
 					<div class="view-actions">
 						<template v-if="containerOpen"><h1>{{ containerTitle }}</h1><button class="inv-btn" :disabled="!canHoldInput" @click="closeMenu"><UiIcon name="close" /><span>Close menu</span></button></template>
@@ -555,6 +560,18 @@
 										<p class="cp-warning" role="note"><strong>Use at your own risk:</strong> Auto Sell is technically against DonutSMP rules and can get your account banned. Although it only automates routine actions you can do manually in-game as a minor convenience and quality-of-life feature rather than providing a significant advantage, enabling it is entirely at your own risk.</p>
 									</div>
 								</div>
+								<div v-if="!ui.guest" class="cp-card">
+									<div class="cp-card-body cp-settings-list">
+										<label class="cp-setting-row cp-toggle-row">
+											<span class="cp-setting-info"><span class="cp-setting-title">Enable Auto Build tab</span></span>
+											<span class="cp-switch-wrap">
+												<input class="cp-toggle-input" type="checkbox" :checked="ui.globalSettings.autoBuildEnabled"
+													:disabled="ui.settingsSaving || buildActive" @change="saveBuildSetting('autoBuildEnabled', $event.target.checked)">
+												<span class="cp-switch" aria-hidden="true"></span>
+											</span>
+										</label>
+									</div>
+								</div>
 								<SellTimingSettings v-if="!ui.guest" :timing="ui.sell.timing" :disabled="ui.sell.running || ui.sell.starting || ui.sell.refreshingAuction" @update:timing="editSell('timing', $event)" />
 							</div>
 							<div v-else-if="activeSettingsSection === 'connections' && !ui.guest" class="cp-group">
@@ -689,6 +706,7 @@ import { expectValue } from '../../shared/bridge.js';
 import MarketView from './components/MarketView.vue';
 import OrdersView from './components/OrdersView.vue';
 import SellView from './components/SellView.vue';
+import AutoBuildView from './components/AutoBuildView.vue';
 import SellTimingSettings from './components/SellTimingSettings.vue';
 import GuestAccessPanel from './components/GuestAccessPanel.vue';
 import RemoteAccessPanel from './components/RemoteAccessPanel.vue';
@@ -713,7 +731,7 @@ const chatDock = useTemplateRef('chat-dock');
 const chatPageInput = useTemplateRef('chat-page-input');
 const buyConfirmDialogEl = useTemplateRef('buy-confirm-dialog');
 const donutTabs = [{ id: 'buy', label: 'Buy Auction' }, { id: 'market', label: 'Market' }, { id: 'sell', label: 'Auto Sell' }, { id: 'orders', label: 'Orders' }];
-const tabs = [{ id: 'live', label: 'Live', icon: 'live' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP' }, { id: 'chat', label: 'Chat' }, { id: 'settings', label: 'Settings' }];
+const tabs = [{ id: 'live', label: 'Live', icon: 'live' }, { id: 'inventory', label: 'Inventory' }, { id: 'donutsmp', label: 'DonutSMP' }, { id: 'auto-build', label: 'Auto Build', icon: 'place' }, { id: 'chat', label: 'Chat' }, { id: 'settings', label: 'Settings' }];
 const modes = [{ id: 'interact', label: 'Interact' }, { id: 'inspect', label: 'Inspect' }, { id: 'left', label: 'Left click' }, { id: 'right', label: 'Right click' }, { id: 'quick-move', label: 'Shift click' }];
 const touchDevice = matchMedia('(pointer: coarse)').matches;
 const mobileLaunch = touchDevice || innerWidth <= 760;
@@ -806,7 +824,12 @@ function readRouteLocation() {
 }
 const initialP2pRoom = extractInitialP2pRoom();
 const initialP2pPin = extractInitialP2pPin();
-const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, p2pEditingRoom: !initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, globalSettings: { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, networkScope: 'all', checkForUpdates: true, includePrerelease: false, p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, update: { currentVersion: appVersion, latestVersion: null, latestPrerelease: false, releaseUrl: 'https://github.com/victornpb/EnderWire/releases/latest', available: false, checking: false, checkedAt: null, error: null }, network: { host: '0.0.0.0', port: 3000, canChangeHost: false, canChangePassword: false }, savingHost: false, savingPassword: false, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
+const buildDefaults = {
+	autoBuildEnabled: false, autoBuildSkipWater: true, autoBuildSkipLava: true, autoBuildAllowGive: false,
+	autoBuildCollectChests: false, autoBuildCollectOrders: false, autoBuildBuyAuction: false,
+	autoBuildStashInventory: false, autoBuildFillContainers: false, autoBuildMaxAuctionPrice: 0
+};
+const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, p2pEditingRoom: !initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, buildSupply: {}, buildBusy: false, globalSettings: { ...buildDefaults, guestEnabled: false, guestPassword: '', guestStreamEnabled: true, networkScope: 'all', checkForUpdates: true, includePrerelease: false, p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, update: { currentVersion: appVersion, latestVersion: null, latestPrerelease: false, releaseUrl: 'https://github.com/victornpb/EnderWire/releases/latest', available: false, checking: false, checkedAt: null, error: null }, network: { host: '0.0.0.0', port: 3000, canChangeHost: false, canChangePassword: false }, savingHost: false, savingPassword: false, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 ui.trustedP2pPin = initialP2pPin;
 ui.trustedP2pRoom = initialP2pPin ? initialP2pRoom : '';
 let chatTimer;
@@ -884,7 +907,9 @@ const connectionIndicatorLabel = computed(() => {
 	return connectionBreakdownText.value ? `${total} connected (${connectionBreakdownText.value})` : `${total} connected`;
 });
 const connectionIndicatorTitle = computed(() => ui.guest ? connectionIndicatorLabel.value : `${connectionIndicatorLabel.value} — View active connections and history`);
-const remoteTabs = computed(() => tabs.filter(tab => (tab.id !== 'donutsmp' || onDonutSmp.value) && (tab.id !== 'live' || canWatchStream.value) && (tab.id !== 'settings' || ui.showSettingsTab)));
+const buildActive = computed(() => Boolean(ui.state.autoBuild?.active || ui.buildSupply.active));
+const autoBuildAvailable = computed(() => !ui.guest && (ui.globalSettings.autoBuildEnabled || buildActive.value));
+const remoteTabs = computed(() => tabs.filter(tab => (tab.id !== 'auto-build' || autoBuildAvailable.value) && (tab.id !== 'donutsmp' || onDonutSmp.value) && (tab.id !== 'live' || canWatchStream.value) && (tab.id !== 'settings' || ui.showSettingsTab)));
 const isMobileLayout = computed(() => touchDevice || ui.viewport.width <= 760);
 const autoSellAvailable = computed(() => ui.autoSellEnabled || Boolean(ui.sell?.running));
 const visibleDonutTabs = computed(() => donutTabs.filter(tab => tab.id !== 'sell' || autoSellAvailable.value));
@@ -931,6 +956,8 @@ function setShowSettingsTab(enabled) {
 function applySettings(value) {
 	if (!value || typeof value !== 'object') return;
 	if (Object.hasOwn(value, 'autoSellEnabled')) ui.autoSellEnabled = value.autoSellEnabled === true;
+	for (const key of Object.keys(buildDefaults)) if (Object.hasOwn(value, key)) ui.globalSettings[key] = value[key];
+	if (ui.tab === 'auto-build' && !autoBuildAvailable.value) changeTab('inventory', { automatic: true });
 	if (Object.hasOwn(value, 'guestEnabled')) ui.globalSettings.guestEnabled = value.guestEnabled === true;
 	if (Object.hasOwn(value, 'guestStreamEnabled')) ui.globalSettings.guestStreamEnabled = value.guestStreamEnabled !== false;
 	if (Object.hasOwn(value, 'guestPassword')) ui.globalSettings.guestPassword = typeof value.guestPassword === 'string' ? value.guestPassword : '';
@@ -1175,6 +1202,52 @@ async function unblockIp(ip) {
 		ui.error = error.message;
 	}
 }
+const buildStartHint = computed(() => {
+	if (buildActive.value) return '';
+	if (!ui.state.capabilities?.actions?.includes('auto-build')) return 'Update the EnderWire mod to use Auto Build.';
+	if (!ui.state.enabled) return 'Enable controls to start a build.';
+	if (!ui.state.screen?.gameplay || ui.state.worldPaused) return 'Close the Minecraft menu, then start with one visible BuildPrint placement.';
+	return '';
+});
+
+function saveBuildSetting(key, value) {
+	if (key === 'autoBuildMaxAuctionPrice' && (!Number.isSafeInteger(value) || value < 0)) {
+		ui.error = 'Enter a whole auction price of 0 or more.';
+		return;
+	}
+	return saveGlobalSettings({ [key]: value });
+}
+
+async function controlAutoBuild(operation) {
+	if (!ui.remote || ui.buildBusy || ui.guest) return;
+	ui.buildBusy = true;
+	ui.error = '';
+	try {
+		const result = await ui.remote.action(ui.state, 'auto-build', { operation });
+		if (result.state) applyState(result.state);
+		ui.buildSupply = await ui.remote.autoBuildStatus();
+	} catch (error) {
+		ui.error = error.message;
+	} finally {
+		ui.buildBusy = false;
+	}
+}
+
+watch(() => [ui.remote, ui.tab === 'auto-build', buildActive.value, ui.offline, ui.guest], ([remote, visible, active, offline, guest], _, onCleanup) => {
+	if (!remote || (!visible && !active) || offline || guest) return;
+	const controller = new AbortController();
+	let timer;
+	function poll() {
+		remote.autoBuildStatus(controller.signal).then(state => {
+			if (!controller.signal.aborted) ui.buildSupply = state;
+		}).catch(() => {}).finally(() => {
+			if (!controller.signal.aborted) timer = setTimeout(poll, 900);
+		});
+	}
+	onCleanup(() => { clearTimeout(timer); controller.abort(); });
+	poll();
+}, { immediate: true });
+
 async function setAutoSellEnabled(enabled) {
 	await saveGlobalSettings({ autoSellEnabled: Boolean(enabled) });
 }
@@ -1624,8 +1697,9 @@ const containerOpen = computed(() => Boolean(ui.state.screen?.interactive && !ui
 const containerTitle = computed(() => String(ui.state.screen?.title || '').replace(/\u00a7[0-9a-fk-or]/gi, '').trim() || 'Container');
 const hasSidebar = computed(() => Boolean(ui.selected && boardView.value));
 const updated = computed(() => ui.state.protocolVersion >= 2);
-const isRunning = computed(() => ui.sell.running || ui.sell.refreshingAuction || ui.orders.run.running || ui.market.run.running || ui.market.watchlistRun.running);
+const isRunning = computed(() => buildActive.value || ui.sell.running || ui.sell.refreshingAuction || ui.orders.run.running || ui.market.run.running || ui.market.watchlistRun.running);
 const activeTask = computed(() => {
+	if (buildActive.value) return 'Auto Build';
 	if (ui.sell.running) return 'Auto Sell';
 	if (ui.sell.refreshingAuction) return 'the auction refresh';
 	if (ui.orders.run.running) return 'Order collection';
@@ -1752,6 +1826,7 @@ function changeTab(tab, { donutTab = ui.donutTab, settingsSection = ui.settingsS
 	// The first game snapshot and job updates must leave explicit URLs available for restoration after login.
 	if (automatic && !ui.remote && readTabRoute()) return;
 	if (tab === 'live' && !canWatchStream.value) tab = 'inventory';
+	if (tab === 'auto-build' && !autoBuildAvailable.value) tab = 'inventory';
 	if (tab === 'donutsmp' && !onDonutSmp.value) tab = 'inventory';
 	if (tab === 'donutsmp' && donutTab === 'sell' && !autoSellAvailable.value) donutTab = 'buy';
 	if (tab === 'settings') {
@@ -2446,7 +2521,7 @@ async function disconnect(skipStop = false) {
 			const response = await fetch('/api/session', { method: 'DELETE' });
 			if (!response.ok) throw new Error('Could not clear the saved session');
 		}
-		ui.remote.close(); ui.chatOverlay = []; ui.accessToasts = []; prevAccessById = new Map(); accessInitialized = false; accessToastHovered = false; ui.autoSellEnabled = false; ui.yourIp = ''; ui.yourConnId = ''; ui.ipGuard = { blocked: [], cooldowns: [] }; ui.globalSettings = { guestEnabled: false, guestPassword: '', guestStreamEnabled: true, p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }; ui.p2p = { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, peers: 0, lastError: '' }; ui.access = { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }; ui.journal = { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }; chatSession = undefined; ui.remote = null; ui.state = {}; ui.selected = null; ui.notice = ''; ui.error = ''; ui.loginError = '';
+		ui.remote.close(); ui.chatOverlay = []; ui.accessToasts = []; prevAccessById = new Map(); accessInitialized = false; accessToastHovered = false; ui.autoSellEnabled = false; ui.buildSupply = {}; ui.yourIp = ''; ui.yourConnId = ''; ui.ipGuard = { blocked: [], cooldowns: [] }; ui.globalSettings = { ...buildDefaults, guestEnabled: false, guestPassword: '', guestStreamEnabled: true, p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }; ui.p2p = { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, peers: 0, lastError: '' }; ui.access = { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }; ui.journal = { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }; chatSession = undefined; ui.remote = null; ui.state = {}; ui.selected = null; ui.notice = ''; ui.error = ''; ui.loginError = '';
 	} catch (error) { ui.error = error.message; }
 }
 async function act(action, fields = {}) {

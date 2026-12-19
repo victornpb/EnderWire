@@ -9,7 +9,7 @@ export function createRemote({ baseUrl = '', password, p2p = null, fetchImpl = g
 	const subscribers = new Set();
 	async function request(path, body, signal) {
 		if (live) return live.request(path, body, signal);
-		const endpoint = path === 'block-ip' || path === 'blocked-ips' ? 'blocked-ips' : path === 'access-history' ? 'access/history' : path === 'save-settings' ? 'settings' : path === 'journal-history' ? 'journal/history' : path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-configure' ? 'sell/configure' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : path === 'sell-refresh' ? 'sell/refresh' : path === 'sell-containers' ? 'sell/containers' : path === 'sell-refresh-containers' ? 'sell/containers/refresh' : path === 'sell-analytics' ? 'sell/analytics' : path === 'sell-skip-cooldown' ? 'sell/skip-cooldown' : path === 'suggest' ? 'suggest' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
+		const endpoint = path === 'auto-build-status' ? 'auto-build' : path === 'block-ip' || path === 'blocked-ips' ? 'blocked-ips' : path === 'access-history' ? 'access/history' : path === 'save-settings' ? 'settings' : path === 'journal-history' ? 'journal/history' : path === 'market-catalog' ? 'market/catalog' : path === 'market-history' ? 'market/history' : ['market-start', 'market-status'].includes(path) ? 'market' : ['orders-collect', 'orders-status'].includes(path) ? 'orders' : path === 'orders-resume' ? 'orders/resume' : path === 'sell-configure' ? 'sell/configure' : path === 'sell-resume' ? 'sell/resume' : path === 'sell-toggle' ? 'sell/toggle' : path === 'sell-refresh' ? 'sell/refresh' : path === 'sell-containers' ? 'sell/containers' : path === 'sell-refresh-containers' ? 'sell/containers/refresh' : path === 'sell-analytics' ? 'sell/analytics' : path === 'sell-skip-cooldown' ? 'sell/skip-cooldown' : path === 'suggest' ? 'suggest' : ['sell-start', 'sell-status'].includes(path) ? 'sell' : path;
 		return requestHttp(endpoint, body, signal);
 	}
 	async function requestHttp(endpoint, body, signal) {
@@ -66,6 +66,7 @@ export function createRemote({ baseUrl = '', password, p2p = null, fetchImpl = g
 		suggestChat: (text, cursor, explicit = false) => request('suggest', { text, cursor, explicit }),
 		connectServer: (address, signal) => request('connect', { address }, signal),
 		disconnect: () => request('disconnect', {}),
+		autoBuildStatus: signal => request('auto-build-status', undefined, signal),
 		startSell: (config, signal) => request('sell-start', { ...config, id: createRequestId() }, signal),
 		configureSell: config => request('sell-configure', config),
 		refreshSellAuction: config => request('sell-refresh', config),

@@ -1,6 +1,9 @@
 package com.victornpb.mcremote;
 
 import java.util.*;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import net.fabricmc.loader.api.FabricLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -21,6 +24,15 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.DoubleBlockCombiner;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
+import net.minecraft.world.level.block.state.properties.ChestType;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.DispenserMenu;
+import net.minecraft.world.inventory.HopperMenu;
+import net.minecraft.world.inventory.ShulkerBoxMenu;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -58,6 +70,129 @@ final class AutoBuild {
 	private final List<BuildContents.Stack> stock = new ArrayList<>();
 	private boolean stocking;
 	private int openWait;
+	private Object stockMenu;
+	private Object worldIdentity;
+	private boolean remote, fillContainers;
+	private JsonObject settings;
+	private Item missingItem;
+	private int missingCount, desiredCount, materialsRequest;
+	private int total, totalStock, remainingStock;
+	private JsonObject buildBounds;
+	private Set<String> requiredItems = Set.of();
+	private BlockPos currentTarget;
+	private final Set<BlockPos> verified = new HashSet<>();
+	private final Deque<JsonObject> steps = new ArrayDeque<>();
+
+	boolean controlsGame() { return plan != null && missingItem == null; }
+
+	void stopRemote(Minecraft client) {
+		if (remote && plan != null) finish(client, "Stopped.");
+	}
+
+	void action(Minecraft client, JsonObject action) {
+		switch (action.get("operation").getAsString()) {
+			case "start" -> {
+				if (plan != null || client.gui.screen() != null || client.isPaused())
+					throw new IllegalArgumentException("Start Auto Build from the game view with an idle builder.");
+				var options = action.getAsJsonObject("settings");
+				var parsed = new JsonObject();
+				for (String key : List.of("skipWater", "skipLava", "allowGive", "collectChests", "collectOrders",
+					"buyAuction", "stashInventory", "fillContainers")) {
+					var value = options == null ? null : options.get(key);
+					if (value != null && (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()))
+						throw new IllegalArgumentException("Invalid Auto Build setting: " + key);
+					parsed.addProperty(key, value == null ? key.equals("skipWater") || key.equals("skipLava") : value.getAsBoolean());
+				}
+				settings = parsed;
+				try {
+					start(client, false, false, true);
+				} catch (Exception | LinkageError error) {
+					settings = null;
+					throw new IllegalArgumentException("Cannot load BuildPrint placement: " + error.getMessage());
+				}
+			}
+			case "stop" -> {
+				if (plan != null) finish(client, "Stopped.");
+			}
+			case "materials-ready", "materials-retry", "materials-failed" -> {
+				if (!remote || missingItem == null) throw new IllegalArgumentException("No material request is pending.");
+				if (!action.has("materialsRequest") || action.get("materialsRequest").getAsInt() != materialsRequest)
+					throw new IllegalArgumentException("Material request changed.");
+				if (action.get("operation").getAsString().equals("materials-failed")) {
+					finish(client, action.has("reason") ? action.get("reason").getAsString() : "Could not obtain the requested materials.");
+					return;
+				}
+				var inventory = client.player.getInventory();
+				if (action.get("operation").getAsString().equals("materials-retry")) {
+					if ((!client.hasSingleplayerServer() && !option("allowGive")) || inventory.getFreeSlot() < 0)
+						throw new IllegalArgumentException("A free slot and /give are required to retry.");
+					missingItem = null;
+					missingCount = 0;
+					requested = null;
+					delay = 3;
+					return;
+				}
+				boolean available = false;
+				for (int slot = 0; slot < 36; slot++) {
+					var stack = inventory.getItem(slot);
+					if (stack.is(missingItem) && stack.getCount() >= missingCount && (!stocking
+						|| ItemStack.isSameItemSameComponents(stack, missingItem.getDefaultInstance()))) {
+						available = true;
+						break;
+					}
+				}
+				if (!available) throw new IllegalArgumentException("The requested material is still missing.");
+				progress(client, "Received " + BuiltInRegistries.ITEM.getKey(missingItem) + ".");
+				missingItem = null;
+				missingCount = 0;
+				requested = null;
+				delay = 3;
+			}
+			default -> throw new IllegalArgumentException("Unknown Auto Build operation.");
+		}
+	}
+
+	JsonObject snapshot() {
+		var data = new JsonObject();
+		data.addProperty("active", plan != null);
+		data.addProperty("status", status);
+		data.addProperty("phase", plan == null ? "idle" : missingItem != null ? "materials"
+			: stocking ? "containers" : layer.isEmpty() && !supports.isEmpty() ? "cleanup" : "building");
+		data.addProperty("total", total);
+		data.addProperty("completed", verified.size());
+		if (currentTarget != null) data.add("target", position(currentTarget));
+		if (buildBounds != null) data.add("buildBounds", buildBounds);
+		if (missingItem != null) {
+			data.addProperty("missingItem", BuiltInRegistries.ITEM.getKey(missingItem).toString());
+			data.addProperty("missingCount", missingCount);
+			data.addProperty("desiredCount", desiredCount);
+			var items = new JsonArray();
+			requiredItems.forEach(items::add);
+			data.add("requiredItems", items);
+			data.addProperty("materialsRequest", materialsRequest);
+		}
+		if (settings != null) data.add("settings", settings.deepCopy());
+		var recent = new JsonArray();
+		steps.forEach(recent::add);
+		data.add("steps", recent);
+		var contents = new JsonObject();
+		contents.addProperty("total", totalStock);
+		contents.addProperty("remaining", plan == null ? remainingStock : stock.size());
+		if (stocking && !stock.isEmpty()) contents.add("target", position(stock.getFirst().pos()));
+		data.add("containers", contents);
+		return data;
+	}
+
+
+	private static JsonObject position(BlockPos pos) {
+		var result = new JsonObject();
+		result.addProperty("x", pos.getX());
+		result.addProperty("y", pos.getY());
+		result.addProperty("z", pos.getZ());
+		return result;
+	}
+
+	private boolean option(String key) { return settings != null && settings.get(key).getAsBoolean(); }
 
 	void register() {
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registry) -> dispatcher.register(ClientCommands.literal("autobuild")
@@ -128,42 +263,7 @@ final class AutoBuild {
 			return 0;
 		}
 		try {
-			stock.clear();
-			var snapshot = BuildPlan.read(client, loadItems ? stock : null, only);
-			if (loadItems) {
-				stock.removeIf(stack -> !client.level.getBlockState(stack.pos()).is(snapshot.get(stack.pos()).getBlock()));
-				if (stock.isEmpty()) {
-					message(client, "No placed containers with supported contents.");
-					return 0;
-				}
-			}
-			journal = client.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
-				.resolve("auto-build-supports-" + client.level.dimension().identifier().toString().replaceAll("[^a-z0-9._-]", "_") + ".txt");
-			supports.clear();
-			if (!loadItems && Files.exists(journal)) {
-				for (String line : Files.readAllLines(journal)) {
-					var parts = line.split(" ");
-					var pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
-					if (!client.level.hasChunkAt(pos))
-						throw new IllegalStateException("Move closer to saved support " + pos.toShortString() + " and retry.");
-					// A support can be removed before the journal is saved, or be lost
-					// when the world rolls back to an earlier autosave.
-					var state = client.level.getBlockState(pos);
-					if (state.isAir()) continue;
-					if (snapshot.containsKey(pos) || !(state.is(Blocks.DIRT) || state.is(Blocks.SCAFFOLDING))
-						|| snapshot.keySet().stream().noneMatch(block -> block.distSqr(pos) <= 36))
-						throw new IllegalStateException("Check saved support " + pos.toShortString() + " before resuming this placement.");
-					supports.add(pos);
-				}
-				saveSupports();
-			}
-			player = client.player;
-			originalSlot = client.player.getInventory().getSelectedSlot();
-			plan = snapshot;
-			stocking = loadItems;
-			delay = 5;
-			if (loadItems) message(client, "Checking " + stock.size() + " schematic container slots.");
-			else message(client, "Loaded " + plan.size() + " blocks. Using /give for missing materials.");
+			start(client, loadItems, only, false);
 			return 1;
 		} catch (Exception | LinkageError error) {
 			source.sendFeedback(Component.literal("Cannot load BuildPrint placement: " + error));
@@ -171,9 +271,86 @@ final class AutoBuild {
 		}
 	}
 
+	private void start(Minecraft client, boolean loadItems, boolean only, boolean gateway) throws Exception {
+		if (client.player == null || client.level == null) throw new IllegalStateException("Join a world first.");
+		stock.clear();
+		fillContainers = gateway && option("fillContainers");
+		var snapshot = BuildPlan.read(client, loadItems || fillContainers ? stock : null, only);
+		if (loadItems) {
+			stock.removeIf(stack -> !client.level.getBlockState(stack.pos()).is(snapshot.get(stack.pos()).getBlock()));
+			if (stock.isEmpty()) throw new IllegalStateException("No placed containers with supported contents.");
+		}
+		var dimension = client.level.dimension().identifier().toString().replaceAll("[^a-z0-9._-]", "_");
+		var integrated = client.getSingleplayerServer();
+		if (integrated != null) {
+			journal = integrated.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+				.resolve("auto-build-supports-" + dimension + ".txt");
+		} else {
+			var server = client.getCurrentServer();
+			if (server == null) throw new IllegalStateException("The multiplayer server address is unavailable.");
+			var key = UUID.nameUUIDFromBytes(server.ip.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			journal = FabricLoader.getInstance().getConfigDir().resolve("auto-build-supports-" + key + "-" + dimension + ".txt");
+		}
+		supports.clear();
+		if (!loadItems && Files.exists(journal)) {
+			for (String line : Files.readAllLines(journal)) {
+				var parts = line.split(" ");
+				var pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+				if (!client.level.hasChunkAt(pos))
+					throw new IllegalStateException("Move closer to saved support " + pos.toShortString() + " and retry.");
+				var state = client.level.getBlockState(pos);
+				if (state.isAir()) continue;
+				if (snapshot.containsKey(pos) || !(state.is(Blocks.DIRT) || state.is(Blocks.SCAFFOLDING))
+					|| snapshot.keySet().stream().noneMatch(block -> block.distSqr(pos) <= 36))
+					throw new IllegalStateException("Check saved support " + pos.toShortString() + " before resuming this placement.");
+				supports.add(pos);
+			}
+			saveSupports();
+		}
+		player = client.player;
+		worldIdentity = client.level;
+		originalSlot = client.player.getInventory().getSelectedSlot();
+		remote = gateway;
+		plan = snapshot;
+		buildBounds = bounds(snapshot.keySet());
+		stocking = loadItems;
+		steps.clear();
+		verified.clear();
+		currentTarget = null;
+		total = loadItems ? 0 : (int) plan.values().stream().filter(state -> !skipFluid(state)).count();
+		totalStock = stock.size();
+		delay = 5;
+		if (loadItems) message(client, "Checking " + stock.size() + " schematic container slots.");
+		else message(client, "Loaded " + total + " block positions.");
+	}
+
+	private static JsonObject bounds(Set<BlockPos> positions) {
+		int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+		int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+		for (var pos : positions) {
+			minX = Math.min(minX, pos.getX()); maxX = Math.max(maxX, pos.getX());
+			minY = Math.min(minY, pos.getY()); maxY = Math.max(maxY, pos.getY());
+			minZ = Math.min(minZ, pos.getZ()); maxZ = Math.max(maxZ, pos.getZ());
+		}
+		var result = new JsonObject();
+		result.addProperty("minX", minX); result.addProperty("maxX", maxX);
+		result.addProperty("minY", minY); result.addProperty("maxY", maxY);
+		result.addProperty("minZ", minZ); result.addProperty("maxZ", maxZ);
+		return result;
+	}
+
 	private void message(Minecraft client, String text) {
-		status = text;
+		progress(client, text);
 		client.gui.hud.getChat().addClientSystemMessage(Component.literal("Auto build: " + text));
+	}
+
+	private void progress(Minecraft client, String text) {
+		status = text;
+		var step = new JsonObject();
+		step.addProperty("at", System.currentTimeMillis());
+		step.addProperty("text", text);
+		steps.add(step);
+		if (steps.size() > 80) steps.removeFirst();
 	}
 
 	private void saveSupports() {
@@ -200,9 +377,20 @@ final class AutoBuild {
 	private void finish(Minecraft client, String reason) {
 		release(client);
 		if (client.player == player) client.player.getInventory().setSelectedSlot(originalSlot);
+		if (stocking && openWait > 0 && client.player == player
+			&& client.player.containerMenu != client.player.inventoryMenu && client.player.containerMenu.getCarried().isEmpty())
+			client.player.closeContainer();
 		if (!supports.isEmpty()) reason += " Temporary supports remaining: " + supports;
 		plan = null;
-		player = null;
+		player = worldIdentity = null;
+		remote = fillContainers = false;
+		currentTarget = null;
+		missingItem = null;
+		missingCount = desiredCount = 0;
+		buildBounds = null;
+		requiredItems = Set.of();
+		remainingStock = stock.size();
+		settings = null;
 		temporary = null;
 		accessScaffold = false;
 		editingSign = false;
@@ -210,6 +398,7 @@ final class AutoBuild {
 		repairFacing = false;
 		stocking = false;
 		openWait = 0;
+		stockMenu = null;
 		stock.clear();
 		requested = null;
 		layer.clear();
@@ -239,13 +428,13 @@ final class AutoBuild {
 		mining = false;
 	}
 
-	private static boolean skipFluid(BlockState state) {
-		return AutoBuildSettings.skipWater() && (state.is(Blocks.WATER) || state.is(Blocks.BUBBLE_COLUMN))
-			|| AutoBuildSettings.skipLava() && state.is(Blocks.LAVA);
+	private boolean skipFluid(BlockState state) {
+		return (remote ? option("skipWater") : AutoBuildSettings.skipWater()) && (state.is(Blocks.WATER) || state.is(Blocks.BUBBLE_COLUMN))
+			|| (remote ? option("skipLava") : AutoBuildSettings.skipLava()) && state.is(Blocks.LAVA);
 	}
 
-	private static BlockState placementState(BlockState desired, BlockState actual) {
-		if (AutoBuildSettings.skipWater() && desired.hasProperty(BlockStateProperties.WATERLOGGED)
+	private BlockState placementState(BlockState desired, BlockState actual) {
+		if ((remote ? option("skipWater") : AutoBuildSettings.skipWater()) && desired.hasProperty(BlockStateProperties.WATERLOGGED)
 			&& desired.getValue(BlockStateProperties.WATERLOGGED)) {
 			boolean wet = actual.hasProperty(BlockStateProperties.WATERLOGGED) && actual.getValue(BlockStateProperties.WATERLOGGED);
 			return desired.setValue(BlockStateProperties.WATERLOGGED, wet);
@@ -256,10 +445,11 @@ final class AutoBuild {
 	private void tick(Minecraft client) {
 		var p = client.player;
 		var world = client.level;
-		if (p == null || p != player || world == null || !p.isAlive() || !client.hasSingleplayerServer()) {
+		if (p == null || p != player || world == null || world != worldIdentity || !p.isAlive()) {
 			finish(client, "Player or world changed.");
 			return;
 		}
+		if (missingItem != null || client.isPaused()) return;
 		if (stocking && (openWait > 0 || client.gui.screen() == null)) {
 			if (delay > 0) delay--;
 			else stockContainer(client);
@@ -305,7 +495,11 @@ final class AutoBuild {
 					continue;
 				}
 				var actualState = world.getBlockState(pos);
-				if (BuildPlacement.matches(actualState, placementState(state, actualState))) continue;
+				if (BuildPlacement.matches(actualState, placementState(state, actualState))) {
+					verified.add(pos);
+					continue;
+				}
+				verified.remove(pos);
 				if (blocked.contains(pos)) {
 					if (firstBlocked == null) firstBlocked = pos;
 					blockedCount++;
@@ -336,8 +530,13 @@ final class AutoBuild {
 					finish(client, "Waiting for " + plan.get(pending) + " at " + pending.toShortString() + ". Check the mechanism and restart.");
 					return;
 				}
-				finish(client, "Verified " + (plan.size() - skipped) + " block positions. Skipped " + skipped
-					+ " fluid positions. Check container contents and sign text separately.");
+				if (fillContainers && !stock.isEmpty()) {
+					stocking = true;
+					ticks = 0;
+					message(client, "Checking " + stock.size() + " schematic container slots.");
+					return;
+				}
+				finish(client, "Verified " + (plan.size() - skipped) + " block positions. Skipped " + skipped + " fluid positions.");
 				return;
 			}
 			BuildRows.order(layer, plan, p.blockPosition(), pos -> {
@@ -383,6 +582,7 @@ final class AutoBuild {
 			orientRun(client);
 		}
 		var target = cleanup ? supports.peek() : layer.peek();
+		currentTarget = target;
 		if (!cleanup && skipFluid(plan.get(target))) {
 			release(client);
 			layer.remove();
@@ -427,6 +627,10 @@ final class AutoBuild {
 			}
 			else {
 				layer.remove();
+				if (BuildPlacement.matches(actual, desired)) {
+					verified.add(pos);
+					progress(client, "Verified " + BuiltInRegistries.BLOCK.getKey(desired.getBlock()) + " at " + pos.toShortString() + ".");
+				}
 				dirtFoothold = null;
 				dirtAnchor = null;
 				failures.remove(pos);
@@ -820,60 +1024,101 @@ final class AutoBuild {
 		var p = client.player;
 		var entry = stock.getFirst();
 		var pos = entry.pos();
+		currentTarget = pos;
 		var menu = p.containerMenu;
-		if (++ticks > 320 || !client.level.getBlockState(pos).is(plan.get(pos).getBlock())) {
+		var state = plan.get(pos);
+		var actual = client.level.getBlockState(pos);
+		if (++ticks > 320 || !actual.is(state.getBlock())) {
 			finish(client, "Check container access at " + pos.toShortString());
 			return;
 		}
 		if (openWait > 0) {
+			if (stockMenu != null && stockMenu != menu) {
+				finish(client, "Container changed before confirming slot " + entry.slot() + " at " + pos.toShortString());
+				return;
+			}
 			if (menu == p.inventoryMenu) {
 				if (--openWait == 0) finish(client, "Container did not open at " + pos.toShortString());
 				return;
 			}
-			boolean hopper = plan.get(pos).is(Blocks.HOPPER);
-			if (!(hopper ? menu instanceof net.minecraft.world.inventory.HopperMenu : menu instanceof net.minecraft.world.inventory.DispenserMenu)
-				|| !menu.getCarried().isEmpty()) {
-				finish(client, "Unexpected container or cursor item.");
+			int menuSlot = entry.slot();
+			int capacity = BuildContents.capacity(state);
+			boolean chest = state.getBlock() instanceof ChestBlock;
+			if (chest) {
+				var type = state.getValue(ChestBlock.TYPE);
+				var facing = state.getValue(ChestBlock.FACING);
+				if (actual.getValue(ChestBlock.TYPE) != type || actual.getValue(ChestBlock.FACING) != facing) {
+					finish(client, "Chest state does not match the schematic at " + pos.toShortString());
+					return;
+				}
+				if (type != ChestType.SINGLE) {
+					var otherPos = pos.relative(ChestBlock.getConnectedDirection(state));
+					var otherPlan = plan.get(otherPos);
+					var otherActual = client.level.getBlockState(otherPos);
+					var opposite = type == ChestType.LEFT ? ChestType.RIGHT : ChestType.LEFT;
+					if (otherPlan == null || !otherPlan.is(state.getBlock()) || otherPlan.getValue(ChestBlock.TYPE) != opposite
+						|| otherPlan.getValue(ChestBlock.FACING) != facing || !otherActual.is(state.getBlock())
+						|| otherActual.getValue(ChestBlock.TYPE) != opposite || otherActual.getValue(ChestBlock.FACING) != facing) {
+						finish(client, "Double chest partner does not match the schematic at " + pos.toShortString());
+						return;
+					}
+					if (ChestBlock.getBlockType(state) == DoubleBlockCombiner.BlockType.SECOND) menuSlot += capacity;
+					capacity *= 2;
+				}
+			}
+			boolean validMenu = state.is(Blocks.HOPPER) ? menu instanceof HopperMenu
+				: chest || state.is(Blocks.BARREL) ? menu instanceof ChestMenu
+				: state.getBlock() instanceof ShulkerBoxBlock ? menu instanceof ShulkerBoxMenu : menu instanceof DispenserMenu;
+			long containerSlots = menu.slots.stream().filter(slot -> slot.container != p.getInventory()).count();
+			if (!validMenu || containerSlots != capacity || menuSlot >= capacity
+				|| menu.getSlot(menuSlot).container == p.getInventory() || !menu.getCarried().isEmpty()) {
+				finish(client, "Unexpected container layout or cursor item at " + pos.toShortString());
 				return;
 			}
-			var existing = menu.getSlot(entry.slot()).getItem();
-			if (!existing.isEmpty() && (!existing.is(entry.item()) || existing.getCount() != entry.count())) {
+			var destination = menu.getSlot(menuSlot);
+			var existing = destination.getItem();
+			var expected = entry.item().getDefaultInstance();
+			if (!existing.isEmpty() && (!ItemStack.isSameItemSameComponents(existing, expected) || existing.getCount() != entry.count())) {
 				finish(client, "Occupied slot at " + pos.toShortString() + " left unchanged.");
 				return;
 			}
 			if (existing.isEmpty()) {
-				var source = menu.slots.stream().filter(slot -> slot.container == p.getInventory() && slot.getItem().is(entry.item())
-					&& slot.getItem().getCount() >= entry.count() && net.minecraft.world.item.ItemStack.isSameItemSameComponents(
-						slot.getItem(), entry.item().getDefaultInstance())).findFirst();
+				if (stockMenu != null || !destination.mayPlace(expected)) {
+					finish(client, "Could not confirm container slot " + entry.slot() + " at " + pos.toShortString());
+					return;
+				}
+				var source = menu.slots.stream().filter(slot -> slot.container == p.getInventory()
+					&& slot.getItem().getCount() >= entry.count()
+					&& ItemStack.isSameItemSameComponents(slot.getItem(), expected)).findFirst();
 				if (source.isEmpty()) {
 					p.closeContainer();
 					openWait = 0;
-					if (requested != null || p.getInventory().getFreeSlot() < 0) {
-						finish(client, "Need a free slot and " + entry.count() + " " + entry.item());
-						return;
-					}
-					requested = entry.item();
-					p.connection.sendCommand("give @s " + BuiltInRegistries.ITEM.getKey(requested) + " " + entry.count());
-					delay = 20;
+					requestMaterials(client, entry.item(), entry.count());
 					return;
 				}
 				int from = source.get().index;
 				int available = source.get().getItem().getCount();
 				client.gameMode.handleContainerInput(menu.containerId, from, 0, ContainerInput.PICKUP, p);
-				if (available == entry.count()) client.gameMode.handleContainerInput(menu.containerId, entry.slot(), 0, ContainerInput.PICKUP, p);
+				if (available == entry.count()) client.gameMode.handleContainerInput(menu.containerId, menuSlot, 0, ContainerInput.PICKUP, p);
 				else {
 					for (int i = 0; i < entry.count(); i++)
-						client.gameMode.handleContainerInput(menu.containerId, entry.slot(), 1, ContainerInput.PICKUP, p);
+						client.gameMode.handleContainerInput(menu.containerId, menuSlot, 1, ContainerInput.PICKUP, p);
 					client.gameMode.handleContainerInput(menu.containerId, from, 0, ContainerInput.PICKUP, p);
 				}
+				stockMenu = menu;
+				delay = 6;
+				return;
 			}
 			p.closeContainer();
+			progress(client, (stockMenu == null ? "Checked" : "Filled") + " container slot " + entry.slot() + " at " + pos.toShortString() + ".");
+			stockMenu = null;
 			stock.removeFirst();
 			requested = null;
 			ticks = openWait = 0;
 			delay = 6;
 			return;
 		}
+
 		var center = Vec3.atCenterOf(pos);
 		var sight = client.level.clip(new net.minecraft.world.level.ClipContext(p.getEyePosition(), center,
 			net.minecraft.world.level.ClipContext.Block.OUTLINE, net.minecraft.world.level.ClipContext.Fluid.NONE, p));
@@ -1156,16 +1401,48 @@ final class AutoBuild {
 			delay = 3;
 			return false;
 		}
-		if (requested == item || inventory.getFreeSlot() < 0) {
-			finish(client, "Need " + item + ". Check inventory space and /give permission.");
-			return false;
-		}
-		requested = item;
-		long count = item == Items.DIRT || item == Items.SCAFFOLDING ? 16 : plan.entrySet().stream()
-			.filter(entry -> entry.getValue().getBlock().asItem() == item && !BuildPlacement.matches(client.level.getBlockState(entry.getKey()), entry.getValue()))
+		int count = item == Items.DIRT || item == Items.SCAFFOLDING ? 16 : (int) plan.entrySet().stream()
+			.filter(entry -> BuildPlacement.material(entry.getValue()) == item && !BuildPlacement.matches(client.level.getBlockState(entry.getKey()), entry.getValue()))
 			.limit(item.getDefaultMaxStackSize()).count();
-		p.connection.sendCommand("give @s " + BuiltInRegistries.ITEM.getKey(item) + " " + Math.max(1, count));
-		delay = 20;
+		requestMaterials(client, item, 1, Math.max(1, count));
 		return false;
+	}
+
+	private void requestMaterials(Minecraft client, Item item, int count) {
+		requestMaterials(client, item, count, count);
+	}
+
+	private void requestMaterials(Minecraft client, Item item, int minimum, int desired) {
+		var inventory = client.player.getInventory();
+		var id = BuiltInRegistries.ITEM.getKey(item);
+		boolean give = client.hasSingleplayerServer() || option("allowGive");
+		if (give && inventory.getFreeSlot() >= 0 && requested != item) {
+			requested = item;
+			client.player.connection.sendCommand("give @s " + id + " " + desired);
+			progress(client, "Requested " + desired + " " + id + " with /give.");
+			delay = 20;
+			return;
+		}
+		if (!remote) {
+			finish(client, "Need " + minimum + " " + id + ". Check inventory space and /give permission.");
+			return;
+		}
+		release(client);
+		missingItem = item;
+		missingCount = minimum;
+		desiredCount = desired;
+		var items = new LinkedHashSet<String>();
+		for (var entry : plan.entrySet()) {
+			var state = entry.getValue();
+			if (!verified.contains(entry.getKey()) && !skipFluid(state))
+				items.add(BuiltInRegistries.ITEM.getKey(BuildPlacement.material(state)).toString());
+		}
+		for (var entry : stock) items.add(BuiltInRegistries.ITEM.getKey(entry.item()).toString());
+		items.add(BuiltInRegistries.ITEM.getKey(Items.SCAFFOLDING).toString());
+		items.add(BuiltInRegistries.ITEM.getKey(Items.DIRT).toString());
+		items.add(id.toString());
+		requiredItems = items;
+		materialsRequest++;
+		progress(client, "Waiting for " + minimum + " " + id + ".");
 	}
 }

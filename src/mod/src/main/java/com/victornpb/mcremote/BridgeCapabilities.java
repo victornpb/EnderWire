@@ -11,7 +11,7 @@ final class BridgeCapabilities {
 		data.addProperty("version", 1);
 		data.addProperty("itemIdentity", "native-stack-v1");
 		var actions = new JsonArray();
-		for (String name : new String[] { "chat", "command", "open-inventory", "close-screen", "pause-game", "resume-game", "select-hotbar", "container-input", "press-button", "key-press", "input", "menu-pointer" }) actions.add(name);
+		for (String name : new String[] { "chat", "command", "open-inventory", "close-screen", "pause-game", "resume-game", "select-hotbar", "container-input", "press-button", "key-press", "input", "menu-pointer", "auto-build" }) actions.add(name);
 		data.add("actions", actions);
 		data.addProperty("keyboardInput", true);
 		data.addProperty("menuPointer", true);

@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createGateway } from '../src/server/api/server.js';
+import { fixture } from './fixture.js';
+
+test('gateway starts Auto Build in single-player, supplies a request, and sends native stop', async t => {
+	const state = fixture();
+	Object.assign(state, { enabled: true, multiplayer: false, sequence: 1, autoBuild: { active: false } });
+	delete state.serverAddress;
+	state.capabilities.actions.push('auto-build');
+	Object.assign(state.screen, { gameplay: true, interactive: false });
+	const actions = [];
+	let emit = () => {};
+	const server = createGateway({
+		password: 'owner',
+		bridge: async (path, method, body) => {
+			if (path === '/action' && body.action === 'auto-build') {
+				actions.push(body);
+				if (body.operation === 'start') state.autoBuild = {
+					active: true, phase: 'materials', materialsRequest: 7, missingItem: 'minecraft:diamond', missingCount: 16
+				};
+				if (body.operation === 'materials-ready') state.autoBuild = { active: true, phase: 'building' };
+				if (body.operation === 'stop') state.autoBuild = { active: false, phase: 'idle' };
+				state.sequence++;
+				emit(structuredClone(state));
+				return { status: 200, body: { state: structuredClone(state) } };
+			}
+			return { status: 200, body: structuredClone(state) };
+		},
+		stream: async (path, send, signal) => {
+			if (path === '/events') { emit = send; emit(structuredClone(state)); }
+			if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+		}
+	});
+	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+	t.after(() => { server.closeSockets(); server.closeAllConnections(); server.close(); });
+	const base = 'http://127.0.0.1:' + server.address().port;
+	const headers = { 'X-Password': 'owner', 'Content-Type': 'application/json' };
+	const post = (path, body) => fetch(base + '/api/' + path, { method: 'POST', headers, body: JSON.stringify(body) });
+	const autoBuild = operation => post('action', { action: 'auto-build', operation });
+	async function until(predicate) {
+		const deadline = Date.now() + 4000;
+		while (!predicate() && Date.now() < deadline) await delay(25);
+		assert.ok(predicate());
+	}
+	assert.equal((await autoBuild('start')).status, 409);
+	assert.equal((await post('settings', { autoBuildEnabled: true, autoBuildSkipLava: false })).status, 200);
+	assert.equal((await autoBuild('start')).status, 200);
+	await until(() => actions.some(action => action.operation === 'materials-ready'));
+	assert.deepEqual(actions[0].settings, { skipWater: true, skipLava: false, allowGive: false, collectChests: false,
+		collectOrders: false, buyAuction: false, stashInventory: false, fillContainers: false });
+	assert.equal(actions[1].materialsRequest, 7);
+	assert.equal((await autoBuild('stop')).status, 200);
+	await until(() => actions.some(action => action.operation === 'stop'));
+	assert.equal(state.autoBuild.active, false);
+});

@@ -99,6 +99,7 @@ public final class RemoteClient implements ClientModInitializer {
 	private long screenGeneration;
 	private int screenWidth;
 	private int screenHeight;
+	private final AutoBuild autoBuild = new AutoBuild();
 	private final MenuPointer menuPointer = new MenuPointer();
 	private long lastSnapshot;
 	private long messageId;
@@ -173,7 +174,7 @@ public final class RemoteClient implements ClientModInitializer {
 			if (token.length() < 32) throw new IllegalArgumentException("Bridge token must contain at least 32 characters");
 			port = integer(config, "port", 1024, 65535);
 			ClientTickEvents.END_CLIENT_TICK.register(this::tick);
-			new AutoBuild().register();
+			autoBuild.register();
 			ClientReceiveMessageEvents.CHAT.register((message, signed, sender, type, time) -> addMessage("chat", message));
 			ClientReceiveMessageEvents.GAME.register((message, overlay) -> addMessage(overlay ? "overlay" : "system", message));
 			ClientLifecycleEvents.CLIENT_STOPPING.register(client -> close());
@@ -440,6 +441,7 @@ public final class RemoteClient implements ClientModInitializer {
 		data.addProperty("version", branding.getProperty("__APP_VERSION__"));
 		data.addProperty("protocolVersion", 10);
 		data.add("capabilities", BridgeCapabilities.snapshot(client));
+		data.add("autoBuild", autoBuild.snapshot());
 		data.addProperty("sequence", ++stateSequence);
 		data.addProperty("paused", client.gui.screen() != null && client.gui.screen().isPauseScreen());
 		data.addProperty("worldPaused", client.isPaused());
@@ -822,6 +824,7 @@ public final class RemoteClient implements ClientModInitializer {
 				Minecraft.getInstance().execute(() -> {
 					var client = Minecraft.getInstance();
 					remoteInput.release(client);
+					autoBuild.stopRemote(client);
 					menuPointer.release(client.gui.screen());
 				});
 				publishState();
@@ -891,6 +894,8 @@ public final class RemoteClient implements ClientModInitializer {
 		}
 		if (!enabled.get()) throw new IllegalArgumentException("Remote actions are disabled");
 		String action = string(request, "action");
+		if (autoBuild.controlsGame() && !action.equals("auto-build"))
+			throw new IllegalArgumentException("Stop Auto Build before issuing manual actions.");
 		if (action.equals("menu-pointer")) {
 			syncScreen(client);
 			var screen = client.gui.screen();
@@ -961,13 +966,17 @@ public final class RemoteClient implements ClientModInitializer {
 			return inputResponse;
 		}
 		boolean desktop = action.equals("container-input");
-		boolean quick = action.equals("close-screen") || action.equals("select-hotbar") || action.equals("key-press");
+		boolean quick = action.equals("auto-build") || action.equals("close-screen") || action.equals("select-hotbar") || action.equals("key-press");
 		var fresh = capture(client);
 		if (request.has("expect")) ActionGuards.check(fresh, request.get("expect"));
 		else if (!quick && !string(fresh, "revision").equals(string(request, "revision"))) throw new IllegalArgumentException("Screen or inventory changed; review the latest state");
 		var currentPlayer = client.player;
 		var menu = currentPlayer.containerMenu;
 		switch (action) {
+			case "auto-build" -> {
+				remoteInput.release(client);
+				autoBuild.action(client, request);
+			}
 			case "container-input" -> {
 				if (!(client.gui.screen() instanceof AbstractContainerScreen<?> handled) || handled.getMenu() != menu || client.gameMode == null) throw new IllegalArgumentException("No interactive container is open");
 				var raw = request.get("clicks");

@@ -53,41 +53,81 @@ final class BuildPlacement {
 		}
 	}
 
+	static boolean predictsAt(BlockPlaceContext context, BlockPos pos, BlockState desired) {
+		if (!(context.getItemInHand().getItem() instanceof BlockItem item) || !context.canPlace()) return false;
+		var placement = item.updatePlacementContext(context);
+		return placement != null && placement.getClickedPos().equals(pos) && predicts(placement, desired);
+	}
+
 	static BlockHitResult find(Minecraft client, BlockPos pos, BlockState desired, Vec3 eye) {
 		var player = client.player;
+		var stack = material(desired).getDefaultInstance();
+		if (desired.is(Blocks.SCAFFOLDING) && client.level.getBlockState(pos.below()).is(Blocks.SCAFFOLDING)) {
+			// Right-clicking the side extends the same column upward from below.
+			for (int depth = 1; depth <= 7 && client.level.getBlockState(pos.below(depth)).is(Blocks.SCAFFOLDING); depth++) {
+				var base = pos.below(depth);
+				var center = Vec3.atCenterOf(base);
+				if (eye.distanceTo(center) > player.blockInteractionRange()) continue;
+				var hit = client.level.clip(new ClipContext(eye, center, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+				if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(base) || hit.getDirection().getAxis().isVertical()) continue;
+				var context = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, stack, hit) {
+					@Override public boolean isSecondaryUseActive() { return false; }
+				};
+				if (predictsAt(context, pos, desired)) return hit;
+			}
+		}
 		for (Direction face : Direction.values()) {
 			BlockPos neighbor = pos.relative(face);
-			if (client.level.getBlockState(neighbor).canBeReplaced()) continue;
-			for (double offset : new double[]{0, -.39, .39, .5}) {
-				Vec3 point = Vec3.atCenterOf(neighbor);
-				if (offset != .5) {
-					point = point.lerp(Vec3.atCenterOf(pos), .499);
-					point = face.getAxis().isVertical() ? point.add(offset, 0, 0) : point.add(0, offset, 0);
-				}
-				Vec3 ray = point.subtract(eye);
-				if (ray.length() > player.blockInteractionRange() + 1) continue;
-				var hit = client.level.clip(new ClipContext(eye, point, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-				if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(neighbor)
-					|| hit.getDirection() != face.getOpposite() || eye.distanceTo(hit.getLocation()) > player.blockInteractionRange() - .05) continue;
-				if (desired.is(Blocks.WATER) || desired.is(Blocks.LAVA) || desired.is(Blocks.BUBBLE_COLUMN)) return hit;
-				float yaw = (float)(Math.toDegrees(Math.atan2(ray.z, ray.x)) - 90);
-				var context = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, player.getMainHandItem(), hit) {
-					@Override public Direction getHorizontalDirection() { return Direction.fromYRot(yaw); }
-					@Override public float getRotation() { return yaw; }
-					@Override public Direction getNearestLookingDirection() { return Direction.getApproximateNearest(ray); }
-					@Override public Direction[] getNearestLookingDirections() {
-						Direction[] directions = Direction.values();
-						java.util.Arrays.sort(directions, java.util.Comparator.comparingDouble(d ->
-							d == face ? -Double.MAX_VALUE : -(ray.x * d.getStepX() + ray.y * d.getStepY() + ray.z * d.getStepZ())));
-						return directions;
+			var support = client.level.getBlockState(neighbor);
+			if (support.canBeReplaced()) continue;
+			var side = face.getOpposite();
+			var origin = Vec3.atLowerCornerOf(neighbor);
+			for (var box : support.getShape(client.level, neighbor).toAabbs()) {
+				for (double across : FACE_SAMPLES) {
+					for (double along : FACE_SAMPLES) {
+						var point = facePoint(box, side, across, along).add(origin);
+						Vec3 ray = point.subtract(eye);
+						if (ray.length() > player.blockInteractionRange() + 1) continue;
+						var hit = client.level.clip(new ClipContext(eye, point, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+						if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(neighbor)
+							|| hit.getDirection() != face.getOpposite() || eye.distanceTo(hit.getLocation()) > player.blockInteractionRange() - .05) continue;
+						if (desired.is(Blocks.WATER) || desired.is(Blocks.LAVA) || desired.is(Blocks.BUBBLE_COLUMN)) return hit;
+						float yaw = (float)(Math.toDegrees(Math.atan2(ray.z, ray.x)) - 90);
+						var context = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, stack, hit) {
+							@Override public Direction getHorizontalDirection() { return Direction.fromYRot(yaw); }
+							@Override public float getRotation() { return yaw; }
+							@Override public Direction getNearestLookingDirection() { return Direction.getApproximateNearest(ray); }
+							@Override public Direction[] getNearestLookingDirections() {
+								Direction[] directions = Direction.values();
+								java.util.Arrays.sort(directions, java.util.Comparator.comparingDouble(d ->
+									d == face ? -Double.MAX_VALUE : -(ray.x * d.getStepX() + ray.y * d.getStepY() + ray.z * d.getStepZ())));
+								return directions;
+							}
+							@Override public boolean isSecondaryUseActive() { return !desired.is(Blocks.CHEST) && !desired.is(Blocks.SCAFFOLDING); }
+						};
+						if (predictsAt(context, pos, desired)) return hit;
 					}
-					@Override public boolean isSecondaryUseActive() { return !desired.is(Blocks.CHEST); }
-				};
-				if (!context.getClickedPos().equals(pos) || !context.canPlace()) continue;
-				if (predicts(context, desired)) return hit;
+				}
 			}
 		}
 		return null;
+	}
+
+	private static final double[] FACE_SAMPLES = {.5, .2, .8};
+
+	static Vec3 facePoint(net.minecraft.world.phys.AABB box, Direction side, double across, double along) {
+		double x = box.minX + (box.maxX - box.minX) * across;
+		double y = box.minY + (box.maxY - box.minY) * along;
+		double z = box.minZ + (box.maxZ - box.minZ) * across;
+		// End just inside the shape so the clip records the entry face.
+		return switch (side) {
+			case DOWN -> new Vec3(x, box.minY + .001, box.minZ + (box.maxZ - box.minZ) * along);
+			case UP -> new Vec3(x, box.maxY - .001, box.minZ + (box.maxZ - box.minZ) * along);
+			case NORTH -> new Vec3(x, y, box.minZ + .001);
+			case SOUTH -> new Vec3(x, y, box.maxZ - .001);
+			case WEST -> new Vec3(box.minX + .001, y, z);
+			case EAST -> new Vec3(box.maxX - .001, y, z);
+		};
 	}
 
 	// Some settings require additional clicks or an adjacent block after placement.
@@ -113,6 +153,7 @@ final class BuildPlacement {
 	private static boolean dynamic(BlockState desired, String name) {
 		return switch (name) {
 			case "powered", "lit", "triggered", "age", "power", "enabled", "extended", "locked", "occupied", "stage" -> true;
+			case "bottom", "distance" -> desired.is(Blocks.SCAFFOLDING);
 			case "north", "south", "east", "west", "up" -> desired.is(Blocks.REDSTONE_WIRE) || desired.is(Blocks.IRON_BARS) || desired.is(Blocks.GLASS_PANE);
 			default -> false;
 		};

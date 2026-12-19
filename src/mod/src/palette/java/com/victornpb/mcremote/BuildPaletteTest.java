@@ -16,6 +16,10 @@ public final class BuildPaletteTest {
 	public static void main(String[] args) throws Exception {
 		SharedConstants.tryDetectVersion();
 		Bootstrap.bootStrap();
+		var lowOutline = new net.minecraft.world.phys.AABB(0, 0, 0, 1, .125, 1);
+		var topHit = BuildPlacement.facePoint(lowOutline, net.minecraft.core.Direction.UP, .5, .5);
+		if (!lowOutline.contains(topHit) || topHit.y < .12)
+			throw new AssertionError("Placement ray does not enter the top of a low outline");
 		for (float angle : new float[]{-179, -82, -2, .1f, 4, 75, 179}) {
 			float speed = 0;
 			for (int i = 0; i < 40; i++) {

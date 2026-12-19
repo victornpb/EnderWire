@@ -1064,13 +1064,31 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 	const port = config.port;
 	const host = config.host;
 	server.listen(port, host, () => console.log(`${__APP_NAME__} ${__APP_VERSION__}: http://${host}:${port}`));
-	for (const signal of ['SIGINT', 'SIGTERM']) {
-		process.once(signal, async () => {
-			try { if (server.sell.active() || server.orders.active() || server.market.active()) { await server.dispatch('stop', {}); await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]); } } catch { }
-			await serverVite?.close();
-			server.closeSockets();
-			server.close();
+	let stopping = false;
+	async function shutdown() {
+		if (stopping) return;
+		stopping = true;
+		try {
+			if (server.sell.active() || server.orders.active() || server.market.active()) {
+				await server.dispatch('stop', {});
+				await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled()]);
+			}
+		} catch { }
+		await serverVite?.close();
+		server.closeSockets();
+		await new Promise(resolve => {
+			server.close(resolve);
 			server.closeAllConnections();
 		});
+	}
+	for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, shutdown);
+	if (process.env.ENDERWIRE_PARENT_PIPE === '1') {
+		// The pipe closes even when Minecraft is killed before its shutdown hook runs.
+		process.stdin.once('end', () => {
+			const deadline = setTimeout(() => process.exit(1), 4500);
+			deadline.unref();
+			shutdown().then(() => process.exit(0), () => process.exit(1));
+		});
+		process.stdin.resume();
 	}
 }

@@ -350,6 +350,7 @@ public final class GatewayRuntime implements AutoCloseable {
 		builder.environment().put("ENDERWIRE_CONFIG_PATH", configPath.toString());
 		builder.environment().put("ENDERWIRE_USERDATA_DIR", runtimeDirectory.resolve("userdata").toString());
 		builder.environment().put("ENDERWIRE_MINECRAFT_NOTICES", "1");
+		builder.environment().put("ENDERWIRE_PARENT_PIPE", "1");
 		process = builder.start();
 		Process started = process;
 		startedAtMs = System.currentTimeMillis();
@@ -550,7 +551,8 @@ public final class GatewayRuntime implements AutoCloseable {
 		Process current = process;
 		process = null;
 		if (current == null || !current.isAlive()) return;
-		current.destroy();
+		try { current.getOutputStream().close(); }
+		catch (IOException error) { current.destroy(); }
 		try { if (!current.waitFor(5, TimeUnit.SECONDS)) current.destroyForcibly().waitFor(3, TimeUnit.SECONDS); }
 		catch (InterruptedException error) { Thread.currentThread().interrupt(); current.destroyForcibly(); }
 	}
@@ -734,6 +736,10 @@ public final class GatewayRuntime implements AutoCloseable {
 	private void reloadConfig() {
 		try {
 			synchronized (this) {
+				if (!prepared) {
+					prepare(false);
+					prepared = true;
+				}
 				config = JsonParser.parseString(Files.readString(configPath)).getAsJsonObject();
 				config.addProperty("bridgePort", bridgePort);
 				config.addProperty("bridgeToken", bridgeToken);
@@ -745,7 +751,10 @@ public final class GatewayRuntime implements AutoCloseable {
 				setAutoStart("bridgeAutoStart", true);
 			}
 			noticeOk("Reloaded configuration.");
-		} catch (Exception error) { noticeError("Reload failed: " + error.getMessage()); }
+		} catch (Exception error) {
+			logger.error("Could not reload the EnderWire gateway", error);
+			noticeError("Reload failed: " + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage()));
+		}
 	}
 
 	private void writeConfig() throws IOException {

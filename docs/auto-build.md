@@ -27,7 +27,9 @@ automation before starting.
 Opening a menu pauses placement. The builder closes sign editors opened by its
 placements with blank text. It requests missing items with `/give @s`, swaps
 inventory slots, walks and jumps, and uses visible block faces. It can add
-temporary dirt and attempts to mine its own supports at the end of each layer.
+temporary dirt beneath unsupported blocks and scaffolding columns to reach
+higher work. It prefers reachable positions near the target's height, including
+the surface already built, and cleans up its own supports at the end of each layer.
 It saves those positions in the world's dimension-specific
 `auto-build-supports-*.txt` file for recovery on the next run.
 It leaves existing obstructions in place. A blocked target stops the run after

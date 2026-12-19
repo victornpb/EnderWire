@@ -2,6 +2,7 @@ package com.victornpb.mcremote;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 final class BuildWalk {
@@ -31,23 +32,31 @@ final class BuildWalk {
 		if (travelTicks++ == 0) departure = player.position();
 		var queue = new java.util.ArrayDeque<BlockPos>();
 		var previous = new java.util.HashMap<BlockPos, BlockPos>();
+		var distances = new java.util.HashMap<BlockPos, Integer>();
 		queue.add(start);
 		previous.put(start, start);
+		distances.put(start, 0);
 		BlockPos best = null;
 		double score = Double.MAX_VALUE;
-		int alternatives = attempt % 3;
+		BlockPos reachableStand = null;
+		double standScore = Double.MAX_VALUE;
 		double angle = attempt * Math.PI / 4;
 		var preferred = Vec3.atCenterOf(target).add(2.3 * Math.cos(angle), -1, 2.3 * Math.sin(angle));
 		while (!queue.isEmpty() && previous.size() < 1800) {
 			var pos = queue.removeFirst();
+			int distance = distances.get(pos);
+			if (reachableStand != null && distance >= standScore) break;
 			if (destination != null && pos.equals(destination)) {
 				best = pos;
 				break;
 			}
 			double cost = Vec3.atCenterOf(pos).distanceToSqr(preferred);
-			if (destination == null && !pos.equals(start) && !pos.equals(target)
+			double placementCost = distance + (pos.getY() < target.getY() ? 7.0 : 0)
+				+ Math.abs(pos.getY() - target.getY()) * .5 + Math.sqrt(cost) * (.2 + attempt % 3 * .15);
+			if (destination == null && placementCost < standScore && !pos.equals(start) && !pos.equals(target)
 				&& pos.distSqr(target) < 32 && !pos.equals(target.below())) {
-				var eye = Vec3.atBottomCenterOf(pos).add(0, desired == null || desired.is(net.minecraft.world.level.block.Blocks.CHEST) ? 1.62 : 1.27, 0);
+				var eye = Vec3.atBottomCenterOf(pos).add(0, desired == null || desired.is(Blocks.CHEST)
+					|| desired.is(Blocks.SCAFFOLDING) || scaffold(client, pos) || scaffold(client, pos.below()) ? 1.62 : 1.27, 0);
 				boolean reachable;
 				if (desired == null) {
 					var center = Vec3.atCenterOf(target);
@@ -56,20 +65,30 @@ final class BuildWalk {
 					reachable = eye.distanceTo(center) < player.blockInteractionRange() && sight.getBlockPos().equals(target)
 						&& !pos.below().equals(target);
 				} else reachable = BuildPlacement.find(client, target, desired, eye) != null;
-				if (reachable && alternatives-- == 0) {
-					best = pos;
-					break;
+				if (reachable) {
+					reachableStand = pos;
+					standScore = placementCost;
 				}
 			}
 			if (cost < score && !pos.equals(target) && !pos.equals(start)) {
 				score = cost;
 				best = pos;
 			}
+			if (scaffold(client, pos) || scaffold(client, pos.below())) {
+				for (var next : new BlockPos[]{pos.above(), pos.below()}) {
+					if (previous.containsKey(next) || !clear(client, next) || !clear(client, next.above())
+						|| !(scaffold(client, next) || scaffold(client, next.below()))) continue;
+					previous.put(next, pos);
+					distances.put(next, distance + 1);
+					queue.addLast(next);
+				}
+			}
 			for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
 				var adjacent = pos.relative(direction);
 				for (int dy : new int[]{0, 1, -1, -2, -3}) {
 					var next = adjacent.offset(0, dy, 0);
-					if (previous.containsKey(next) || !client.level.getBlockState(next.below()).isCollisionShapeFullBlock(client.level, next.below())) continue;
+					if (previous.containsKey(next) || !(scaffold(client, next) || scaffold(client, next.below())
+						|| client.level.getBlockState(next.below()).isCollisionShapeFullBlock(client.level, next.below()))) continue;
 					if (!clear(client, next) || !clear(client, next.above())) continue;
 					if (dy > 0 && !clear(client, pos.above(2))) continue;
 					boolean headroom = true;
@@ -78,11 +97,14 @@ final class BuildWalk {
 					}
 					if (!headroom) continue;
 					previous.put(next, pos);
+					distances.put(next, distance + 1);
 					queue.addLast(next);
 					break;
 				}
 			}
 		}
+		if (reachableStand != null) best = reachableStand;
+		else if (desired != null && (destination == null || !destination.equals(best))) best = null;
 		if (best == null || best.equals(start) && player.position().distanceToSqr(Vec3.atBottomCenterOf(best)) < .045) {
 			stop(client);
 			return false;
@@ -90,6 +112,17 @@ final class BuildWalk {
 		destination = best;
 		while (!previous.get(best).equals(start)) best = previous.get(best);
 		var delta = Vec3.atCenterOf(best).subtract(player.position());
+		boolean vertical = best.getX() == start.getX() && best.getZ() == start.getZ() && best.getY() != start.getY();
+		if (vertical && delta.horizontalDistanceSqr() < .10) {
+			client.options.keyUp.setDown(false);
+			client.options.keyDown.setDown(false);
+			client.options.keyLeft.setDown(false);
+			client.options.keyRight.setDown(false);
+			client.options.keyJump.setDown(best.getY() > start.getY());
+			client.options.keyShift.setDown(best.getY() < start.getY());
+			moving = true;
+			return true;
+		}
 		// Look along the build while side-stepping. Steering uses all eight
 		// movement directions independently of the camera.
 		var focus = Vec3.atCenterOf(target);
@@ -113,8 +146,13 @@ final class BuildWalk {
 
 	private boolean clear(Minecraft client, BlockPos pos) {
 		var state = client.level.getBlockState(pos);
+		if (state.is(Blocks.SCAFFOLDING)) return true;
 		return state.getCollisionShape(client.level, pos).isEmpty() && state.getFluidState().isEmpty()
 			&& !state.is(net.minecraft.world.level.block.Blocks.FIRE);
+	}
+
+	static boolean scaffold(Minecraft client, BlockPos pos) {
+		return client.level.getBlockState(pos).is(Blocks.SCAFFOLDING);
 	}
 
 	boolean aim(Minecraft client, Vec3 point) {

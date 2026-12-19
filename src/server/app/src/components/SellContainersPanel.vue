@@ -120,20 +120,38 @@
 						</g>
 					</template>
 
-					<!-- Live walking path & aim beam rendered cleanly on top -->
+					<!-- Interacting container outline, live walking path & aim beam rendered above all containers and badges -->
+					<g v-if="activeSceneItem" class="active-outline-3d">
+						<polygon
+							v-for="(face, fIdx) in activeSceneItem.faces"
+							:key="'ao-halo-' + fIdx"
+							:points="face.points"
+							class="active-outline-halo"
+						/>
+						<polygon
+							v-for="(face, fIdx) in activeSceneItem.faces"
+							:key="'ao-' + fIdx"
+							:points="face.points"
+							class="active-outline-edge"
+						/>
+					</g>
 					<g v-if="livePathPoints" class="live-path-3d">
 						<polyline :points="livePathPoints" class="path-line-glow" />
+						<polyline :points="livePathPoints" class="path-line-casing" />
 						<polyline :points="livePathPoints" class="path-line" />
 						<circle
 							v-for="(pt, pIdx) in livePathDots.slice(1)"
 							:key="'wp-' + pIdx"
 							:cx="pt.sx"
 							:cy="pt.sy"
-							:r="pIdx === livePathDots.length - 2 ? 4 : 2.5"
+							:r="pIdx === livePathDots.length - 2 ? 4.2 : 2.6"
 							:class="pIdx === livePathDots.length - 2 ? 'path-dest' : 'path-dot'"
 						/>
 					</g>
-					<line v-if="activeAimLine" :x1="activeAimLine.x1" :y1="activeAimLine.y1" :x2="activeAimLine.x2" :y2="activeAimLine.y2" class="aim-line-3d" />
+					<g v-if="activeAimLine" class="aim-line-group">
+						<line :x1="activeAimLine.x1" :y1="activeAimLine.y1" :x2="activeAimLine.x2" :y2="activeAimLine.y2" class="aim-line-casing" />
+						<line :x1="activeAimLine.x1" :y1="activeAimLine.y1" :x2="activeAimLine.x2" :y2="activeAimLine.y2" class="aim-line-3d" />
+					</g>
 				</svg>
 
 				<div class="viewport-legend">
@@ -878,6 +896,12 @@ const sceneItems = computed(() => {
 	return items;
 });
 
+const activeSceneItem = computed(() => (
+	props.activeKey
+		? sceneItems.value.find(item => item.kind === 'container' && item.entry.key === props.activeKey) || null
+		: null
+));
+
 function onPointerDown(event) {
 	if (event.button !== 0) return;
 	dismissedKey = inspectorPopover.value?.matches(':popover-open') ? selectedKey.value : null;
@@ -1285,12 +1309,19 @@ details:not([open]) > .auction-content { display: none; }
 .hover-pill.err { background: #4a1818; color: #ff9c9c; }
 .hover-pill.active { background: #113a47; color: #5ee6ff; }
 
+.active-outline-3d { pointer-events: none; }
+.active-outline-halo { fill: none; stroke: rgba(8, 15, 25, 0.78); stroke-width: 4.5; stroke-linejoin: round; }
+.active-outline-edge { fill: none; stroke: #4ce0ff; stroke-width: 2.3; stroke-linejoin: round; filter: drop-shadow(0 0 4px rgba(76, 224, 255, 0.75)); }
+
 .live-path-3d { pointer-events: none; }
-.path-line-glow { fill: none; stroke: rgba(56, 189, 248, 0.32); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
-.path-line { fill: none; stroke: #38bdf8; stroke-width: 2.2; stroke-dasharray: 6 4; stroke-linecap: round; stroke-linejoin: round; animation: path-march 0.9s linear infinite; }
-.path-dot { fill: #7dd3fc; stroke: #0c1520; stroke-width: 1; }
-.path-dest { fill: #0c1520; stroke: #38bdf8; stroke-width: 2; }
-.aim-line-3d { stroke: #38bdf8; stroke-width: 1.5; stroke-dasharray: 2 3; opacity: 0.75; pointer-events: none; }
+.path-line-glow { fill: none; stroke: rgba(56, 189, 248, 0.38); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+.path-line-casing { fill: none; stroke: rgba(8, 15, 25, 0.75); stroke-width: 4.4; stroke-linecap: round; stroke-linejoin: round; }
+.path-line { fill: none; stroke: #4ce0ff; stroke-width: 2.4; stroke-dasharray: 6 4; stroke-linecap: round; stroke-linejoin: round; animation: path-march 0.9s linear infinite; }
+.path-dot { fill: #7dd3fc; stroke: #0c1520; stroke-width: 1.2; }
+.path-dest { fill: #0c1520; stroke: #4ce0ff; stroke-width: 2.2; }
+.aim-line-group { pointer-events: none; }
+.aim-line-casing { stroke: rgba(8, 15, 25, 0.7); stroke-width: 3.2; stroke-linecap: round; }
+.aim-line-3d { stroke: #4ce0ff; stroke-width: 1.7; stroke-dasharray: 2 3; opacity: 0.9; }
 @keyframes path-march { to { stroke-dashoffset: -20; } }
 
 .viewport-3d {

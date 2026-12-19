@@ -12,7 +12,7 @@ import { appendSellActivity, auctionSlots, finishSellActivity, inspectAuction, r
 import { delay } from '../shared/async.js';
 import { supportsBridge } from '../shared/bridge.js';
 
-export function createSellService({ bridge, channel, preferences, run = runAutoSell, mode = 'sell' }) {
+export function createSellService({ bridge, channel, preferences, analytics = null, run = runAutoSell, mode = 'sell' }) {
 	const saved = preferences?.read();
 	const containerTracker = new Map();
 	for (const entry of saved?.containers ?? []) {
@@ -126,6 +126,10 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 	}
 	const service = {
 		snapshot,
+		analytics(query) {
+			if (!analytics) return { range: 'session', selectedSessionId: null, selectedSession: null, includesLegacy: false, summary: { revenue: 0, soldCount: 0, soldItems: 0, listedCount: 0, listedValue: 0, avgSalePrice: 0, sellThroughPct: 0, revenuePerHour: 0, durationMs: 0, sessionCount: 0 }, buckets: [], items: [], itemOptions: [], sessions: [], recentEvents: [] };
+			return analytics.query(query);
+		},
 		active() { return starting || job.running || job.refreshingAuction || job.refreshingContainers; },
 		subscribe(listener) { listeners.add(listener); listener(snapshot()); return () => listeners.delete(listener); },
 		configure(request) {
@@ -301,13 +305,15 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 				accepted.add(request.id); if (accepted.size > 2048) accepted.delete(accepted.values().next().value);
 				const directiveStatus = Object.fromEntries((directives ?? []).map(item => [item.id, { ...totals.get(item.id), phase: item.phase, reason: item.reason, remaining: item.remaining }]));
 				publish({ mode, collected: resumeFrom?.collected || 0, collectionReason: '', completionReason: '', session: initial.body.session, timing, countdown: null, id: request.id, running: true, phase: mode === 'sell' ? 'preparing' : 'opening', listed: resumeFrom?.listed || 0, remaining: target ? countAuctionStacks(initial.body.inventory, target) : directives.reduce((sum, item) => sum + (item.enabled ? item.remaining : 0), 0), credits: 0, slot: 0, error: '', target, form, price: single?.price ?? null, directives: configured, settings, directiveStatus, activity: resumeFrom?.activity ?? [], auction: null, auctionError: '', activeDirectiveId: null, activityDirectiveId: null });
+				if (mode === 'sell') analytics?.startSession({ id: request.id, startedAt: Date.now() });
 				const result = snapshot();
 				finished = Promise.resolve().then(async () => {
 					try {
 						const signal = activeController.signal;
 						function onProgress(progress) { if (!signal.aborted) publish(progress); }
-						if (managed) await runSellDirectives({ remote, directives, settings, runLimit: settings.runLimit, timing, signal, ledger, events, recoverCarried, run, onProgress, activity: job.activity, initialListed: resumeFrom?.listed, initialCollected: resumeFrom?.collected, refreshRequested: () => job.refreshingAuction, containerTracker, onContainerUpdate, containerRefreshRequested: () => job.refreshingContainers, containerRefreshKeys: () => { const keys = pendingContainerRefreshKeys; pendingContainerRefreshKeys = null; return keys; } });
-						else await run({ ...form, initialCollected: resumeFrom?.collected || 0, mode, timing, runLimit: defaultSellRunLimit, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target, price: single.price, signal, onProgress, containerTracker, containerRadius: job.settings?.containerRadius ?? defaultContainerSettings.containerRadius, includeEnderChests: Boolean(job.settings?.includeEnderChests), containerMovement: { turnSpeed: job.settings?.containerTurnSpeed, moveStyle: job.settings?.containerMoveStyle, naturalness: job.settings?.containerNaturalness, returnToOrigin: job.settings?.containerReturnToOrigin }, onContainerUpdate });
+						const onAnalyticsEvent = event => { if (mode === 'sell') analytics?.recordEvent({ ...event, sessionId: request.id }); };
+						if (managed) await runSellDirectives({ remote, directives, settings, runLimit: settings.runLimit, timing, signal, ledger, events, recoverCarried, run, onProgress, activity: job.activity, initialListed: resumeFrom?.listed, initialCollected: resumeFrom?.collected, refreshRequested: () => job.refreshingAuction, containerTracker, onContainerUpdate, containerRefreshRequested: () => job.refreshingContainers, containerRefreshKeys: () => { const keys = pendingContainerRefreshKeys; pendingContainerRefreshKeys = null; return keys; }, onAnalyticsEvent });
+						else await run({ ...form, initialCollected: resumeFrom?.collected || 0, mode, timing, runLimit: defaultSellRunLimit, recoverCarried: Boolean(resumeFrom), initialListed: resumeFrom?.listed || 0, remote, target, price: single.price, signal, onProgress, containerTracker, containerRadius: job.settings?.containerRadius ?? defaultContainerSettings.containerRadius, includeEnderChests: Boolean(job.settings?.includeEnderChests), containerMovement: { turnSpeed: job.settings?.containerTurnSpeed, moveStyle: job.settings?.containerMoveStyle, naturalness: job.settings?.containerNaturalness, returnToOrigin: job.settings?.containerReturnToOrigin }, onContainerUpdate, onListed: () => onAnalyticsEvent({ type: 'listed', time: Date.now(), itemId: target?.itemId || '', name: target?.name || '', iconKey: target?.iconKey || '', count: target?.count || 1, price: single?.price ?? null }) });
 					} catch (error) {
 						const working = job.activity.find(step => step.status === 'working');
 						const finished = working ? finishSellActivity(job.activity, working.id, 'skipped') : job.activity;
@@ -322,7 +328,9 @@ export function createSellService({ bridge, channel, preferences, run = runAutoS
 							if (sameSession()) { try { await bridge('/stop', 'POST', {}); } catch { } }
 						}
 					} finally {
-						close(); activeDirectives = null; publish({ running: false, countdown: null, refreshingAuction: false, refreshingContainers: false, activeContainerKey: null, activeContainerPath: null });
+						close(); activeDirectives = null;
+						if (mode === 'sell') analytics?.endSession(request.id, { status: job.phase, error: job.error, endedAt: Date.now() });
+						publish({ running: false, countdown: null, refreshingAuction: false, refreshingContainers: false, activeContainerKey: null, activeContainerPath: null });
 						const lastJob = ['stopped', 'error'].includes(job.phase) ? { id: job.id, version: job.version, session: job.session, phase: job.phase, listed: job.listed, remaining: job.remaining, error: job.error, collected: job.collected, collectionReason: job.collectionReason, directiveStatus: job.directiveStatus, activity: job.activity } : null;
 						try {
 							persist({ lastJob });

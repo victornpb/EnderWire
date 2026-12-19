@@ -354,31 +354,49 @@ export async function runAutoSell({ remote, target, price, signal, onProgress = 
 					if (!canList()) return { listed, collected };
 					if (blocked && !credits.length) continue;
 					if (blocked) credits.shift();
-					const serial = fullSerial;
-					const afterChat = chatCursor;
-					progress('listing', slot);
-					await dispatch('command', fresh => {
-						game(fresh);
-						if (fresh.player.selectedSlot !== slot) throw new Error('Held slot changed; no sell command was sent');
-						if (!matchesAuctionStack(fresh.inventory[slot], target)) throw new Error('Held stack changed; no sell command was sent');
-						return { text: 'ah sell ' + formatAuctionPrice(price), expect: [expectValue(['screen', 'gameplay'], true), expectValue(['screen', 'carried', 'count'], 0), expectValue(['player', 'selectedSlot'], slot), ...itemGuards(['inventory', slot], fresh.inventory[slot])] };
-					});
-					progress('awaiting', slot);
-					const outcome = await waitFor(next => {
-						game(next);
-						const held = next.inventory.find(item => item.index === slot);
-						if (lastListing?.id > afterChat && held.count === 0) return 'listed';
-						if (listingLimit === Infinity && !remaining) return 'complete';
-						if (fullSerial > serial) return 'full';
-						if (!matchesAuctionStack(held, target) && held.count !== 0) throw new Error('Held stack changed while waiting for the auction confirmation. Check the game.');
-						return false;
-					});
+					let outcome;
+					for (let cmdAttempt = 0; cmdAttempt < 2; cmdAttempt++) {
+						const serial = fullSerial;
+						const afterChat = chatCursor;
+						progress('listing', slot);
+						await dispatch('command', fresh => {
+							game(fresh);
+							if (fresh.player.selectedSlot !== slot) throw new Error('Held slot changed; no sell command was sent');
+							if (!matchesAuctionStack(fresh.inventory[slot], target)) throw new Error('Held stack changed; no sell command was sent');
+							return { text: 'ah sell ' + formatAuctionPrice(price), expect: [expectValue(['screen', 'gameplay'], true), expectValue(['screen', 'carried', 'count'], 0), expectValue(['player', 'selectedSlot'], slot), ...itemGuards(['inventory', slot], fresh.inventory[slot])] };
+						});
+						progress('awaiting', slot);
+						try {
+							outcome = await waitFor(next => {
+								game(next);
+								const held = next.inventory.find(item => item.index === slot);
+								if (lastListing?.id > afterChat && held.count === 0) return 'listed';
+								if (listingLimit === Infinity && !remaining) return 'complete';
+								if (fullSerial > serial) return 'full';
+								if (!matchesAuctionStack(held, target) && held.count !== 0) throw new Error('Held stack changed while waiting for the auction confirmation. Check the game.');
+								return false;
+							});
+							outcome.serial = serial;
+							break;
+						} catch (error) {
+							if (cmdAttempt === 0 && error.message.startsWith('Auction listing confirmation timed out')) {
+								const check = await read();
+								const held = check.inventory.find(item => item.index === slot);
+								// Only retry if the exact same stack is STILL untouched in the hotbar (server dropped/cooldown-ignored the command).
+								if (check.screen.gameplay && !check.screen.carried.count && check.player.selectedSlot === slot && matchesAuctionStack(held, target)) {
+									await waitDelay('listing', Math.max(1200, duration('listing')));
+									continue;
+								}
+							}
+							throw error;
+						}
+					}
 					if (outcome.result === 'complete') { if (await refill()) continue batches; progress('complete'); return { listed, collected }; }
 					if (outcome.result === 'full') {
 						if (listingLimit !== Infinity) return { listed, collected, full: true };
 						continue;
 					}
-					if (fullSerial === serial) { blocked = false; credits = []; }
+					if (fullSerial === outcome.serial) { blocked = false; credits = []; }
 					listed++; onListed(outcome.state, lastListing.id); progress('listing', slot);
 					if (listed - initialListed >= listingLimit || (listingLimit !== Infinity && blocked)) return { listed, collected, full: blocked };
 					break;

@@ -10,6 +10,7 @@ import { attachSockets, readEvents, readFrames } from './socket.js';
 import { createStreams } from './streams.js';
 import { createAuctionHistory } from './auction-history.js';
 import { createSellPreferences } from './sell-preferences.js';
+import { createSellAnalytics } from './sell-analytics.js';
 import { createSellService } from './sell-service.js';
 import { prepareAction } from './actions.js';
 import { createMarketRecorder } from './market-recorder.js';
@@ -100,14 +101,15 @@ function sessionTag(id) {
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
 }
 
-export function createGateway({ password, getPassword, host = '0.0.0.0', port = 3000, setHost, setOwnerPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, p2pIdentityPreferences, blockedIpsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog(), p2pTrackers, p2pIceServers, p2pWebSocketImpl, p2pPeerConnectionImpl, checkUpdatesOnStart = false, updateFetch, updateVersion }) {
+export function createGateway({ password, getPassword, host = '0.0.0.0', port = 3000, setHost, setOwnerPassword, guestEnabled = false, guestPassword = '', bridge, stream, dev = false, sellPreferences, sellAnalytics, orderPreferences, auctionHistoryPreferences, touchLayoutPreferences, settingsPreferences, p2pIdentityPreferences, blockedIpsPreferences, sessionPath, marketStore, recordMarket = false, journal = createJournal(), accessLog = createAccessLog(), p2pTrackers, p2pIceServers, p2pWebSocketImpl, p2pPeerConnectionImpl, checkUpdatesOnStart = false, updateFetch, updateVersion }) {
 	if (typeof password !== 'string' || password.length === 0) throw new Error('The gateway password must be a nonempty string. Set it in config.json.');
 	const guests = new Map();
 	const sessions = createSessions(sessionPath, password);
 	const cookieName = `${__APP_SLUG_NAME__}_session`;
 	const sessionSeconds = 30 * 24 * 60 * 60;
 	const streams = createStreams({ bridge, stream });
-	const sell = createSellService({ bridge, preferences: sellPreferences, channel: streams.channel });
+	const analytics = sellAnalytics ?? createSellAnalytics(null, { sellPreferences });
+	const sell = createSellService({ bridge, preferences: sellPreferences, analytics, channel: streams.channel });
 	const orders = createSellService({ bridge, preferences: orderPreferences, channel: streams.channel, mode: 'collect' });
 	const auctionHistory = createAuctionHistory(auctionHistoryPreferences);
 	function normalizeTouchOptionEntry(entry) {
@@ -555,7 +557,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		}
 		try {
 			const result = await execute(method, body);
-			if (!['state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-catalog', 'market-history', 'auction-history', 'journal-history', 'settings', 'access', 'access-history', 'blocked-ips'].includes(method) && !(method === 'action' && ['input', 'menu-pointer'].includes(body?.action))) {
+			if (!['state', 'capabilities', 'sell-status', 'sell-analytics', 'orders-status', 'market-status', 'market-catalog', 'market-history', 'auction-history', 'journal-history', 'settings', 'access', 'access-history', 'blocked-ips'].includes(method) && !(method === 'action' && ['input', 'menu-pointer'].includes(body?.action))) {
 				try { journal.event((method === 'action' && typeof body?.action === 'string' ? body.action : method) + (result.status >= 400 ? ' failed: ' + result.body.error : ' requested.'), { kind: result.status >= 400 ? 'error' : 'info' }); } catch (error) { journal.failure('Log recording failed: ' + error.message); }
 			}
 			return result;
@@ -585,6 +587,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		}
 		if (orders.active() && ['sell-start', 'sell-resume', 'sell-refresh', 'sell-refresh-containers'].includes(method)) return { status: 409, body: { error: 'Stop order collection before starting auto sell.' } };
 		if (method === 'sell-status') return { status: 200, body: sell.snapshot() };
+		if (method === 'sell-analytics') return { status: 200, body: sell.analytics(body ?? {}) };
 		if (method === 'sell-configure') return { status: 200, body: sell.configure(body) };
 		if (method === 'sell-resume') return { status: 200, body: await sell.resume(body) };
 		if (method === 'sell-start') return { status: 200, body: await sell.start(body) };
@@ -842,6 +845,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 				if (url.pathname === '/api/sell/refresh') endpoints['/api/sell/refresh'] = ['POST', 'sell-refresh'];
 				if (url.pathname === '/api/sell/containers') endpoints['/api/sell/containers'] = ['POST', 'sell-containers'];
 				if (url.pathname === '/api/sell/containers/refresh') endpoints['/api/sell/containers/refresh'] = ['POST', 'sell-refresh-containers'];
+				if (url.pathname === '/api/sell/analytics') endpoints['/api/sell/analytics'] = [request.method, 'sell-analytics'];
 				if (url.pathname === '/api/sell/skip-cooldown') endpoints['/api/sell/skip-cooldown'] = ['POST', 'sell-skip-cooldown'];
 				if (url.pathname === '/api/suggest') endpoints['/api/suggest'] = ['POST', 'suggest'];
 				if (url.pathname === '/api/sell/toggle') endpoints['/api/sell/toggle'] = ['POST', 'sell-toggle'];
@@ -849,7 +853,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 				if (url.pathname === '/api/market' && request.method === 'POST') endpoints['/api/market'] = ['POST', 'market-start'];
 				const endpoint = endpoints[url.pathname];
 				if (!endpoint) { json(404, { error: 'Unknown endpoint' }); return; }
-				if (guest && !['journal', 'journal-history', 'state', 'capabilities', 'sell-status', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'touch-layouts', 'settings'].includes(endpoint[1])) { json(403, { error: 'Guest access is read-only' }); return; }
+				if (guest && !['journal', 'journal-history', 'state', 'capabilities', 'sell-status', 'sell-analytics', 'orders-status', 'market-status', 'market-history', 'market-catalog', 'auction-history', 'touch-layouts', 'settings'].includes(endpoint[1])) { json(403, { error: 'Guest access is read-only' }); return; }
 				if (request.method !== endpoint[0]) { json(405, { error: 'Method not allowed' }); return; }
 				let body;
 				if (request.method === 'POST') {
@@ -980,6 +984,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		try { await rename(tempPath, configPath); }
 		catch { await writeFile(configPath, JSON.stringify(latest, null, '\t') + '\n', 'utf8'); }
 	}
+	const sellPrefs = createSellPreferences(resolve(userDataDir, 'sell-preferences.json'));
 	const server = createGateway({
 		password,
 		getPassword: bridgePassword,
@@ -1021,7 +1026,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		guestEnabled: config.guestEnabled,
 		guestPassword: config.guestPassword,
 		sessionPath: resolve(userDataDir, 'sessions.json'),
-		sellPreferences: createSellPreferences(resolve(userDataDir, 'sell-preferences.json')),
+		sellPreferences: sellPrefs,
+		sellAnalytics: createSellAnalytics(resolve(userDataDir, 'sell-analytics.json'), { sellPreferences: sellPrefs }),
 		orderPreferences: createSellPreferences(resolve(userDataDir, 'order-preferences.json')),
 		touchLayoutPreferences: createSellPreferences(resolve(userDataDir, 'touch-layouts.json')),
 		settingsPreferences: createSellPreferences(resolve(userDataDir, 'settings.json')),

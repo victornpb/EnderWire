@@ -154,7 +154,7 @@ export function finishSellActivity(activity, id, status) {
 	});
 }
 
-export async function runSellDirectives({ remote, directives, settings, timing, runLimit = { mode: 'until-empty', value: 60 }, signal, ledger, events, onProgress, run, recoverCarried, activity = [], initialListed = 0, initialCollected = 0, refreshRequested = () => false, containerTracker = null, onContainerUpdate = () => {}, containerRefreshRequested = () => false, containerRefreshKeys = () => null }) {
+export async function runSellDirectives({ remote, directives, settings, timing, runLimit = { mode: 'until-empty', value: 60 }, signal, ledger, events, onProgress, run, recoverCarried, activity = [], initialListed = 0, initialCollected = 0, refreshRequested = () => false, containerTracker = null, onContainerUpdate = () => {}, containerRefreshRequested = () => false, containerRefreshKeys = () => null, onAnalyticsEvent = () => {} }) {
 	const deadline = runLimit.mode === 'time' ? Date.now() + runLimit.value * 60 * 1000 : Infinity;
 	let listedThisRun = initialListed;
 	let collectedThisRun = initialCollected;
@@ -309,6 +309,19 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 				if (amount !== undefined) owner.soldAmount = (owner.soldAmount ?? 0) + amount;
 				activity = appendSellActivity(activity, 'purchase', { directiveId: owner.id, status: 'completed' });
 			}
+			onAnalyticsEvent({
+				type: 'sold',
+				time: Date.now(),
+				directiveId: owner?.id ?? null,
+				itemId: match?.itemId ?? owner?.target?.itemId ?? '',
+				name: match?.name ?? owner?.target?.name ?? sale.name,
+				iconKey: match?.iconKey ?? owner?.target?.iconKey ?? '',
+				count: match?.count ?? owner?.target?.count ?? 1,
+				price: match?.price ?? owner?.price ?? null,
+				buyerPrice: match?.buyerPrice ?? null,
+				amount: amount ?? match?.price ?? owner?.price ?? null,
+				buyer: sale.buyer || ''
+			});
 		}
 	}
 	function wait(version, timeoutMs) {
@@ -508,6 +521,17 @@ export async function runSellDirectives({ remote, directives, settings, timing, 
 					const buyerPrice = Math.min(1_000_000_000_000, Math.round(next.price * (1 + next.form.tax / 100)));
 					ledger.listings.push({ itemId, name, count, tooltip, iconKey, price: next.price, timeLeft: null, buyerPrice, compactBuyerPrice: parsePrice(formatAuctionPrice(buyerPrice)), chatId });
 					if (auctionEmpty !== null) auctionEmpty--;
+					onAnalyticsEvent({
+						type: 'listed',
+						time: Date.now(),
+						directiveId: next.id,
+						itemId,
+						name,
+						iconKey,
+						count,
+						price: next.price,
+						buyerPrice
+					});
 					purchases(state);
 				},
 				onProgress({ phase, listed, collected, slotsCollected, remaining, completionReason, collectionReason, stepProgress, slot, ...fields }) {

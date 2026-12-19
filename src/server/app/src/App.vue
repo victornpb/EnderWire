@@ -276,7 +276,7 @@
 						</nav>
 					</div>
 					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :route="ui.buyRoute" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" @sync-route="syncBuyUrl" @open-market="openBuyItemInMarket" />
-					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" :can-refresh-market="canRefreshSellMarket" :can-skip-cooldown="canSkipSellCooldown" :load-market-quote="loadSellMarketQuote" :refresh-market-quote="refreshSellMarketQuote" @refresh-auction="refreshSellAuction" @refresh-containers="refreshSellContainers" @update:containers="updateSellContainers" @skip-cooldown="skipSellCooldown" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-settings="openSettings('automation')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
+					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" :can-refresh-market="canRefreshSellMarket" :can-skip-cooldown="canSkipSellCooldown" :load-market-quote="loadSellMarketQuote" :refresh-market-quote="refreshSellMarketQuote" :load-analytics="loadSellAnalytics" @refresh-auction="refreshSellAuction" @refresh-containers="refreshSellContainers" @update:containers="updateSellContainers" @skip-cooldown="skipSellCooldown" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-settings="openSettings('automation')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :view="ui.market.view" :capture="ui.market.run.capture" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :last-item="ui.market.lastItem" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @close="closeMarketItem" @open-buy="openMarketItemInBuy" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
@@ -1920,6 +1920,11 @@ async function loadAuctionMarketIcon(name, itemId, signal) {
 
 const canRefreshSellMarket = computed(() => Boolean(ui.remote && canAct.value && onDonutSmp.value && !isRunning.value && !ui.state.screen?.carried?.count));
 
+async function loadSellAnalytics(params, signal) {
+	if (!ui.remote) return null;
+	return ui.remote.sellAnalytics(params, signal);
+}
+
 async function loadSellMarketQuote(selection, signal) {
 	if (!ui.remote || !selection) return null;
 	const query = String(selection.name || selection.itemId || '').replace(/^minecraft:/, '').replaceAll('_', ' ').trim();
@@ -1946,15 +1951,20 @@ async function refreshSellMarketQuote(selection) {
 	const query = String(selection.name || selection.itemId || '').replace(/^minecraft:/, '').replaceAll('_', ' ').trim();
 	if (!query) return null;
 	const prevGen = ui.state.screen?.generation ?? -1;
-	await searchAuction(query);
-	await new Promise(resolve => {
-		let done = false;
-		const finish = () => { if (done) return; done = true; clearTimeout(timer); stopWatch(); resolve(); };
-		const timer = setTimeout(finish, 4500);
-		const stopWatch = watch(() => ui.state.screen, screen => {
-			if (auctionPage(screen) !== null && screen.generation !== prevGen) finish();
-		}, { immediate: true });
-	});
+	const sent = await searchAuction(query);
+	if (!sent) return loadSellMarketQuote(selection);
+	const isReady = screen => auctionPage(screen) !== null && screen.generation !== prevGen;
+	if (!isReady(ui.state.screen)) {
+		await new Promise(resolve => {
+			let done = false;
+			let stopWatch;
+			const finish = () => { if (done) return; done = true; clearTimeout(timer); stopWatch?.(); resolve(); };
+			const timer = setTimeout(finish, 4500);
+			stopWatch = watch(() => ui.state.screen, screen => {
+				if (isReady(screen)) finish();
+			});
+		});
+	}
 	if (auctionPage(ui.state.screen) !== null) {
 		await new Promise(resolve => setTimeout(resolve, 450));
 		if (ui.state.screen?.interactive && !ui.state.screen?.carried?.count) {
@@ -1968,15 +1978,16 @@ async function refreshSellMarketQuote(selection) {
 async function searchAuction(query) {
 	let text;
 	try { text = 'ah ' + auctionSearchText(query); }
-	catch (error) { ui.error = error.message; return; }
-	if (!canAct.value || !onDonutSmp.value) return;
+	catch (error) { ui.error = error.message; return false; }
+	if (!canAct.value || !onDonutSmp.value) return false;
 	const { screen, session, controlEpoch } = ui.state;
-	if (screen.carried.count) { ui.error = 'Place the carried stack before searching the auction.'; return; }
+	if (screen.carried.count) { ui.error = 'Place the carried stack before searching the auction.'; return false; }
 	if (screen.interactive) {
 		const closed = await act('close-screen', { expect: [expectValue(['screen', 'generation'], screen.generation), expectValue(['screen', 'carried', 'count'], 0)] });
-		if (!closed) return;
-	} else if (ui.state.paused && !await act('resume-game')) return;
-	if (onDonutSmp.value && ui.state.session === session && ui.state.controlEpoch === controlEpoch) await act('command', { text });
+		if (!closed) return false;
+	} else if (ui.state.paused && !await act('resume-game')) return false;
+	if (onDonutSmp.value && ui.state.session === session && ui.state.controlEpoch === controlEpoch) return act('command', { text });
+	return false;
 }
 async function clickAuctionSlot(selection) {
 	if (!canAct.value || !onDonutSmp.value) return;

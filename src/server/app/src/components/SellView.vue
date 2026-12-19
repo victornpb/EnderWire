@@ -166,6 +166,7 @@
 						<h3>Sell directives</h3>
 						<button class="text-button info-button sell-info" type="button" popovertarget="sell-help" aria-label="How auto sell works" title="How auto sell works"><span class="info-symbol" aria-hidden="true">i</span></button>
 						<span>{{ cards.length }}</span>
+						<button type="button" class="sell-btn sell-btn-sm directive-header-add" aria-label="Add sell directive" :disabled="locked || editor.open" :title="locked ? 'Stop auto sell or wait for the auction refresh to finish.' : 'Add sell directive'" @click="openEditor()">+ Add</button>
 						<button type="button" class="text-button directive-toggle" aria-label="Toggle sell directives" :aria-expanded="panel.directivesOpen" aria-controls="sell-directives-content" @click="setPanel('directivesOpen', !panel.directivesOpen)">
 							<UiIcon name="expand" />
 						</button>
@@ -273,6 +274,16 @@
 					@update:open="setPanel('containersOpen', $event)"
 					@update:containers="$emit('update:containers', $event)"
 					@refresh="$emit('refresh-containers', $event)"
+				/>
+				<SellAnalyticsPanel
+					:open="panel.analyticsOpen"
+					:load-analytics="loadAnalytics"
+					:icons="icons"
+					:directives="config.directives"
+					:run-running="run.running"
+					:run-listed="run.listed"
+					:run-sold="totalSoldAmount"
+					@update:open="setPanel('analyticsOpen', $event)"
 				/>
 				<details class="sell-settings" :open="panel.settingsOpen">
 					<summary class="auction-column-header" @click.prevent="toggleSettingsPanel">
@@ -519,6 +530,7 @@ import { computed, reactive, useTemplateRef, watch } from 'vue';
 import { validateSellTiming } from '../../../shared/sell-timing.js';
 import JobCountdown from './JobCountdown.vue';
 import SellActivityTimeline from './SellActivityTimeline.vue';
+import SellAnalyticsPanel from './SellAnalyticsPanel.vue';
 import SellContainersPanel from './SellContainersPanel.vue';
 import SlotGrid from './SlotGrid.vue';
 import UiIcon from './UiIcon.vue';
@@ -527,7 +539,7 @@ import { DEFAULT_CONTAINER_RADIUS, mergeNearbyContainers } from '../../../shared
 import { supportsBridge } from '../../../shared/bridge.js';
 import { createRequestId } from '../request-id.js';
 
-const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, config: { type: Object, required: true }, run: { type: Object, required: true }, enabled: Boolean, available: Boolean, canRefreshAuction: Boolean, canRefreshMarket: Boolean, canSkipCooldown: Boolean, loadMarketQuote: { type: Function, default: null }, refreshMarketQuote: { type: Function, default: null } });
+const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, config: { type: Object, required: true }, run: { type: Object, required: true }, enabled: Boolean, available: Boolean, canRefreshAuction: Boolean, canRefreshMarket: Boolean, canSkipCooldown: Boolean, loadMarketQuote: { type: Function, default: null }, refreshMarketQuote: { type: Function, default: null }, loadAnalytics: { type: Function, default: null } });
 const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'settings-toggle', 'update:settings', 'update:directives', 'update:disabled-directive', 'open-settings', 'refresh-auction', 'refresh-containers', 'update:containers', 'skip-cooldown']);
 const editorDialog = useTemplateRef('editor-dialog');
 const inventoryPreferenceKey = `${__APP_SLUG_NAME__}:sell-inventory-open`;
@@ -549,6 +561,7 @@ const panel = reactive({
 	auctionSlotsOpen: savedPanels.auctionSlotsOpen ?? true,
 	directivesOpen: savedPanels.directivesOpen ?? true,
 	containersOpen: savedPanels.containersOpen ?? false,
+	analyticsOpen: savedPanels.analyticsOpen ?? true,
 	settingsOpen: savedPanels.settingsOpen ?? Boolean(props.config.settingsOpen),
 	deleteDirectiveId: null
 });
@@ -561,6 +574,7 @@ function savePanels() {
 			auctionSlotsOpen: panel.auctionSlotsOpen,
 			directivesOpen: panel.directivesOpen,
 			containersOpen: panel.containersOpen,
+			analyticsOpen: panel.analyticsOpen,
 			settingsOpen: panel.settingsOpen
 		}));
 	} catch { }
@@ -588,6 +602,7 @@ const form = computed(() => editor.form);
 const timingValid = computed(() => { try { validateSellTiming(props.run.timing); return true; } catch { return false; } });
 const settingsValid = computed(() => { try { validateAuctionSlots(props.config.settings); return true; } catch { return false; } });
 const allocated = computed(() => props.config.directives.reduce((total, item) => total + (item.enabled ? item.slots : 0), 0));
+const totalSoldAmount = computed(() => Object.values(props.run.directiveStatus ?? {}).reduce((sum, s) => sum + (s?.soldAmount ?? 0), 0));
 const slotLimit = computed(() => {
 	const current = props.config.directives.find(item => item.id === editor.id);
 	return Math.max(0, props.config.settings.total - allocated.value + (current?.enabled ? current.slots : 0));
@@ -1246,6 +1261,7 @@ button.auction-counts:hover { background: var(--market-hover); color: var(--text
 .directive-header { cursor: default; }
 .directive-header h3 { margin-inline-end: 0; }
 .directive-header > span { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.directive-header-add { flex: none; }
 .directive-header .info-button,
 .directive-toggle {
 	inline-size: 26px;

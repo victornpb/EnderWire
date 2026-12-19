@@ -173,6 +173,7 @@ public final class RemoteClient implements ClientModInitializer {
 			if (token.length() < 32) throw new IllegalArgumentException("Bridge token must contain at least 32 characters");
 			port = integer(config, "port", 1024, 65535);
 			ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+			new AutoBuild().register();
 			ClientReceiveMessageEvents.CHAT.register((message, signed, sender, type, time) -> addMessage("chat", message));
 			ClientReceiveMessageEvents.GAME.register((message, overlay) -> addMessage(overlay ? "overlay" : "system", message));
 			ClientLifecycleEvents.CLIENT_STOPPING.register(client -> close());

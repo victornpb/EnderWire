@@ -30,6 +30,21 @@ java {
 }
 tasks.withType(JavaCompile).configureEach { options.release = 25 }
 
+sourceSets {
+	palette {
+		compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+		runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+	}
+}
+
+tasks.register('checkBuildPalette', JavaExec) {
+	dependsOn paletteClasses
+	classpath = sourceSets.palette.runtimeClasspath
+	mainClass = 'com.victornpb.mcremote.BuildPaletteTest'
+	workingDir = layout.buildDirectory.get().asFile
+	if (project.hasProperty('schematic')) args file(project.property('schematic')).absolutePath
+}
+
 processResources {
 	inputs.file('../../package.json')
 	filesMatching('fabric.mod.json') {

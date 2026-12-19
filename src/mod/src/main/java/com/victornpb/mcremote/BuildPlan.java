@@ -10,7 +10,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.state.BlockState;
 
 final class BuildPlan {
-	static Map<BlockPos, BlockState> read(Minecraft client, java.util.List<BuildContents.Stack> contents) throws Exception {
+	static Map<BlockPos, BlockState> read(Minecraft client, java.util.List<BuildContents.Stack> contents, boolean only) throws Exception {
 		// Resolve the optional API only when a build is requested.
 		var api = Class.forName("com.buildprint.api.BuildprintPlacements");
 		var visible = api.getMethod("visible", int.class);
@@ -18,12 +18,12 @@ final class BuildPlan {
 		var expected = api.getMethod("expectedIn", int.class, int.class, int.class, int.class);
 		Integer id = null;
 		for (int candidate : (int[]) api.getMethod("ids").invoke(null)) {
-			if (!(boolean) visible.invoke(null, candidate)) continue;
+			if (!only && !(boolean) visible.invoke(null, candidate)) continue;
 			if (!client.level.dimension().identifier().toString().equals(dimension.invoke(null, candidate))) continue;
-			if (id != null) throw new IllegalStateException("Show only one BuildPrint placement.");
+			if (id != null) throw new IllegalStateException("Multiple BuildPrint placements. Show just one and omit 'only'.");
 			id = candidate;
 		}
-		if (id == null) throw new IllegalStateException("Show a BuildPrint placement in this dimension.");
+		if (id == null) throw new IllegalStateException(only ? "No placement in this dimension." : "Show a placement or use 'only' for a single hidden placement.");
 		int[] b = (int[]) api.getMethod("bounds", int.class).invoke(null, id);
 		if ((b[3] - b[0] + 1L) * (b[4] - b[1] + 1L) * (b[5] - b[2] + 1L) > 500000)
 			throw new IllegalStateException("Placement exceeds 500000 cells.");

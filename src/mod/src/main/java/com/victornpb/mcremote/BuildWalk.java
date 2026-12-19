@@ -10,6 +10,8 @@ final class BuildWalk {
 	private BlockPos destination;
 	private int route;
 	boolean moving;
+	private int travelTicks;
+	private Vec3 departure;
 	private float yawSpeed;
 	private float pitchSpeed;
 
@@ -24,7 +26,9 @@ final class BuildWalk {
 			goal = target;
 			route = attempt;
 			destination = null;
+			travelTicks = 0;
 		}
+		if (travelTicks++ == 0) departure = player.position();
 		var queue = new java.util.ArrayDeque<BlockPos>();
 		var previous = new java.util.HashMap<BlockPos, BlockPos>();
 		queue.add(start);
@@ -94,13 +98,17 @@ final class BuildWalk {
 		double forward = Math.cos(angleToStep);
 		double right = Math.sin(angleToStep);
 		client.options.keyShift.setDown(false);
-		client.options.keyUp.setDown(forward > .39);
-		client.options.keyDown.setDown(forward < -.39);
-		client.options.keyRight.setDown(right > .39);
-		client.options.keyLeft.setDown(right < -.39);
+		client.options.keyUp.setDown(steer(forward, client.options.keyUp.isDown()));
+		client.options.keyDown.setDown(steer(-forward, client.options.keyDown.isDown()));
+		client.options.keyRight.setDown(steer(right, client.options.keyRight.isDown()));
+		client.options.keyLeft.setDown(steer(-right, client.options.keyLeft.isDown()));
 		client.options.keyJump.setDown(best.getY() > start.getY() && player.onGround());
 		moving = true;
 		return true;
+	}
+
+	boolean settling(Minecraft client) {
+		return moving && (travelTicks < 5 || departure.distanceToSqr(client.player.position()) < .24 && travelTicks < 15);
 	}
 
 	private boolean clear(Minecraft client, BlockPos pos) {
@@ -127,22 +135,32 @@ final class BuildWalk {
 	}
 
 	void stop(Minecraft client) {
+		hold(client, false);
+	}
+
+	void hold(Minecraft client, boolean sneak) {
 		if (client.options == null) return;
 		moving = false;
+		travelTicks = 0;
 		client.options.keyUp.setDown(false);
 		client.options.keyDown.setDown(false);
 		client.options.keyLeft.setDown(false);
 		client.options.keyRight.setDown(false);
 		destination = null;
 		client.options.keyJump.setDown(false);
-		client.options.keyShift.setDown(false);
+		client.options.keyShift.setDown(sneak);
 	}
 
-	private static float turn(float error, float speed, float maximum) {
+	static boolean steer(double projection, boolean held) {
+		// Separate press/release thresholds prevent key chatter at diagonal boundaries.
+		return projection > (held ? .27 : .47);
+	}
+
+	static float turn(float error, float speed, float maximum) {
 		if (Math.abs(error) < .65f) return error;
 		float desired = clamp(error * .38f, -maximum, maximum);
 		float next = speed + clamp(desired - speed, -2.4f, 2.4f);
-		return clamp(next, -Math.abs(error), Math.abs(error));
+		return error > 0 ? clamp(next, 0, error) : clamp(next, error, 0);
 	}
 
 	private static float wrapDegrees(float value) {

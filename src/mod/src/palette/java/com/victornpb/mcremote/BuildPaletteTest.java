@@ -16,6 +16,20 @@ public final class BuildPaletteTest {
 	public static void main(String[] args) throws Exception {
 		SharedConstants.tryDetectVersion();
 		Bootstrap.bootStrap();
+		for (float angle : new float[]{-179, -82, -2, .1f, 4, 75, 179}) {
+			float speed = 0;
+			for (int i = 0; i < 40; i++) {
+				speed = BuildWalk.turn(angle, speed, 10);
+				if (Math.abs(speed) > 10 || Math.abs(speed) > Math.abs(angle) || speed * angle < 0)
+					throw new AssertionError("Camera overshoot");
+				angle -= speed;
+			}
+			if (angle != 0) throw new AssertionError("Camera never settled");
+		}
+		for (double projection : new double[]{.37, .4, .38, .41}) {
+			if (BuildWalk.steer(projection, false) || !BuildWalk.steer(projection, true))
+				throw new AssertionError("Steering toggled at a diagonal boundary");
+		}
 		var layout = new java.util.LinkedHashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>();
 		for (int z = 0; z < 8; z++) {
 			for (int x : new int[]{0, 1, 10, 11}) {

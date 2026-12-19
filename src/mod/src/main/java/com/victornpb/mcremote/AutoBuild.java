@@ -37,43 +37,20 @@ final class AutoBuild {
 	private boolean repairFacing;
 	private Path journal;
 	private BlockPos aligned;
+	private BlockHitResult lockedHit;
+	private int settleTicks, missedTicks;
 	private java.util.concurrent.CompletableFuture<Boolean> emptyDispenser;
 	private String status = "Idle";
+	private final List<BuildContents.Stack> stock = new ArrayList<>();
+	private boolean stocking;
+	private int openWait;
 
 	void register() {
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registry) -> dispatcher.register(ClientCommands.literal("autobuild")
-			.then(ClientCommands.literal("start").executes(context -> {
-				var client = Minecraft.getInstance();
-				if (plan != null || !client.hasSingleplayerServer()) {
-					context.getSource().sendFeedback(Component.literal("Start requires an idle builder in single-player."));
-					return 0;
-				}
-				try {
-					var snapshot = BuildPlan.read(client);
-					journal = client.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
-						.resolve("auto-build-supports-" + client.level.dimension().identifier().toString().replaceAll("[^a-z0-9._-]", "_") + ".txt");
-					supports.clear();
-					if (Files.exists(journal)) {
-						for (String line : Files.readAllLines(journal)) {
-							var parts = line.split(" ");
-							var pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
-							if (snapshot.containsKey(pos) || !client.level.getBlockState(pos).is(Blocks.DIRT)
-								|| snapshot.keySet().stream().noneMatch(block -> block.distSqr(pos) <= 36))
-								throw new IllegalStateException("Check saved support " + pos.toShortString() + " before resuming this placement.");
-							supports.add(pos);
-						}
-					}
-					player = client.player;
-					originalSlot = client.player.getInventory().getSelectedSlot();
-					plan = snapshot;
-					delay = 5;
-					message(client, "Loaded " + plan.size() + " blocks. Using /give for missing materials.");
-					return 1;
-				} catch (Exception | LinkageError error) {
-					context.getSource().sendFeedback(Component.literal("Cannot load BuildPrint placement: " + error));
-					return 0;
-				}
-			}))
+			.then(ClientCommands.literal("start").executes(context -> begin(context.getSource(), false, false))
+				.then(ClientCommands.literal("only").executes(context -> begin(context.getSource(), false, true))))
+			.then(ClientCommands.literal("stock").executes(context -> begin(context.getSource(), true, false))
+				.then(ClientCommands.literal("only").executes(context -> begin(context.getSource(), true, true))))
 			.then(ClientCommands.literal("status").executes(context -> {
 				context.getSource().sendFeedback(Component.literal(status + (layer.isEmpty() ? "" : " Remaining here: " + layer.size() + ", next " + layer.peek().toShortString())));
 				return 1;
@@ -104,6 +81,49 @@ final class AutoBuild {
 		});
 	}
 
+	private int begin(net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource source, boolean loadItems, boolean only) {
+		var client = Minecraft.getInstance();
+		if (plan != null || !client.hasSingleplayerServer()) {
+			source.sendFeedback(Component.literal("Start requires an idle builder in single-player."));
+			return 0;
+		}
+		try {
+			stock.clear();
+			var snapshot = BuildPlan.read(client, loadItems ? stock : null, only);
+			if (loadItems) {
+				stock.removeIf(stack -> !client.level.getBlockState(stack.pos()).is(snapshot.get(stack.pos()).getBlock()));
+				if (stock.isEmpty()) {
+					message(client, "No placed containers with supported contents.");
+					return 0;
+				}
+			}
+			journal = client.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+				.resolve("auto-build-supports-" + client.level.dimension().identifier().toString().replaceAll("[^a-z0-9._-]", "_") + ".txt");
+			supports.clear();
+			if (!loadItems && Files.exists(journal)) {
+				for (String line : Files.readAllLines(journal)) {
+					var parts = line.split(" ");
+					var pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+					if (snapshot.containsKey(pos) || !client.level.getBlockState(pos).is(Blocks.DIRT)
+						|| snapshot.keySet().stream().noneMatch(block -> block.distSqr(pos) <= 36))
+						throw new IllegalStateException("Check saved support " + pos.toShortString() + " before resuming this placement.");
+					supports.add(pos);
+				}
+			}
+			player = client.player;
+			originalSlot = client.player.getInventory().getSelectedSlot();
+			plan = snapshot;
+			stocking = loadItems;
+			delay = 5;
+			if (loadItems) message(client, "Checking " + stock.size() + " schematic container slots.");
+			else message(client, "Loaded " + plan.size() + " blocks. Using /give for missing materials.");
+			return 1;
+		} catch (Exception | LinkageError error) {
+			source.sendFeedback(Component.literal("Cannot load BuildPrint placement: " + error));
+			return 0;
+		}
+	}
+
 	private void message(Minecraft client, String text) {
 		status = text;
 		client.gui.hud.getChat().addClientSystemMessage(Component.literal("Auto build: " + text));
@@ -128,6 +148,9 @@ final class AutoBuild {
 		editingSign = false;
 		repairSigns = false;
 		repairFacing = false;
+		stocking = false;
+		openWait = 0;
+		stock.clear();
 		requested = null;
 		layer.clear();
 		supports.clear();
@@ -138,6 +161,8 @@ final class AutoBuild {
 
 	private void release(Minecraft client) {
 		aligned = null;
+		lockedHit = null;
+		settleTicks = missedTicks = 0;
 		emptyDispenser = null;
 		walk.stop(client);
 		if (mining && client.gameMode != null && client.player != null) client.gameMode.stopDestroyBlock();
@@ -149,6 +174,11 @@ final class AutoBuild {
 		var world = client.level;
 		if (p == null || p != player || world == null || !p.isAlive() || !client.hasSingleplayerServer()) {
 			finish(client, "Player or world changed.");
+			return;
+		}
+		if (stocking && (openWait > 0 || client.gui.screen() == null)) {
+			if (delay > 0) delay--;
+			else stockContainer(client);
 			return;
 		}
 		if (editingSign && client.gui.screen() instanceof AbstractSignEditScreen screen) {
@@ -228,6 +258,7 @@ final class AutoBuild {
 		if (cleanup ? actual.isAir() : BuildPlacement.matches(actual, desired)
 			|| actual.getBlock() != desired.getBlock() && BuildPlacement.placeable(actual, desired)
 			|| desired.is(Blocks.BUBBLE_COLUMN) && actual.is(Blocks.WATER)) {
+			boolean keepSneaking = !cleanup && temporary == null && !mining && client.options.keyShift.isDown();
 			release(client);
 			if (cleanup) {
 				supports.remove();
@@ -235,6 +266,8 @@ final class AutoBuild {
 			}
 			else if (temporary != null) temporary = null;
 			else layer.remove();
+			if (keepSneaking && !layer.isEmpty() && pos.distSqr(layer.peek()) <= 2
+				&& desired.getBlock() == plan.get(layer.peek()).getBlock()) client.options.keyShift.setDown(true);
 			ticks = 0;
 			return;
 		}
@@ -307,7 +340,14 @@ final class AutoBuild {
 			return;
 		}
 		if (!equip(client, item)) return;
-		var candidate = adjust ? null : BuildPlacement.find(client, pos, desired, p.getEyePosition());
+		boolean sneak = fill || !adjust && !desired.is(Blocks.CHEST);
+		var eye = p.position().add(0, p.getEyeHeight(sneak ? net.minecraft.world.entity.Pose.CROUCHING : net.minecraft.world.entity.Pose.STANDING), 0);
+		var candidate = lockedHit;
+		if (!adjust && candidate == null && walk.settling(client)) {
+			if (!walk.approach(client, pos, attempt, desired)) defer(client, target);
+			return;
+		}
+		if (!adjust && candidate == null) candidate = BuildPlacement.find(client, pos, desired, eye);
 		if (candidate == null && !adjust) {
 			boolean anchored = false;
 			for (var side : Direction.values()) {
@@ -357,10 +397,12 @@ final class AutoBuild {
 				return;
 			}
 		}
-		walk.stop(client);
-		boolean sneak = fill || !adjust && !desired.is(Blocks.CHEST);
-		client.options.keyShift.setDown(sneak);
-		if (!walk.aim(client, aim) || p.isShiftKeyDown() != sneak || p.getDeltaMovement().horizontalDistanceSqr() > .001) {
+		walk.hold(client, sneak);
+		lockedHit = candidate;
+		// The player's eye interpolates between poses. Keep the same face while
+		// braking and never chase a different exposed sliver on each frame.
+		if (p.isShiftKeyDown() != sneak || p.getDeltaMovement().horizontalDistanceSqr() > .001 || ++settleTicks < 3) return;
+		if (!walk.aim(client, aim)) {
 			aligned = null;
 			return;
 		}
@@ -371,7 +413,13 @@ final class AutoBuild {
 		}
 		if (!(client.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK
 			|| !hit.getBlockPos().equals(adjust ? pos : candidate.getBlockPos())
-			|| !adjust && (hit.getDirection() != candidate.getDirection() || hit.getLocation().distanceTo(candidate.getLocation()) > .08)) return;
+			|| !adjust && (hit.getDirection() != candidate.getDirection() || hit.getLocation().distanceTo(candidate.getLocation()) > .08)) {
+			if (++missedTicks >= 4) {
+				release(client);
+				if (!walk.approach(client, pos, attempt + 1, adjust ? null : desired)) defer(client, target);
+			}
+			return;
+		}
 		if (!adjust && item instanceof net.minecraft.world.item.BlockItem) {
 			var context = new net.minecraft.world.item.context.BlockPlaceContext(p, InteractionHand.MAIN_HAND, p.getMainHandItem(), hit);
 			if (!context.getClickedPos().equals(pos) || !BuildPlacement.predicts(context, desired)) {
@@ -382,6 +430,9 @@ final class AutoBuild {
 		var result = item == Items.WATER_BUCKET || item == Items.LAVA_BUCKET
 			? client.gameMode.useItem(p, InteractionHand.MAIN_HAND)
 			: client.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
+		lockedHit = null;
+		aligned = null;
+		settleTicks = missedTicks = 0;
 		if (result.consumesAction()) {
 			editingSign = desired.getBlock() instanceof net.minecraft.world.level.block.SignBlock;
 			p.swing(InteractionHand.MAIN_HAND, p.getMainHandItem().getInteractAnimation(), false);
@@ -392,6 +443,83 @@ final class AutoBuild {
 		}
 		if (!adjust || !result.consumesAction()) failures.merge(target, 1, Integer::sum);
 		delay = 5;
+	}
+
+	private void stockContainer(Minecraft client) {
+		if (stock.isEmpty()) {
+			finish(client, "Finished checking schematic container slots.");
+			return;
+		}
+		var p = client.player;
+		var entry = stock.getFirst();
+		var pos = entry.pos();
+		var menu = p.containerMenu;
+		if (++ticks > 320 || !client.level.getBlockState(pos).is(plan.get(pos).getBlock())) {
+			finish(client, "Check container access at " + pos.toShortString());
+			return;
+		}
+		if (openWait > 0) {
+			if (menu == p.inventoryMenu) {
+				if (--openWait == 0) finish(client, "Container did not open at " + pos.toShortString());
+				return;
+			}
+			boolean hopper = plan.get(pos).is(Blocks.HOPPER);
+			if (!(hopper ? menu instanceof net.minecraft.world.inventory.HopperMenu : menu instanceof net.minecraft.world.inventory.DispenserMenu)
+				|| !menu.getCarried().isEmpty()) {
+				finish(client, "Unexpected container or cursor item.");
+				return;
+			}
+			var existing = menu.getSlot(entry.slot()).getItem();
+			if (!existing.isEmpty() && (!existing.is(entry.item()) || existing.getCount() != entry.count())) {
+				finish(client, "Occupied slot at " + pos.toShortString() + " left unchanged.");
+				return;
+			}
+			if (existing.isEmpty()) {
+				var source = menu.slots.stream().filter(slot -> slot.container == p.getInventory() && slot.getItem().is(entry.item())
+					&& slot.getItem().getCount() >= entry.count() && net.minecraft.world.item.ItemStack.isSameItemSameComponents(
+						slot.getItem(), entry.item().getDefaultInstance())).findFirst();
+				if (source.isEmpty()) {
+					p.closeContainer();
+					openWait = 0;
+					if (requested != null || p.getInventory().getFreeSlot() < 0) {
+						finish(client, "Need a free slot and " + entry.count() + " " + entry.item());
+						return;
+					}
+					requested = entry.item();
+					p.connection.sendCommand("give @s " + BuiltInRegistries.ITEM.getKey(requested) + " " + entry.count());
+					delay = 20;
+					return;
+				}
+				int from = source.get().index;
+				int available = source.get().getItem().getCount();
+				client.gameMode.handleContainerInput(menu.containerId, from, 0, ContainerInput.PICKUP, p);
+				if (available == entry.count()) client.gameMode.handleContainerInput(menu.containerId, entry.slot(), 0, ContainerInput.PICKUP, p);
+				else {
+					for (int i = 0; i < entry.count(); i++)
+						client.gameMode.handleContainerInput(menu.containerId, entry.slot(), 1, ContainerInput.PICKUP, p);
+					client.gameMode.handleContainerInput(menu.containerId, from, 0, ContainerInput.PICKUP, p);
+				}
+			}
+			p.closeContainer();
+			stock.removeFirst();
+			requested = null;
+			ticks = openWait = 0;
+			delay = 6;
+			return;
+		}
+		var center = Vec3.atCenterOf(pos);
+		var sight = client.level.clip(new net.minecraft.world.level.ClipContext(p.getEyePosition(), center,
+			net.minecraft.world.level.ClipContext.Block.OUTLINE, net.minecraft.world.level.ClipContext.Fluid.NONE, p));
+		if (!sight.getBlockPos().equals(pos) || p.getEyePosition().distanceTo(center) > p.blockInteractionRange()) {
+			walk.approach(client, pos, ticks / 60);
+			return;
+		}
+		walk.stop(client);
+		if (!walk.aim(client, center) || p.isShiftKeyDown()) return;
+		if (!(client.hitResult instanceof BlockHitResult hit) || !hit.getBlockPos().equals(pos) || hit.getType() != HitResult.Type.BLOCK) return;
+		client.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
+		openWait = 30;
+		delay = 6;
 	}
 
 	private void defer(Minecraft client, BlockPos target) {

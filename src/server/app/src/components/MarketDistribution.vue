@@ -18,8 +18,8 @@
 				<div id="market-dist-help" class="dist-popover" popover>
 					<div class="popover-body">
 						<strong>Price vs stack size</strong>
-						<p>Price runs left to right; each row is a stack size. Overpriced listings rarely sell, so the top tail of each stack size is hidden by default using the <strong>Cheapest</strong> slider.</p>
-						<p>Use <strong>Dots</strong> + <strong>Cluster</strong> to see where realistic listings bunch up, or switch to <strong>Range</strong> for horizontal box plots.</p>
+						<p>Stack sizes run left to right; price runs bottom to top. Overpriced listings rarely sell, so the top tail of each stack size is hidden by default using the <strong>Cheapest</strong> slider.</p>
+						<p>Use <strong>Dots</strong> + <strong>Cluster</strong> to see where realistic listings bunch up, or switch to <strong>Range</strong> for vertical box plots.</p>
 					</div>
 				</div>
 			</div>
@@ -39,6 +39,11 @@
 				<div class="seg-group" role="group" aria-label="Sample">
 					<button type="button" class="seg-btn" :class="{ active: scope === 'all' }" :aria-pressed="scope === 'all'" @click="$emit('setting', 'distributionScope', 'all')">Period</button>
 					<button type="button" class="seg-btn" :class="{ active: scope === 'latest' }" :aria-pressed="scope === 'latest'" @click="$emit('setting', 'distributionScope', 'latest')">Latest visit</button>
+				</div>
+				<div class="seg-group" role="group" aria-label="Price display">
+					<button type="button" class="seg-btn" :class="{ active: local.priceMode === 'stack' }" :aria-pressed="local.priceMode === 'stack'" :title="'Normalize all stack sizes to equivalent price per x' + refStackSize" @click="setPriceMode('stack')">{{ refStackSize > 1 ? 'Per x' + refStackSize : 'Per stack' }}</button>
+					<button type="button" class="seg-btn" :class="{ active: local.priceMode === 'item' }" :aria-pressed="local.priceMode === 'item'" title="Normalize all stack sizes to price per single item" @click="setPriceMode('item')">Per item</button>
+					<button type="button" class="seg-btn" :class="{ active: local.priceMode === 'total' }" :aria-pressed="local.priceMode === 'total'" title="Show raw absolute listing price" @click="setPriceMode('total')">Absolute</button>
 				</div>
 				<div class="toolbar-right">
 					<label class="compact-select">
@@ -81,33 +86,33 @@
 						@mousemove="onPointerMove"
 						@mouseleave="onPointerLeave"
 					>
-						<g v-for="tick in xTicks" :key="tick.value">
-							<line class="grid" :x1="tick.x" :x2="tick.x" :y1="top" :y2="bottom" />
-							<text class="axis-label" :x="tick.x" :y="bottom + 18" :text-anchor="tick.anchor">{{ money(tick.value) }}</text>
+						<g v-for="tick in yTicks" :key="tick.value">
+							<line class="grid" :x1="left" :x2="right" :y1="tick.y" :y2="tick.y" />
+							<text class="axis-label" :x="left - 8" :y="tick.y + 3.5" text-anchor="end">{{ money(tick.value) }}</text>
 						</g>
-						<text class="axis-title" x="14" :y="(top + bottom) / 2" text-anchor="middle" :transform="'rotate(-90 14 ' + ((top + bottom) / 2) + ')'">Stack size</text>
+						<text class="axis-title" x="14" :y="(top + bottom) / 2" text-anchor="middle" :transform="'rotate(-90 14 ' + ((top + bottom) / 2) + ')'">{{ priceAxisLabel }}{{ logarithmic ? ' (log)' : '' }}</text>
 						<g v-for="(group, index) in chartGroups" :key="group.key" class="price-mark" :class="{ chosen: group === selectedGroup }" @click="$emit('setting', 'distributionQuantity', group.quantity)">
-							<line class="row-guide" :x1="left" :x2="right" :y1="y(index)" :y2="y(index)" />
-							<rect v-if="group === selectedGroup" class="selected-band" :x="left" :y="y(index) - Math.min(22, step * 0.44)" :width="plotWidth" :height="Math.min(44, step * 0.88)" rx="3" />
-							<rect class="hit-area" :x="left" :y="y(index) - step / 2" :width="plotWidth" :height="step" />
+							<line class="row-guide" :x1="x(index)" :x2="x(index)" :y1="top" :y2="bottom" />
+							<rect v-if="group === selectedGroup" class="selected-band" :x="x(index) - Math.min(28, step * 0.44)" :y="top" :width="Math.min(56, step * 0.88)" :height="plotHeight" rx="3" />
+							<rect class="hit-area" :x="x(index) - step / 2" :y="top" :width="step" :height="plotHeight" />
 							<g v-if="plotMode === 'candles'">
-								<line class="whisker" :x1="x(group.min)" :x2="x(group.max)" :y1="y(index)" :y2="y(index)" />
-								<line class="cap" :x1="x(group.min)" :x2="x(group.min)" :y1="y(index) - 6" :y2="y(index) + 6" />
-								<line class="cap" :x1="x(group.max)" :x2="x(group.max)" :y1="y(index) - 6" :y2="y(index) + 6" />
-								<rect class="candle" :x="x(group.lower)" :y="y(index) - candleHeight / 2" :width="Math.max(3, x(group.upper) - x(group.lower))" :height="candleHeight" rx="2" />
-								<line class="median" :x1="x(group.median)" :x2="x(group.median)" :y1="y(index) - candleHeight / 2" :y2="y(index) + candleHeight / 2" />
+								<line class="whisker" :x1="x(index)" :x2="x(index)" :y1="y(group.min)" :y2="y(group.max)" />
+								<line class="cap" :x1="x(index) - 6" :x2="x(index) + 6" :y1="y(group.min)" :y2="y(group.min)" />
+								<line class="cap" :x1="x(index) - 6" :x2="x(index) + 6" :y1="y(group.max)" :y2="y(group.max)" />
+								<rect class="candle" :x="x(index) - candleWidth / 2" :y="y(group.upper)" :width="candleWidth" :height="Math.max(3, y(group.lower) - y(group.upper))" rx="2" />
+								<line class="median" :x1="x(index) - candleWidth / 2" :x2="x(index) + candleWidth / 2" :y1="y(group.median)" :y2="y(group.median)" />
 							</g>
 							<g v-else>
 								<g v-for="(point, pointIndex) in group.clusters" :key="pointIndex" class="dot-group">
-									<circle class="dot" :class="{ clustered: point.merged > 1 || point.observations > 1, hovered: hoveredCluster?.groupIndex === index && hoveredCluster?.pointIndex === pointIndex }" :cx="x(point.price)" :cy="y(index) + (local.cluster > 0 ? 0 : jitter(pointIndex, group.clusters.length))" :r="dotSize(point.observations)">
-										<title v-if="point.merged > 1">{{ group.label }} · {{ money(point.minPrice) }}–{{ money(point.maxPrice) }} (avg {{ money(point.price) }}) / {{ priceBasis }} · {{ number(point.observations) }} listings ({{ point.merged }} prices)</title>
-										<title v-else>{{ group.label }} · {{ money(point.price) }} / {{ priceBasis }} · {{ number(point.observations) }} {{ point.observations === 1 ? 'listing' : 'listings' }}</title>
+									<circle class="dot" :class="{ clustered: point.merged > 1 || point.observations > 1, hovered: hoveredCluster?.groupIndex === index && hoveredCluster?.pointIndex === pointIndex }" :cx="x(index) + (local.cluster > 0 ? 0 : jitter(pointIndex, group.clusters.length))" :cy="y(point.price)" :r="dotSize(point.observations)">
+										<title v-if="point.merged > 1">{{ group.label }} · {{ money(point.minPrice) }}–{{ money(point.maxPrice) }} (avg {{ money(point.price) }}) / {{ priceUnitLabel }} · {{ number(point.observations) }} listings ({{ point.merged }} prices)</title>
+										<title v-else>{{ group.label }} · {{ money(point.price) }} / {{ priceUnitLabel }} · {{ number(point.observations) }} {{ point.observations === 1 ? 'listing' : 'listings' }}</title>
 									</circle>
-									<text v-if="point.observations > 1 && dotSize(point.observations) >= 8.5" class="dot-count" :x="x(point.price)" :y="y(index) + (local.cluster > 0 ? 0 : jitter(pointIndex, group.clusters.length)) + 3.5" text-anchor="middle">{{ point.observations }}</text>
+									<text v-if="point.observations > 1 && dotSize(point.observations) >= 8.5" class="dot-count" :x="x(index) + (local.cluster > 0 ? 0 : jitter(pointIndex, group.clusters.length))" :y="y(point.price) + 3.5" text-anchor="middle">{{ point.observations }}</text>
 								</g>
 							</g>
-							<text v-if="labelVisible(index)" class="quantity-label" :class="{ active: group === selectedGroup }" :x="left - 10" :y="y(index) + 4" text-anchor="end">{{ group.label }}</text>
-							<title>{{ group.label }}: buy below {{ money(group.lower) }}, sell around {{ money(group.sellPrice) }} / {{ priceBasis }}; {{ number(group.totalObservations) }} listings</title>
+							<text v-if="labelVisible(index)" class="quantity-label" :class="{ active: group === selectedGroup }" :x="x(index)" :y="bottom + 18" text-anchor="middle">{{ group.label }}</text>
+							<title>{{ group.label }}: buy below {{ money(group.lower) }}, sell around {{ money(group.sellPrice) }} / {{ priceUnitLabel }}; {{ number(group.totalObservations) }} listings</title>
 						</g>
 
 						<!-- 2D Hover Crosshair Cursor -->
@@ -121,19 +126,19 @@
 								:cy="hoveredCluster.cy"
 								:r="hoveredCluster.r + 3.5"
 							/>
-							<!-- Y-axis Stack Size Tag -->
-							<g v-if="hoveredGroup" :transform="`translate(24, ${Math.max(top + 2, Math.min(bottom - 16, y(local.hover.rowIndex) - 8))})`">
+							<!-- Y-axis Price Tag -->
+							<g :transform="`translate(24, ${Math.max(top, Math.min(bottom - 16, local.hover.y - 8))})`">
 								<rect x="0" y="0" :width="left - 28" height="16" rx="2" class="cursor-tag-bg" />
-								<text :x="left - 32" y="11.5" text-anchor="end" class="cursor-tag-text">{{ hoveredGroup.label }}</text>
+								<text :x="left - 32" y="11.5" text-anchor="end" class="cursor-tag-text">{{ money(local.hover.price) }}</text>
 							</g>
-							<!-- X-axis Price Tag -->
-							<g :transform="`translate(${Math.max(left, Math.min(right - 64, local.hover.x - 32))}, ${bottom + 4})`">
-								<rect x="0" y="0" width="64" height="17" rx="2" class="cursor-tag-bg" />
-								<text x="32" y="12" text-anchor="middle" class="cursor-tag-text">{{ money(local.hover.price) }}</text>
+							<!-- X-axis Stack Size Tag -->
+							<g v-if="hoveredGroup" :transform="`translate(${Math.max(left, Math.min(right - 46, x(local.hover.colIndex) - 23))}, ${bottom + 4})`">
+								<rect x="0" y="0" width="46" height="17" rx="2" class="cursor-tag-bg" />
+								<text x="23" y="12" text-anchor="middle" class="cursor-tag-text">{{ hoveredGroup.label }}</text>
 							</g>
 						</g>
 
-						<text class="axis-title" :x="(left + right) / 2" :y="chartHeight - 6" text-anchor="middle">{{ priceBasis === 'item' ? 'Price / item' : 'Price / stack' }}{{ logarithmic ? ' (log scale)' : '' }}</text>
+						<text class="axis-title" :x="(left + right) / 2" :y="chartHeight - 6" text-anchor="middle">Stack size</text>
 					</svg>
 				</div>
 
@@ -172,7 +177,19 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['setting', 'variant']);
-const local = reactive({ variant: '', width: 820, topKeep: 85, cluster: 6, hover: null });
+const priceModeKey = 'market-dist-price-mode';
+function loadPriceMode() {
+	try {
+		const saved = localStorage.getItem(priceModeKey);
+		if (saved === 'stack' || saved === 'item' || saved === 'total') return saved;
+	} catch { }
+	return 'stack';
+}
+const local = reactive({ variant: '', width: 820, topKeep: 85, cluster: 6, priceMode: loadPriceMode(), hover: null });
+function setPriceMode(mode) {
+	local.priceMode = mode;
+	try { localStorage.setItem(priceModeKey, mode); } catch { }
+}
 const plot = useTemplateRef('plot');
 const svgEl = useTemplateRef('svgEl');
 let resize;
@@ -193,8 +210,29 @@ function selectVariant(value) {
 
 const profile = computed(() => props.profiles.find(entry => entry.variant === local.variant) || props.profiles[0]);
 const sizes = computed(() => profile.value?.[props.scope]?.sizes || []);
+const refStackSize = computed(() => {
+	const maxQty = sizes.value.reduce((max, s) => Math.max(max, s.quantity || 1), 1);
+	if (maxQty > 64) return maxQty;
+	if (maxQty > 16) return 64;
+	if (maxQty > 1) return 16;
+	return 1;
+});
+const priceAxisLabel = computed(() => {
+	if (local.priceMode === 'item') return 'Price / item';
+	if (local.priceMode === 'total') return 'Listing price';
+	return refStackSize.value > 1 ? `Price / x${refStackSize.value}` : 'Price / stack';
+});
+const priceUnitLabel = computed(() => {
+	if (local.priceMode === 'item') return 'item';
+	if (local.priceMode === 'total') return 'listing';
+	return refStackSize.value > 1 ? `x${refStackSize.value}` : 'stack';
+});
 
-function shownPrice(price, quantity) { return props.priceBasis === 'stack' ? price * quantity : price; }
+function shownPrice(price, quantity) {
+	if (local.priceMode === 'item') return price;
+	if (local.priceMode === 'total') return price * quantity;
+	return price * refStackSize.value;
+}
 
 function weighted(levels, fraction) {
 	const total = levels.reduce((sum, item) => sum + item.observations, 0);
@@ -296,28 +334,30 @@ const selectedGroup = computed(() =>
 	chartGroups.value.find(group => group.quantity === props.quantity) || chartGroups.value[0]
 );
 
-const left = 78;
+const left = 84;
 const right = computed(() => Math.max(left + 120, local.width - 20));
 const plotWidth = computed(() => right.value - left);
-const top = 14;
+const top = 16;
 const bottomMargin = 46;
-const chartHeight = computed(() => Math.max(200, Math.min(420, top + chartGroups.value.length * 44 + bottomMargin)));
+const chartHeight = computed(() => 290);
 const bottom = computed(() => chartHeight.value - bottomMargin);
 const plotHeight = computed(() => bottom.value - top);
-const step = computed(() => plotHeight.value / Math.max(1, chartGroups.value.length));
-const candleHeight = computed(() => Math.min(22, Math.max(8, step.value * 0.46)));
+const step = computed(() => plotWidth.value / Math.max(1, chartGroups.value.length));
+const candleWidth = computed(() => Math.min(26, Math.max(8, step.value * 0.42)));
 
-function x(value) {
+function x(index) { return left + step.value * (index + 0.5); }
+
+function y(value) {
 	const low = Math.max(0.01, minPrice.value);
 	const high = Math.max(low * 1.01, maxPrice.value);
 	const a = logarithmic.value ? Math.log(low) : low;
 	const b = logarithmic.value ? Math.log(high) : high;
 	const v = logarithmic.value ? Math.log(Math.max(0.01, value)) : value;
-	return left + ((v - a) / (b - a)) * plotWidth.value;
+	return bottom.value - ((v - a) / (b - a)) * plotHeight.value;
 }
 
-const xTicks = computed(() => {
-	const count = local.width < 460 ? 4 : 5;
+const yTicks = computed(() => {
+	const count = 5;
 	return Array.from({ length: count }, (_, index) => {
 		const fraction = index / (count - 1);
 		const low = Math.max(0.01, minPrice.value);
@@ -325,26 +365,24 @@ const xTicks = computed(() => {
 		const value = logarithmic.value
 			? Math.exp(Math.log(low) + fraction * (Math.log(high) - Math.log(low)))
 			: low + fraction * (high - low);
-		const anchor = index === 0 ? 'start' : index === count - 1 ? 'end' : 'middle';
-		return { value, x: x(value), anchor };
+		return { value, y: y(value) };
 	});
 });
 
-function y(index) { return bottom.value - step.value * (index + 0.5); }
 function labelVisible(index) {
-	const interval = Math.max(1, Math.ceil(chartGroups.value.length / Math.max(1, Math.floor(plotHeight.value / 20))));
+	const interval = Math.max(1, Math.ceil(chartGroups.value.length / Math.max(1, Math.floor(plotWidth.value / 36))));
 	return index % interval === 0 || index === chartGroups.value.length - 1;
 }
 function jitter(index, count) { return count < 2 ? 0 : ((index % 5) - 2) * Math.min(2.4, step.value / 14); }
 function dotSize(observations) {
-	const maxR = Math.min(18, Math.max(8, step.value * 0.42));
+	const maxR = Math.min(18, Math.max(8, step.value * 0.36));
 	if (observations <= 1) return 4;
 	const scaleMax = Math.max(maxClusterObs.value, 16);
 	return Math.min(maxR, 4 + Math.sqrt((observations - 1) / (scaleMax - 1)) * (maxR - 4));
 }
 
-function xToPrice(sx) {
-	const frac = Math.max(0, Math.min(1, (sx - left) / Math.max(1, plotWidth.value)));
+function yToPrice(sy) {
+	const frac = Math.max(0, Math.min(1, (bottom.value - sy) / Math.max(1, plotHeight.value)));
 	const low = Math.max(0.01, minPrice.value);
 	const high = Math.max(low * 1.01, maxPrice.value);
 	if (logarithmic.value) return Math.exp(Math.log(low) + frac * (Math.log(high) - Math.log(low)));
@@ -362,28 +400,28 @@ function onPointerMove(event) {
 		local.hover = null;
 		return;
 	}
-	const rowIndex = Math.min(chartGroups.value.length - 1, Math.max(0, Math.floor((bottom.value - sy) / Math.max(1, step.value))));
-	local.hover = { x: sx, y: sy, rowIndex, price: xToPrice(sx) };
+	const colIndex = Math.min(chartGroups.value.length - 1, Math.max(0, Math.floor((sx - left) / Math.max(1, step.value))));
+	local.hover = { x: sx, y: sy, colIndex, price: yToPrice(sy) };
 }
 function onPointerLeave() { local.hover = null; }
 
-const hoveredGroup = computed(() => local.hover ? chartGroups.value[local.hover.rowIndex] || null : null);
+const hoveredGroup = computed(() => local.hover ? chartGroups.value[local.hover.colIndex] || null : null);
 const displayGroup = computed(() => hoveredGroup.value || selectedGroup.value);
 
 const hoveredCluster = computed(() => {
 	if (!local.hover || props.plotMode !== 'scatter' || !hoveredGroup.value) return null;
-	const rowIndex = local.hover.rowIndex;
+	const colIndex = local.hover.colIndex;
 	const group = hoveredGroup.value;
 	let best = null;
 	for (let i = 0; i < group.clusters.length; i++) {
 		const point = group.clusters[i];
-		const cx = x(point.price);
-		const cy = y(rowIndex) + (local.cluster > 0 ? 0 : jitter(i, group.clusters.length));
+		const cx = x(colIndex) + (local.cluster > 0 ? 0 : jitter(i, group.clusters.length));
+		const cy = y(point.price);
 		const r = dotSize(point.observations);
 		const dist = Math.hypot(local.hover.x - cx, local.hover.y - cy);
 		const hitRadius = Math.max(r + 8, 14);
 		if (dist <= hitRadius && (!best || dist < best.dist)) {
-			best = { groupIndex: rowIndex, pointIndex: i, point, cx, cy, r, dist };
+			best = { groupIndex: colIndex, pointIndex: i, point, cx, cy, r, dist };
 		}
 	}
 	return best;

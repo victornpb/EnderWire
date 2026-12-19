@@ -844,44 +844,63 @@ async function breakAndPickupShulker({ placedShulker, shulkerItemId, remote, rea
 
 	const driver = createInputDriver({ remote, read, signal, sleep, random, movement });
 	try {
+		// Wait briefly for the shulker lid close animation so its raycast box is back to 1x1x1.
+		await sleep(220, signal);
+		state = await read();
+		const lowerCenter = { x: placedShulker.x + 0.5, y: placedShulker.y + 0.45, z: placedShulker.z + 0.5 };
 		const aimCandidates = [
-			...visibleFaceCenters({ x: placedShulker.x, y: placedShulker.y, z: placedShulker.z }, eyePosition(state.player)),
-			{ x: placedShulker.x + 0.5, y: placedShulker.y + 0.92, z: placedShulker.z + 0.5 },
-			{ x: placedShulker.x + 0.5, y: placedShulker.y + 0.5, z: placedShulker.z + 0.5 }
+			lowerCenter,
+			...visibleFaceCenters({ x: placedShulker.x, y: placedShulker.y, z: placedShulker.z }, eyePosition(state.player)).map(pt => ({
+				x: pt.x,
+				y: Math.min(pt.y, placedShulker.y + 0.65),
+				z: pt.z
+			})),
+			{ x: placedShulker.x + 0.5, y: placedShulker.y + 0.85, z: placedShulker.z + 0.5 }
 		];
-		let aimed = matchesContainerBlock(state.target, placedShulker);
-		if (!aimed) {
-			for (const pt of aimCandidates) {
-				state = await driver.lookAt(pt, { toleranceDeg: 1.0 });
-				if (matchesContainerBlock(state.target, placedShulker)) { aimed = true; break; }
-			}
+		let aimed = false;
+		for (const pt of aimCandidates) {
+			state = await driver.lookAt(pt, { toleranceDeg: 0.9 });
+			if (matchesContainerBlock(state.target, placedShulker)) { aimed = true; break; }
 		}
 		if (!aimed) return { pickedUp: false, invIndex: -1 };
 
 		// Hold key.attack continuously until the shulker block actually breaks.
-		const breakDeadline = Date.now() + 7000;
+		const breakDeadline = Date.now() + 8500;
 		const startedAt = Date.now();
 		let wasInNearby = (state.nearbyContainers ?? []).some(c => c.x === placedShulker.x && c.y === placedShulker.y && c.z === placedShulker.z);
 		let targetLostCount = 0;
+		let broke = false;
 		while (Date.now() < breakDeadline) {
 			signal?.throwIfAborted();
 			state = await read();
 			if (!state.screen.gameplay) break;
-			if (findNewShulker(state)) break;
+			if (findNewShulker(state)) { broke = true; break; }
 			const inNearby = (state.nearbyContainers ?? []).some(c => c.x === placedShulker.x && c.y === placedShulker.y && c.z === placedShulker.z);
 			if (inNearby) wasInNearby = true;
 			const aimingAtShulker = matchesContainerBlock(state.target, placedShulker);
-			if (wasInNearby && !inNearby && Date.now() - startedAt > 200) break;
-			if (!aimingAtShulker && Date.now() - startedAt > 250) {
-				targetLostCount++;
-				if (targetLostCount >= 2) break;
+			if (wasInNearby && !inNearby && Date.now() - startedAt > 250) { broke = true; break; }
+			if (!aimingAtShulker && Date.now() - startedAt > 350) {
+				if (inNearby) {
+					// Shulker is still there — re-aim at its lower center instead of aborting early.
+					state = await driver.lookAt(lowerCenter, { toleranceDeg: 0.9 });
+					targetLostCount = 0;
+				} else {
+					targetLostCount++;
+					if (targetLostCount >= 3) { broke = true; break; }
+				}
 			} else {
 				targetLostCount = 0;
 			}
-			await driver.send(state, { controls: ['key.attack'], leaseMs: 360 });
+			await driver.send(state, { controls: ['key.attack'], leaseMs: 380 });
 			await sleep(100, signal);
 		}
 		await driver.release();
+
+		// If the shulker is still sitting intact in the world, do not waste time walking into it.
+		state = await read();
+		if (!broke && (state.nearbyContainers ?? []).some(c => c.x === placedShulker.x && c.y === placedShulker.y && c.z === placedShulker.z)) {
+			return { pickedUp: false, invIndex: -1 };
+		}
 
 		// Wait briefly for the broken shulker drop to spawn, then walk over it (and sweep around if it bounced).
 		await sleep(140, signal);
@@ -1218,25 +1237,33 @@ export async function refillFromContainers({
 				remote, read, dispatch, waitFor, movement, signal, timing, sleep, random
 			});
 			if (placed.placed && placed.shulkerContainer) {
+				// Mark the unpacked shulker as Collect (enabled: true) immediately so any remaining items are never ignored/wasted.
+				const placedTracked = { ...placed.shulkerContainer, enabled: true };
+				tracker.set(placedTracked.key, placedTracked);
+				onContainerUpdate(placedTracked);
+
 				const shulkerOpened = await walkToAndOpenContainer({
-					container: placed.shulkerContainer, remote, read, dispatch, waitFor, signal, radius, timing, movement,
+					container: placedTracked, remote, read, dispatch, waitFor, signal, radius, timing, movement,
 					paceInspect, sleep, random,
-					onPhase: (phase, nav) => emitProgress(phase, placed.shulkerContainer, nav)
+					onPhase: (phase, nav) => emitProgress(phase, placedTracked, nav)
 				});
 				if (shulkerOpened.opened) {
-					await takeMatchingFromOpenContainer(placed.shulkerContainer, { reserveEmptySlots: returnShulkersToChest ? 1 : 0 });
+					await takeMatchingFromOpenContainer(placedTracked, { reserveEmptySlots: returnShulkersToChest ? 1 : 0 });
 					const shulkerCloseState = await read();
 					if (shulkerCloseState.screen.interactive && !shulkerCloseState.screen.inventory) {
+						const updatedPlaced = recordContainerSnapshot(tracker, placedTracked, shulkerCloseState.screen);
+						onContainerUpdate(updatedPlaced);
 						await closeContainer({ read, dispatch, waitFor, timing });
 					}
 				}
 				if (returnShulkersToChest) {
 					const broken = await breakAndPickupShulker({
-						placedShulker: placed.shulkerContainer,
+						placedShulker: placedTracked,
 						shulkerItemId: extractedShulker.itemId,
 						remote, read, dispatch, waitFor, movement, radius, signal, timing, sleep, random
 					});
 					if (broken.pickedUp && broken.invIndex >= 0) {
+						tracker.delete(placedTracked.key);
 						const reopened = await walkToAndOpenContainer({
 							container: candidate, remote, read, dispatch, waitFor, signal, radius, timing, movement,
 							paceInspect, sleep, random,

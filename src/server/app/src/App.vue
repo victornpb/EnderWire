@@ -276,7 +276,7 @@
 						</nav>
 					</div>
 					<BuyView v-if="ui.donutTab === 'buy'" :state="ui.state" :icons="icons" :enabled="canAct" :route="ui.buyRoute" :load-market-stats="loadAuctionMarketStats" :load-market-icon="loadAuctionMarketIcon" :request-history="requestAuctionHistory" @search="searchAuction" @click-slot="clickAuctionSlot" @close="closeMenu" @sync-route="syncBuyUrl" @open-market="openBuyItemInMarket" />
-					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" :can-refresh-market="canRefreshSellMarket" :can-skip-cooldown="canSkipSellCooldown" :load-market-quote="loadSellMarketQuote" :refresh-market-quote="refreshSellMarketQuote" :load-analytics="loadSellAnalytics" @refresh-auction="refreshSellAuction" @refresh-containers="refreshSellContainers" @update:containers="updateSellContainers" @skip-cooldown="skipSellCooldown" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-settings="openSettings('automation')" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
+					<SellView v-else-if="ui.donutTab === 'sell' && autoSellAvailable" :state="ui.state" :icons="icons" :config="ui.sellConfig" :run="ui.sell" :enabled="canAct" :available="canLaunchSell" :can-refresh-auction="canRefreshSellAuction" :can-refresh-market="canRefreshSellMarket" :can-skip-cooldown="canSkipSellCooldown" :load-market-quote="loadSellMarketQuote" :refresh-market-quote="refreshSellMarketQuote" :load-analytics="loadSellAnalytics" @refresh-auction="refreshSellAuction" @refresh-containers="refreshSellContainers" @update:containers="updateSellContainers" @skip-cooldown="skipSellCooldown" @settings-toggle="editSell('settingsOpen', $event)" @update:settings="editSell('settings', $event)" @update:directives="editSell('directives', $event)" @update:disabled-directive="updateDisabledDirective" @open-settings="openSettings('automation')" @open-market="openBuyItemInMarket" @toggle="toggleSelling" @resume="resumeSelling" @start="startSelling" @stop="stop" />
 					<MarketView v-else-if="ui.donutTab === 'market'" :catalog="ui.market.catalog" :catalog-loading="ui.market.catalogLoading" :view="ui.market.view" :capture="ui.market.run.capture" :distributions="ui.market.distributions" :history="ui.market.history" :history-mode="ui.market.historyMode" :history-loading="ui.market.historyLoading" :last-item="ui.market.lastItem" @setting="editMarketView" @catalog="loadMarketCatalog" @browse="browseMarketItem" @close="closeMarketItem" @open-buy="openMarketItemInBuy" />
 					<OrdersView v-else-if="ui.donutTab === 'orders'" :state="ui.state" :icons="icons" :selected="ui.orders.selected" :run="ui.orders.run" :enabled="canAct" :available="Boolean(ui.state.connected && !ui.offline && !ui.busy && !isRunning)" @command="act('command', { text: $event })" @click="clickOrder" @select="ui.orders.selected = $event" @collect="collectOrder" @resume="resumeOrderCollection" @stop="stop" @close="closeMenu" />
 				</template>
@@ -1925,6 +1925,14 @@ async function loadSellAnalytics(params, signal) {
 	return ui.remote.sellAnalytics(params, signal);
 }
 
+function quoteQuantile(sorted, q) {
+	if (!sorted.length) return 0;
+	const pos = (sorted.length - 1) * q;
+	const base = Math.floor(pos);
+	const rest = pos - base;
+	return sorted[base + 1] !== undefined ? sorted[base] + rest * (sorted[base + 1] - sorted[base]) : sorted[base];
+}
+
 async function loadSellMarketQuote(selection, signal) {
 	if (!ui.remote || !selection) return null;
 	const query = String(selection.name || selection.itemId || '').replace(/^minecraft:/, '').replaceAll('_', ' ').trim();
@@ -1936,10 +1944,43 @@ async function loadSellMarketQuote(selection, signal) {
 	const tooltipLines = new Set((selection.tooltip || []).slice(1).map(line => line.trim()).filter(Boolean));
 	const match = pool.find(item => item.details?.length === tooltipLines.size && item.details.every(line => tooltipLines.has(line.trim())))
 		|| pool.slice().sort((a, b) => (a.details?.length || 0) - (b.details?.length || 0) || (b.latestAt || 0) - (a.latestAt || 0))[0];
-	const unitPrice = match?.current?.bulkMedian ?? match?.current?.median ?? null;
-	if (!Number.isFinite(unitPrice) || unitPrice <= 0) return null;
+	const singleLow = match?.current?.bulkMedian ?? match?.current?.median ?? null;
+	const singleHigh = match?.current?.median ?? singleLow;
+	if (!Number.isFinite(singleLow) || singleLow <= 0) return null;
+
+	const maxStack = selection.maxStackSize || 64;
+	let stackLow = maxStack > 1 ? (match.current?.bulkStackMedian ?? null) : null;
+	let stackHigh = null;
+	if (maxStack > 1 && match?.itemId) {
+		try {
+			const history = await ui.remote.marketHistory({ itemId: match.itemId, details: '', stackSize: maxStack, from: 0, to: Date.now(), limit: 200 }, signal);
+			const rows = (history?.observations ?? []).filter(row => row.quantity === maxStack && (!match.variant || row.variant === match.variant));
+			if (rows.length) {
+				const byScan = new Map();
+				for (const row of rows) {
+					const key = row.scanId || 'scan';
+					if (!byScan.has(key)) byScan.set(key, { at: row.observedAt, prices: [] });
+					const bucket = byScan.get(key);
+					bucket.at = Math.max(bucket.at, row.observedAt);
+					bucket.prices.push(row.price);
+				}
+				const orderedScans = [...byScan.values()].sort((a, b) => a.at - b.at);
+				const latestPrices = [...orderedScans.at(-1).prices].sort((a, b) => a - b);
+				const lowerHalf = latestPrices.slice(0, Math.max(1, Math.ceil(latestPrices.length / 2)));
+				stackLow = quoteQuantile(lowerHalf, 0.5);
+				stackHigh = quoteQuantile(latestPrices, 0.5);
+			}
+		} catch { }
+	}
 	return {
-		unitPrice,
+		itemId: match.itemId,
+		name: match.name,
+		variant: match.variant ?? null,
+		unitPrice: singleLow,
+		singleLow,
+		singleHigh: Number.isFinite(singleHigh) ? Math.max(singleLow, singleHigh) : singleLow,
+		stackLow: Number.isFinite(stackLow) && stackLow > 0 ? stackLow : null,
+		stackHigh: Number.isFinite(stackHigh) && stackHigh > 0 ? Math.max(stackLow || 0, stackHigh) : null,
 		floor: match.current?.min ?? null,
 		latestAt: match.latestAt ?? match.current?.at ?? null,
 		observations: match.observations ?? 0

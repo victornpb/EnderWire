@@ -431,18 +431,19 @@
 						<div class="sell-left-col">
 							<div v-if="selected" class="market-quote-block" aria-label="Market price suggestion">
 								<div class="market-quote-head">
-									<span class="market-quote-title">Market price</span>
+									<span class="market-quote-title">Realistic sell</span>
 									<span v-if="marketSuggestions" class="market-quote-meta">{{ marketSuggestions.observations }} seen</span>
+									<button type="button" class="sell-btn sell-btn-sm market-open-btn" title="Open full market details for this item" @click="openEditorInMarket"><UiIcon name="market" /><span>Market</span></button>
 									<button type="button" class="sell-btn sell-btn-sm market-refresh-btn" :class="{ spinning: marketQuote.refreshing }" :disabled="!canRefreshMarket || marketQuote.refreshing || editorLocked" title="Quickly open /ah search and check page 1" @click="refreshEditorMarket"><UiIcon name="refresh" /><span>{{ marketQuote.refreshing ? 'Checking...' : 'Refresh' }}</span></button>
 								</div>
 								<div v-if="marketSuggestions" class="market-quote-chips">
-									<button type="button" class="market-chip" :disabled="editorLocked" title="Use single-item market price" @click="applyMarketSuggestion(1, marketSuggestions.singlePrice)">
+									<button type="button" class="market-chip" :disabled="editorLocked" title="Apply realistic competitive single-item sell price" @click="applyMarketSuggestion(1, marketSuggestions.singlePrice)">
 										<span class="market-chip-qty">1x</span>
-										<strong>{{ money(marketSuggestions.singlePrice) }}</strong>
+										<strong>{{ money(marketSuggestions.singlePrice) }}<template v-if="marketSuggestions.singleHigh > marketSuggestions.singlePrice * 1.03"> – {{ money(marketSuggestions.singleHigh) }}</template></strong>
 									</button>
-									<button v-if="marketSuggestions.stackPrice" type="button" class="market-chip" :disabled="editorLocked" title="Use full-stack market price" @click="applyMarketSuggestion(marketSuggestions.maxStack, marketSuggestions.stackPrice)">
+									<button v-if="marketSuggestions.stackPrice" type="button" class="market-chip" :disabled="editorLocked" title="Apply realistic competitive full-stack sell price" @click="applyMarketSuggestion(marketSuggestions.maxStack, marketSuggestions.stackPrice)">
 										<span class="market-chip-qty">{{ marketSuggestions.maxStack }}x</span>
-										<strong>{{ money(marketSuggestions.stackPrice) }}</strong>
+										<strong>{{ money(marketSuggestions.stackPrice) }}<template v-if="marketSuggestions.stackHigh && marketSuggestions.stackHigh > marketSuggestions.stackPrice * 1.03"> – {{ money(marketSuggestions.stackHigh) }}</template></strong>
 									</button>
 								</div>
 								<p v-else-if="marketQuote.loading" class="market-quote-note">Checking recorded market prices...</p>
@@ -564,7 +565,7 @@ import { supportsBridge } from '../../../shared/bridge.js';
 import { createRequestId } from '../request-id.js';
 
 const props = defineProps({ state: { type: Object, required: true }, icons: { type: Object, required: true }, config: { type: Object, required: true }, run: { type: Object, required: true }, enabled: Boolean, available: Boolean, canRefreshAuction: Boolean, canRefreshMarket: Boolean, canSkipCooldown: Boolean, loadMarketQuote: { type: Function, default: null }, refreshMarketQuote: { type: Function, default: null }, loadAnalytics: { type: Function, default: null } });
-const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'settings-toggle', 'update:settings', 'update:directives', 'update:disabled-directive', 'open-settings', 'refresh-auction', 'refresh-containers', 'update:containers', 'skip-cooldown']);
+const emit = defineEmits(['start', 'stop', 'resume', 'toggle', 'settings-toggle', 'update:settings', 'update:directives', 'update:disabled-directive', 'open-settings', 'open-market', 'refresh-auction', 'refresh-containers', 'update:containers', 'skip-cooldown']);
 const editorDialog = useTemplateRef('editor-dialog');
 const inventoryPreferenceKey = `${__APP_SLUG_NAME__}:sell-inventory-open`;
 const panelsPreferenceKey = `${__APP_SLUG_NAME__}:sell-panels`;
@@ -692,12 +693,46 @@ const canRefreshContainers = computed(() => props.canRefreshAuction && container
 const selectedSlot = computed(() => editor.open ? selected.value?.slot ?? selected.value?.index : -1);
 const target = computed(() => selected.value ? { ...selected.value, count: form.value.stackSize } : null);
 const matchingCount = computed(() => Number.isInteger(target.value?.count) && target.value.count > 0 ? countAuctionStacks(props.state.inventory, target.value) : 0);
-const cards = computed(() => props.config.directives.map(item => {
+const directiveLastUsedKey = 'sell-directive-last-used';
+function loadDirectiveLastUsed() {
+	try {
+		const raw = JSON.parse(localStorage.getItem(directiveLastUsedKey) || '{}');
+		return raw && typeof raw === 'object' ? raw : {};
+	} catch { return {}; }
+}
+const directiveLastUsed = reactive(loadDirectiveLastUsed());
+function touchDirective(id, ts = Date.now()) {
+	if (!id) return;
+	directiveLastUsed[id] = ts;
+	try { localStorage.setItem(directiveLastUsedKey, JSON.stringify({ ...directiveLastUsed })); } catch { }
+}
+watch(() => [props.run.activeDirectiveId, props.run.activityDirectiveId], ([activeId, activityId]) => {
+	if (!props.run.running) return;
+	const now = Date.now();
+	if (activeId) touchDirective(activeId, now);
+	else if (activityId) touchDirective(activityId, now);
+}, { immediate: true });
+watch(() => props.run.running, running => {
+	if (!running) return;
+	const now = Date.now();
+	for (const item of props.config.directives) {
+		if (item.enabled) touchDirective(item.id, now);
+	}
+});
+
+const cards = computed(() => props.config.directives.map((item, order) => {
 	const previous = props.run.directives?.find(directive => directive.id === item.id);
 	const stats = previous && sameAuctionItem(item.selection, previous.selection) ? props.run.directiveStatus?.[item.id] : undefined;
 	const matching = props.run.running && stats ? stats.remaining : countAuctionStacks(props.state.inventory, { ...item.selection, count: item.form.stackSize });
 	const overCapacity = !item.enabled && allocated.value + item.slots > props.config.settings.total;
-	return { item, stats, matching, overCapacity, icon: directiveIcon(item.selection, item.icon), active: item.enabled && props.run.running && props.run.activeDirectiveId === item.id };
+	const active = item.enabled && props.run.running && props.run.activeDirectiveId === item.id;
+	const lastUsed = Number(directiveLastUsed[item.id] || 0);
+	return { item, stats, matching, overCapacity, icon: directiveIcon(item.selection, item.icon), active, lastUsed, order };
+}).sort((a, b) => {
+	if (a.active !== b.active) return a.active ? -1 : 1;
+	if (a.item.enabled !== b.item.enabled) return a.item.enabled ? -1 : 1;
+	if (b.lastUsed !== a.lastUsed) return b.lastUsed - a.lastUsed;
+	return a.order - b.order;
 }));
 const currentDirective = computed(() => {
 	if (!props.run.running || ['complete', 'error', 'stopped'].includes(props.run.phase)) return null;
@@ -773,13 +808,30 @@ watch([() => editor.open, selected], async ([open, selection]) => {
 	}
 }, { immediate: true });
 const marketSuggestions = computed(() => {
-	const unit = marketQuote.data?.unitPrice;
+	const data = marketQuote.data;
+	const unit = data?.singleLow ?? data?.unitPrice;
 	if (!Number.isFinite(unit) || unit <= 0 || !selected.value) return null;
 	const singlePrice = Math.max(1, Math.round(unit));
+	const singleHigh = Number.isFinite(data?.singleHigh) ? Math.max(singlePrice, Math.round(data.singleHigh)) : singlePrice;
 	const maxStack = selected.value.maxStackSize || 64;
-	const stackPrice = maxStack > 1 ? Math.max(1, Math.round(unit * maxStack)) : null;
-	return { singlePrice, maxStack, stackPrice, observations: marketQuote.data.observations || 0 };
+	const rawStack = maxStack > 1 ? (data?.stackLow ?? (unit * maxStack)) : null;
+	const stackPrice = Number.isFinite(rawStack) && rawStack > 0 ? Math.max(1, Math.round(rawStack)) : null;
+	const stackHigh = stackPrice && Number.isFinite(data?.stackHigh) ? Math.max(stackPrice, Math.round(data.stackHigh)) : null;
+	return { singlePrice, singleHigh, maxStack, stackPrice, stackHigh, observations: data.observations || 0 };
 });
+function openEditorInMarket() {
+	if (!selected.value) return;
+	const quote = marketQuote.data;
+	const payload = {
+		itemId: quote?.itemId || selected.value.itemId || '',
+		name: quote?.name || selected.value.name || '',
+		variant: quote?.variant ?? null,
+		quantity: Number.isInteger(editor.form.stackSize) && editor.form.stackSize > 0 ? editor.form.stackSize : null,
+		search: selected.value.name || ''
+	};
+	editorDialog.value?.close();
+	emit('open-market', payload);
+}
 async function refreshEditorMarket() {
 	if (!selected.value || !props.refreshMarketQuote || marketQuote.refreshing || !props.canRefreshMarket) return;
 	marketQuote.refreshing = true;
@@ -796,7 +848,7 @@ async function refreshEditorMarket() {
 function applyMarketSuggestion(stackSize, amount) {
 	if (editorLocked.value || !selected.value) return;
 	editor.form.stackSize = stackSize;
-	editor.form.basis = 'before';
+	editor.form.basis = 'after';
 	editor.form.price = formatAuctionPrice(amount);
 }
 
@@ -826,6 +878,7 @@ function saveDirective() {
 	if (!canSave.value) return;
 	const previous = props.config.directives.find(item => item.id === editor.id);
 	const directive = { id: editor.id || createRequestId(), enabled: previous?.enabled ?? editor.enabled, selection: editor.selection, icon: editorIcon.value, slots: editor.slots, relistThreshold: editor.relistThreshold, form: editor.form };
+	touchDirective(directive.id);
 	if (props.run.running) emit('update:disabled-directive', { id: editor.id, replacement: directive });
 	else emit('update:directives', previous ? props.config.directives.map(item => item === previous ? directive : item) : [...props.config.directives, directive]);
 	editorDialog.value.close();
@@ -839,6 +892,7 @@ function deleteDirective(id) {
 function toggle(item, event) {
 	const enabled = event.target.checked;
 	event.target.checked = item.enabled;
+	if (enabled) touchDirective(item.id);
 	emit('toggle', { id: item.id, enabled });
 }
 </script>
@@ -1697,12 +1751,15 @@ dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; }
 	color: var(--muted);
 	margin-inline-start: auto;
 }
+.market-open-btn,
 .market-refresh-btn {
 	margin-inline-start: auto;
 }
-.market-quote-meta + .market-refresh-btn {
+.market-quote-meta + .market-open-btn,
+.market-open-btn + .market-refresh-btn {
 	margin-inline-start: 0;
 }
+.market-open-btn svg,
 .market-refresh-btn svg {
 	width: 12px;
 	height: 12px;

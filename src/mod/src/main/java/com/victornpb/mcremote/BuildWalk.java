@@ -15,6 +15,11 @@ final class BuildWalk {
 	private BlockPos climbWaypoint;
 	private BlockPos descent;
 	private int descentTicks;
+	private record Edge(BlockPos from, BlockPos to) {}
+	private final java.util.Set<Edge> obstructed = new java.util.HashSet<>();
+	private Edge movementEdge;
+	private Vec3 movementOrigin;
+	private int movementTicks;
 
 	static boolean survivable(int drop, double safeDistance, double multiplier, float health) {
 		return Math.ceil(Math.max(0, drop - safeDistance) * multiplier) < health;
@@ -74,6 +79,7 @@ final class BuildWalk {
 		var start = player.blockPosition();
 		int maxDrop = dropLimit(client);
 		if (!target.equals(goal) || route != attempt || lowestStand != minStandY) {
+			if (!target.equals(goal)) obstructed.clear();
 			goal = target;
 			route = attempt;
 			lowestStand = minStandY;
@@ -156,6 +162,7 @@ final class BuildWalk {
 			}
 			if (climbable(client, pos) || climbable(client, pos.below())) {
 				for (var next : new BlockPos[]{pos.above(), pos.below()}) {
+					if (obstructed.contains(new Edge(pos, next))) continue;
 					if (distances.getOrDefault(next, Integer.MAX_VALUE) <= distance + 1 || !clear(client, next) || !clear(client, next.above())
 					|| !(climbable(client, next) || climbable(client, next.below()))) continue;
 					previous.put(next, pos);
@@ -168,6 +175,7 @@ final class BuildWalk {
 				for (int step = -1; step <= maxDrop; step++) {
 					int dy = step == -1 ? 0 : step == 0 ? 1 : -step;
 					var next = adjacent.offset(0, dy, 0);
+					if (obstructed.contains(new Edge(pos, next))) continue;
 					// Finish climbing inside the shaft before crossing onto the landing.
 					if (dy > 0 && climbable(client, pos) && climbable(client, pos.above())) continue;
 					if (dy < 0 && !clear(client, next)) break;
@@ -196,7 +204,8 @@ final class BuildWalk {
 				var gap = adjacent;
 				var landing = gap.relative(direction);
 				var landingBelow = landing.below();
-				if (distances.getOrDefault(landing, Integer.MAX_VALUE) > distance + 2 && client.level.getBlockState(gap.below()).isAir()
+				if (!obstructed.contains(new Edge(pos, landing))
+					&& distances.getOrDefault(landing, Integer.MAX_VALUE) > distance + 2 && client.level.getBlockState(gap.below()).isAir()
 					&& clear(client, pos.above(2)) && clear(client, gap.above(2)) && clear(client, landing.above(2))
 					&& clear(client, gap) && clear(client, gap.above())
 					&& client.level.getBlockState(landingBelow).isCollisionShapeFullBlock(client.level, landingBelow)
@@ -228,6 +237,17 @@ final class BuildWalk {
 	private boolean steerTo(Minecraft client, BlockPos target, Direction run, BlockPos best) {
 		var player = client.player;
 		var start = player.blockPosition();
+		var edge = new Edge(start, best);
+		if (obstructed.contains(edge)) return false;
+		if (!edge.equals(movementEdge) || player.position().distanceToSqr(movementOrigin) >= .04) {
+			movementEdge = edge;
+			movementOrigin = player.position();
+			movementTicks = 0;
+		} else if (++movementTicks >= 16) {
+			obstructed.add(edge);
+			stop(client);
+			return true;
+		}
 		var delta = Vec3.atCenterOf(best).subtract(player.position());
 		boolean vertical = best.getX() == start.getX() && best.getZ() == start.getZ() && best.getY() != start.getY();
 		if (descent == null && vertical && (climbable(client, start) || climbable(client, start.below()))) {
@@ -354,6 +374,7 @@ final class BuildWalk {
 	void hold(Minecraft client, boolean sneak) {
 		if (client.options == null) return;
 		moving = false;
+		movementEdge = null;
 		climbWaypoint = null;
 		descent = null;
 		travelTicks = 0;

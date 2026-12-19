@@ -31,12 +31,16 @@ final class AutoBuild {
 	private final Deque<BlockPos> layer = new ArrayDeque<>();
 	private final Deque<BlockPos> supports = new ArrayDeque<>();
 	private final Map<BlockPos, Integer> failures = new HashMap<>();
+	private final Set<BlockPos> blocked = new LinkedHashSet<>();
+	private final Set<BlockPos> blockedSupports = new HashSet<>();
+	private boolean retriedBlocked;
 	private Map<BlockPos, BlockState> plan;
 	private Object player;
 	private BlockPos temporary;
 	private boolean accessScaffold;
 	private BlockPos columnTop;
 	private BlockPos dirtFoothold;
+	private BlockPos dirtAnchor;
 	private Direction rowDirection;
 	private Item requested;
 	private int delay, ticks, originalSlot;
@@ -209,8 +213,12 @@ final class AutoBuild {
 		stock.clear();
 		requested = null;
 		layer.clear();
+		blocked.clear();
+		blockedSupports.clear();
+		retriedBlocked = false;
 		columnTop = null;
 		dirtFoothold = null;
+		dirtAnchor = null;
 		rowDirection = null;
 		lastCompleted = null;
 		sweepEnd = null;
@@ -278,11 +286,15 @@ final class AutoBuild {
 			return;
 		}
 		editingSign = false;
-		if (layer.isEmpty() && supports.isEmpty()) {
+		boolean cleanupAvailable = supports.stream().anyMatch(pos -> world.getBlockState(pos).isAir()
+			|| !blockedSupports.contains(pos) && (!BuildWalk.scaffold(client, pos) || removableBase(client, pos)));
+		if (layer.isEmpty() && !cleanupAvailable) {
 			lastCompleted = null;
 			rowDirection = null;
 			// Recheck earlier layers after neighbor updates and server corrections.
 			BlockPos pending = null;
+			BlockPos firstBlocked = null;
+			int blockedCount = 0;
 			int skipped = 0;
 			for (var entry : plan.entrySet()) {
 				var pos = entry.getKey();
@@ -294,6 +306,11 @@ final class AutoBuild {
 				}
 				var actualState = world.getBlockState(pos);
 				if (BuildPlacement.matches(actualState, placementState(state, actualState))) continue;
+				if (blocked.contains(pos)) {
+					if (firstBlocked == null) firstBlocked = pos;
+					blockedCount++;
+					continue;
+				}
 				// These are produced by the mechanism, sometimes by a later layer.
 				if (BuildPlacement.generated(state) || state.is(Blocks.BUBBLE_COLUMN) && world.getBlockState(pos).is(Blocks.WATER)
 					|| state.getBlock() != world.getBlockState(pos).getBlock() && BuildPlacement.placeable(world.getBlockState(pos), state)) {
@@ -303,6 +320,18 @@ final class AutoBuild {
 				layer.add(pos);
 			}
 			if (layer.isEmpty()) {
+				if (firstBlocked != null) {
+					if (!retriedBlocked) {
+						retriedBlocked = true;
+						blocked.forEach(failures::remove);
+						blocked.clear();
+						message(client, "Retrying missed blocks after support cleanup.");
+						return;
+					}
+					finish(client, blockedCount + " blocked positions remain. First: " + firstBlocked.toShortString()
+						+ " expecting " + plan.get(firstBlocked) + ".");
+					return;
+				}
 				if (pending != null) {
 					finish(client, "Waiting for " + plan.get(pending) + " at " + pending.toShortString() + ". Check the mechanism and restart.");
 					return;
@@ -329,6 +358,7 @@ final class AutoBuild {
 					best = support;
 					break;
 				}
+				if (blockedSupports.contains(support)) continue;
 				if (BuildWalk.scaffold(client, support) && !removableBase(client, support)) continue;
 				double distance = eye.distanceToSqr(Vec3.atCenterOf(support));
 				if (p.blockPosition().below().equals(support) || BuildPlacement.miningHit(client, support, eye) == null) distance += 1000;
@@ -345,13 +375,20 @@ final class AutoBuild {
 			supports.remove(best);
 			supports.push(best);
 		}
-		if (!cleanup && ticks == 0 && temporary == null && dirtFoothold == null && layer.size() > 1) orientRun(client);
+		if (!cleanup && ticks == 0 && temporary == null && dirtFoothold == null && dirtAnchor == null && layer.size() > 1) {
+			if (lastCompleted != null) {
+				var item = BuildPlacement.material(plan.get(lastCompleted));
+				if (p.getMainHandItem().is(item)) preferReadyNeighbor(client, lastCompleted, item, null);
+			}
+			orientRun(client);
+		}
 		var target = cleanup ? supports.peek() : layer.peek();
 		if (!cleanup && skipFluid(plan.get(target))) {
 			release(client);
 			layer.remove();
 			temporary = columnTop = sweepEnd = null;
 			dirtFoothold = null;
+			dirtAnchor = null;
 			accessScaffold = false;
 			requested = null;
 			ticks = 0;
@@ -391,6 +428,7 @@ final class AutoBuild {
 			else {
 				layer.remove();
 				dirtFoothold = null;
+				dirtAnchor = null;
 				failures.remove(pos);
 				rowDirection = lastCompleted != null && pos.distSqr(lastCompleted) == 1
 					&& plan.get(lastCompleted).is(desired.getBlock()) ? Direction.getNearest(pos.subtract(lastCompleted), null) : null;
@@ -400,6 +438,8 @@ final class AutoBuild {
 			}
 			if ((keepSneaking || previousMotion != null) && !layer.isEmpty() && pos.distSqr(layer.peek()) <= 2
 				&& desired.getBlock() == plan.get(layer.peek()).getBlock()) {
+				var nextPlacement = BuildPlacement.find(client, layer.peek(), plan.get(layer.peek()), p.position(), false);
+				keepSneaking = keepSneaking && nextPlacement != null && nextPlacement.sneak();
 				client.options.keyShift.setDown(keepSneaking);
 				if (previousMotion != null && pos.relative(previousMotion).equals(layer.peek())) {
 					walk.followRow(client, layer.peek(), previousMotion, Vec3.atCenterOf(pos).relative(previousMotion, .499), keepSneaking);
@@ -411,7 +451,20 @@ final class AutoBuild {
 		int attempt = failures.getOrDefault(target, 0);
 		if (++ticks > 180 || attempt >= 10) {
 			if (attempt >= 10) {
-				finish(client, "Blocked at " + pos.toShortString() + " expecting " + (cleanup ? "air" : desired) + ", found " + actual);
+				if (!cleanup) {
+					blocked.add(target);
+					layer.removeFirst();
+					release(client);
+					temporary = columnTop = dirtFoothold = dirtAnchor = sweepEnd = null;
+					accessScaffold = false;
+					ticks = 0;
+					message(client, "Deferred " + target.toShortString() + " after repeated attempts. Continuing the build.");
+					return;
+				}
+				blockedSupports.add(pos);
+				release(client);
+				ticks = 0;
+				message(client, "Could not remove temporary support at " + pos.toShortString() + ". Continuing the build.");
 				return;
 			}
 			defer(client, target);
@@ -460,12 +513,20 @@ final class AutoBuild {
 				return;
 			}
 			if (!equip(client, wrongSign ? Items.IRON_AXE : reversed ? Items.IRON_PICKAXE : Items.IRON_SHOVEL)) return;
+			if (walk.settling(client)) {
+				if (!walk.approach(client, pos, attempt)) defer(client, target);
+				return;
+			}
 			var sight = BuildPlacement.miningHit(client, pos, p.getEyePosition());
 			if (sight != null) {
 				walk.stop(client);
 				if (!walk.aim(client, sight.getLocation())) return;
 				var selected = currentHit(client);
-				if (selected == null || !selected.getBlockPos().equals(pos)) return;
+				if (selected == null || !selected.getBlockPos().equals(pos)) {
+					if (++missedTicks >= 4 && !walk.approach(client, pos, attempt)) defer(client, target);
+					return;
+				}
+				missedTicks = 0;
 				mining = mining ? client.gameMode.continueDestroyBlock(pos, selected.getDirection())
 					: client.gameMode.startDestroyBlock(pos, selected.getDirection());
 				if (mining) {
@@ -522,6 +583,11 @@ final class AutoBuild {
 			return;
 		}
 		if (!adjust && placement == null) placement = BuildPlacement.find(client, pos, desired, p.position(), onScaffold);
+		if (dirtAnchor != null && temporary == null && placement != null
+			&& !placement.hit().getBlockPos().equals(dirtAnchor)) {
+			defer(client, target);
+			return;
+		}
 		if (placement == null && !adjust) {
 			boolean anchored = false;
 			for (var side : Direction.values()) {
@@ -561,10 +627,13 @@ final class AutoBuild {
 					return;
 				}
 			}
-			if (!wall && temporary == null && !anchored && world.getBlockState(pos.below()).isAir() && !plan.containsKey(pos.below())) {
+			if (!wall && temporary == null && dirtAnchor == null && !anchored
+				&& world.getBlockState(pos.below()).isAir() && !plan.containsKey(pos.below())) {
 				var base = pos.below();
-				if (!world.getBlockState(base.below()).canBeReplaced()) {
+				if (p.getEyePosition().distanceTo(Vec3.atCenterOf(pos)) <= p.blockInteractionRange()
+					&& BuildPlacement.find(client, base, Blocks.DIRT.defaultBlockState(), p.position(), onScaffold) != null) {
 					temporary = base;
+					dirtAnchor = base;
 					accessScaffold = false;
 					release(client);
 					return;
@@ -602,7 +671,8 @@ final class AutoBuild {
 		var hit = currentHit(client);
 		if (hit == null
 			|| !hit.getBlockPos().equals(adjust ? pos : candidate.getBlockPos())
-			|| !adjust && (hit.getDirection() != candidate.getDirection() || hit.getLocation().distanceTo(candidate.getLocation()) > .08)) {
+			|| !adjust && (hit.getDirection() != candidate.getDirection()
+				|| !(item instanceof net.minecraft.world.item.BlockItem) && hit.getLocation().distanceTo(candidate.getLocation()) > .08)) {
 			if (++missedTicks >= 4) {
 				release(client);
 				if (!approachPlacement(client, pos, attempt + 1, adjust ? null : desired)) defer(client, target);
@@ -928,6 +998,7 @@ final class AutoBuild {
 
 	private void defer(Minecraft client, BlockPos target) {
 		dirtFoothold = null;
+		dirtAnchor = null;
 		sweepEnd = null;
 		columnTop = null;
 		release(client);
@@ -938,7 +1009,7 @@ final class AutoBuild {
 				&& plan.get(lastCompleted).is(plan.get(target).getBlock()) && failures.get(target) <= 4
 				&& client.level.getBlockState(target).canBeReplaced();
 			if (!retry) layer.addLast(layer.removeFirst());
-			if (!retry && lastCompleted != null && lastCompleted.distSqr(target) <= 4) {
+			if (!retry && lastCompleted != null) {
 				preferReadyNeighbor(client, lastCompleted, BuildPlacement.material(plan.get(lastCompleted)), target);
 			}
 		}
@@ -982,11 +1053,11 @@ final class AutoBuild {
 		var player = client.player;
 		var feet = player.blockPosition();
 		boolean onScaffold = BuildWalk.scaffold(client, feet) || BuildWalk.scaffold(client, feet.below());
-		if (BuildPlacement.material(plan.get(next)) == item && next.distSqr(feet) <= 36 && !next.equals(skip)) return;
+		if (BuildPlacement.material(plan.get(next)) == item && next.distSqr(feet) <= 100 && !next.equals(skip)) return;
 		BlockPos best = null;
-		double bestCost = Math.min(6, Math.sqrt(feet.distSqr(next)) + 3);
+		double bestCost = Math.min(10, Math.sqrt(feet.distSqr(next)) + 6);
 		for (var candidate : layer) {
-			if (candidate.equals(skip) || candidate.distSqr(from) > 49 || failures.getOrDefault(candidate, 0) >= 3
+			if (candidate.equals(skip) || candidate.distSqr(feet) > 100 || failures.getOrDefault(candidate, 0) != 0
 				|| !client.level.getBlockState(candidate).canBeReplaced()) continue;
 			var desired = plan.get(candidate);
 			if (BuildPlacement.material(desired) != item) continue;

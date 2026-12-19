@@ -75,8 +75,12 @@ final class BuildPlacement {
 	}
 
 	static boolean standingAnchor(BlockState state) {
-		return state.getBlock().getClass() == net.minecraft.world.level.block.Block.class
-			|| state.getBlock().getClass() == net.minecraft.world.level.block.StairBlock.class
+		Class<?> type = state.getBlock().getClass();
+		return type == net.minecraft.world.level.block.Block.class
+			|| type == net.minecraft.world.level.block.StairBlock.class
+			|| type == net.minecraft.world.level.block.SlabBlock.class
+			|| type == net.minecraft.world.level.block.RotatedPillarBlock.class
+			|| type == net.minecraft.world.level.block.WallBlock.class
 			|| state.is(Blocks.SCAFFOLDING);
 	}
 

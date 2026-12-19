@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -59,10 +60,24 @@ final class BuildPlacement {
 		return placement != null && placement.getClickedPos().equals(pos) && predicts(placement, desired);
 	}
 
-	static BlockHitResult find(Minecraft client, BlockPos pos, BlockState desired, Vec3 eye) {
+	record Placement(BlockHitResult hit, boolean sneak) {}
+
+	static Placement find(Minecraft client, BlockPos pos, BlockState desired, Vec3 feet, boolean onScaffold) {
+		boolean sneak = !onScaffold && !desired.is(Blocks.CHEST) && !desired.is(Blocks.SCAFFOLDING);
+		var player = client.player;
+		var eye = feet.add(0, player.getEyeHeight(sneak ? Pose.CROUCHING : Pose.STANDING), 0);
+		var hit = findHit(client, pos, desired, eye, sneak);
+		if (hit == null && !sneak && !onScaffold) {
+			sneak = true;
+			hit = findHit(client, pos, desired, feet.add(0, player.getEyeHeight(Pose.CROUCHING), 0), true);
+		}
+		return hit == null ? null : new Placement(hit, sneak);
+	}
+
+	private static BlockHitResult findHit(Minecraft client, BlockPos pos, BlockState desired, Vec3 eye, boolean sneak) {
 		var player = client.player;
 		var stack = material(desired).getDefaultInstance();
-		if (desired.is(Blocks.SCAFFOLDING) && client.level.getBlockState(pos.below()).is(Blocks.SCAFFOLDING)) {
+		if (!sneak && desired.is(Blocks.SCAFFOLDING) && client.level.getBlockState(pos.below()).is(Blocks.SCAFFOLDING)) {
 			// Right-clicking the side extends the same column upward from below.
 			for (int depth = 1; depth <= 7 && client.level.getBlockState(pos.below(depth)).is(Blocks.SCAFFOLDING); depth++) {
 				var base = pos.below(depth);
@@ -79,7 +94,8 @@ final class BuildPlacement {
 		for (Direction face : Direction.values()) {
 			BlockPos neighbor = pos.relative(face);
 			var support = client.level.getBlockState(neighbor);
-			if (support.canBeReplaced()) continue;
+			// A standing interaction would open the anchor's menu and pause placement.
+			if (support.canBeReplaced() || !sneak && support.getMenuProvider(client.level, neighbor) != null) continue;
 			var side = face.getOpposite();
 			var origin = Vec3.atLowerCornerOf(neighbor);
 			for (var box : support.getShape(client.level, neighbor).toAabbs()) {
@@ -103,10 +119,37 @@ final class BuildPlacement {
 									d == face ? -Double.MAX_VALUE : -(ray.x * d.getStepX() + ray.y * d.getStepY() + ray.z * d.getStepZ())));
 								return directions;
 							}
-							@Override public boolean isSecondaryUseActive() { return !desired.is(Blocks.CHEST) && !desired.is(Blocks.SCAFFOLDING); }
+							@Override public boolean isSecondaryUseActive() { return sneak; }
 						};
 						if (predictsAt(context, pos, desired)) return hit;
 					}
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Finds a reachable outline hit on the block, including exposed parts of hollow shapes. */
+	static BlockHitResult miningHit(Minecraft client, BlockPos pos, Vec3 eye) {
+		var player = client.player;
+		var state = client.level.getBlockState(pos);
+		var shape = state.getShape(client.level, pos);
+		if (shape.isEmpty()) return null;
+		var center = Vec3.atCenterOf(pos);
+		if (eye.distanceTo(center) <= player.blockInteractionRange()) {
+			var hit = client.level.clip(new ClipContext(eye, center, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+			if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos)
+				&& eye.distanceTo(hit.getLocation()) <= player.blockInteractionRange()) return hit;
+		}
+		var origin = Vec3.atLowerCornerOf(pos);
+		for (var box : shape.toAabbs()) {
+			for (Direction face : Direction.values()) {
+				for (double across : FACE_SAMPLES) for (double along : FACE_SAMPLES) {
+					var point = facePoint(box, face, across, along).add(origin);
+					if (eye.distanceTo(point) > player.blockInteractionRange() + 1) continue;
+					var hit = client.level.clip(new ClipContext(eye, point, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+					if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos)
+						&& hit.getDirection() == face && eye.distanceTo(hit.getLocation()) <= player.blockInteractionRange()) return hit;
 				}
 			}
 		}

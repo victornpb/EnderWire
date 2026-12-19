@@ -12,6 +12,12 @@ automation before starting.
   even if BuildPrint has hidden the preview for performance. The same option
   is available with `/autobuild stock only`.
 * `/autobuild status` reports the current layer, remaining queue and target.
+* `/autobuild skip-water` and `/autobuild skip-lava` show the current settings.
+  Both default to `true`. Append `false` to allow placement of that fluid, or
+  `true` to skip it. The settings persist in `config/enderwire-autobuild.json`.
+  Skipping water also skips bubble columns and filling waterlogged blocks.
+  The builder still places the solid parts of those blocks. The final
+  verification count excludes skipped fluid positions.
 * `/autobuild stop` releases controls and restores the selected hotbar slot.
   Placed blocks and inventory changes persist. Check chat for leftover supports.
 * `/autobuild repair-signs` during a run allows replacement of incorrectly

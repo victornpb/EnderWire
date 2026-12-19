@@ -88,10 +88,12 @@ Clone this repository, then run:
 ```shell
 npm install
 npm run build
-npm run install:mod
+npm run install-mod
 ```
 
 The installer finds common Minecraft and launcher folders, asks before replacing existing EnderWire files, keeps backups, and can guide gateway configuration. The packaged mod extracts its gateway and bundled runtime beside the JAR into `enderwire/`.
+
+On macOS, the installer checks OneClient clusters, Lunar Client Fabric profiles, and default instance locations for launchers such as Prism Launcher, Modrinth App, GDLauncher, and CurseForge. For a custom or unlisted instance, choose `C` and enter its exact mods folder. Select an instance running the Minecraft and Fabric versions listed above.
 
 ### Start
 

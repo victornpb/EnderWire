@@ -16,6 +16,9 @@ public final class BuildPaletteTest {
 	public static void main(String[] args) throws Exception {
 		SharedConstants.tryDetectVersion();
 		Bootstrap.bootStrap();
+		if (!BuildWalk.survivable(4, 3, 1, 2) || BuildWalk.survivable(4, 3, 1, 1)
+			|| BuildWalk.survivable(6, 3, 2, 6) || !BuildWalk.survivable(3, 3, 1, 1))
+			throw new AssertionError("Fall damage must leave the player alive");
 		var lowOutline = new net.minecraft.world.phys.AABB(0, 0, 0, 1, .125, 1);
 		var topHit = BuildPlacement.facePoint(lowOutline, net.minecraft.core.Direction.UP, .5, .5);
 		if (!lowOutline.contains(topHit) || topHit.y < .12)
@@ -50,6 +53,58 @@ public final class BuildPaletteTest {
 			}
 		}
 		if (!queue.isEmpty()) throw new AssertionError("Duplicate positions");
+
+		// From a clear end lane, extend a reachable row toward the player.
+		layout.clear();
+		for (int x = 1; x <= 3; x++) {
+			layout.put(new net.minecraft.core.BlockPos(x, 0, 0), Blocks.STONE.defaultBlockState());
+		}
+		queue.addAll(layout.keySet());
+		BuildRows.order(queue, layout, net.minecraft.core.BlockPos.ZERO, pos -> true);
+		for (int x = 3; x >= 1; x--) {
+			if (queue.remove().getX() != x) throw new AssertionError("Row did not extend toward the player");
+		}
+		// Dense connected sheets should remain a coherent serpentine traversal.
+		layout.clear();
+		for (int z = 0; z < 12; z++) for (int x = 0; x < 9; x++)
+			layout.put(new net.minecraft.core.BlockPos(x, 20, z), Blocks.GLASS.defaultBlockState());
+		queue.addAll(layout.keySet());
+		BuildRows.order(queue, layout, new net.minecraft.core.BlockPos(-1, 20, 0), pos -> true);
+		var previous = new net.minecraft.core.BlockPos(-1, 20, 0);
+		while (!queue.isEmpty()) {
+			var next = queue.remove();
+			if (previous.distManhattan(next) > 2) throw new AssertionError("Dense sheet traversal lost its working edge");
+			previous = next;
+		}
+		// A suspended surface can grow from an anchor in the middle of a row.
+		var anchor = new net.minecraft.core.BlockPos(4, 20, 5);
+		queue.addAll(layout.keySet());
+		BuildRows.order(queue, layout, anchor, anchor::equals);
+		if (!queue.remove().equals(anchor)) throw new AssertionError("Planner skipped the first supported surface cell");
+		var surface = new java.util.HashSet<net.minecraft.core.BlockPos>();
+		surface.add(anchor);
+		while (!queue.isEmpty()) {
+			var next = queue.remove();
+			boolean connected = false;
+			for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+				if (surface.contains(next.relative(direction))) connected = true;
+			}
+			if (!connected) throw new AssertionError("Surface traversal left its supported frontier at " + next);
+			surface.add(next);
+		}
+
+		// A nearby mixed-material run should beat a distant same-material task.
+		layout.clear();
+		var near = new net.minecraft.core.BlockPos(1, 0, 0);
+		var far = new net.minecraft.core.BlockPos(20, 0, 0);
+		layout.put(near, Blocks.STONE.defaultBlockState());
+		layout.put(far, Blocks.STONE.defaultBlockState());
+		layout.put(new net.minecraft.core.BlockPos(0, 0, 1), Blocks.GLASS.defaultBlockState());
+		queue.addAll(layout.keySet());
+		BuildRows.order(queue, layout, near, pos -> true);
+		if (!queue.remove().equals(near) || queue.remove().equals(far))
+			throw new AssertionError("Planner crossed the layer for a distant same-material task");
+		queue.clear();
 		// Check translated and irregular footprints, including disconnected islands.
 		var random = new java.util.Random(51);
 		for (int trial = 0; trial < 40; trial++) {

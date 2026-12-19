@@ -1,4 +1,4 @@
-# EnderWire 0.0.125
+# EnderWire 0.0.135
 
 1. Download the JAR for your operating system: `windows`, `macos`, or `linux`.
 2. Put that JAR into the Minecraft instance mods folder. The matching gateway bundle is included in the JAR.

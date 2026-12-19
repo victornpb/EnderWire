@@ -131,17 +131,17 @@ function scanModsFolders() {
 	const localAppData = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local');
 	const appSupport = join(home, 'Library', 'Application Support');
 	const localShare = join(home, '.local', 'share');
+	const oneClientRoots = [appData, appSupport].map(directory => join(directory, 'Polyfrost', 'OneClient'));
 	const roots = [
 		process.env.MINECRAFT_DIR, process.env.MC_GAME_DIR,
-		join(appData, '.minecraft'), join(appData, 'Polyfrost', 'OneClient', '.minecraft'),
+		join(appData, '.minecraft'),
 		join(home, '.minecraft'), join(appSupport, 'minecraft'),
 		join(localAppData, 'LunarClient', 'jre'), join(appData, '.lunarclient'),
 		join(appData, '.minecraft', 'lunar'), join(appData, 'Dawn'), join(appData, 'Medal'),
 		join(localAppData, 'Dawn'), join(localAppData, 'Medal'),
 		join(home, '.lunarclient'), join(home, '.dawn'), join(home, '.medal'),
-		join(home, 'Library', 'Application Support', 'LunarClient'),
-		join(home, 'Library', 'Application Support', 'Dawn'),
-		join(home, 'Library', 'Application Support', 'Medal')
+		join(appSupport, 'lunarclient'), join(appSupport, 'LunarClient'),
+		join(appSupport, 'Dawn'), join(appSupport, 'Medal')
 	];
 	const instanceRoots = [
 		process.env.PRISMLAUNCHER_DATA_DIR && join(process.env.PRISMLAUNCHER_DATA_DIR, 'instances'),
@@ -153,6 +153,7 @@ function scanModsFolders() {
 		join(home, 'curseforge', 'minecraft', 'Instances'),
 		join(appSupport, 'PrismLauncher', 'instances'), join(appSupport, 'MultiMC', 'instances'),
 		join(appSupport, 'PolyMC', 'instances'), join(appSupport, 'com.modrinth.theseus', 'profiles'),
+		join(appSupport, 'ModrinthApp', 'profiles'), join(appSupport, 'gdlauncher_next', 'instances'),
 		join(appSupport, 'CurseForge', 'Minecraft', 'Instances'),
 		join(localShare, 'PrismLauncher', 'instances'), join(localShare, 'MultiMC', 'instances'),
 		join(localShare, 'PolyMC', 'instances'), join(localShare, 'com.modrinth.theseus', 'profiles'),
@@ -160,17 +161,43 @@ function scanModsFolders() {
 		join(home, 'Documents', 'curseforge', 'minecraft', 'Instances')
 	];
 	const candidates = new Map();
+	function addFolder(folder) {
+		try {
+			const actual = realpathSync(folder);
+			candidates.set(actual, { path: actual, jars: modJars(actual).length });
+		} catch { }
+	}
 	function add(path) {
 		if (!isDirectory(path)) return;
-		const nested = nestedDirectories(path).filter(folder => modJars(folder).length > 0);
-		for (const folder of [path, ...nested]) {
-			try {
-				const actual = realpathSync(folder);
-				candidates.set(actual, { path: actual, jars: modJars(actual).length });
-			} catch { }
-		}
+		addFolder(path);
+		for (const folder of nestedDirectories(path)) if (modJars(folder).length > 0) addFolder(folder);
 	}
 	for (const gameRoot of roots.filter(Boolean)) add(join(gameRoot, 'mods'));
+	for (const oneClientRoot of oneClientRoots) {
+		const clusters = join(oneClientRoot, 'clusters');
+		const mods = join(oneClientRoot, '.minecraft', 'mods');
+		if (isDirectory(clusters)) {
+			for (const cluster of directories(clusters)) {
+				const folder = join(cluster, 'mods');
+				if (isDirectory(folder)) addFolder(folder);
+			}
+		} else {
+			add(mods);
+		}
+	}
+	for (const lunarRoot of [join(home, '.lunarclient'), join(appSupport, 'lunarclient'), join(appSupport, 'LunarClient')]) {
+		for (const profile of directories(join(lunarRoot, 'profiles'))) {
+			// Lunar can group profiles by launch type before the version directory.
+			for (const gameRoot of [profile, ...directories(profile)]) {
+				for (const folder of directories(join(gameRoot, 'mods'))) {
+					if (/^fabric(?:-|$)/i.test(basename(folder))) addFolder(folder);
+				}
+			}
+		}
+	}
+	for (const instance of directories(join(appSupport, 'gdlauncher_carbon', 'data', 'instances'))) {
+		add(join(instance, 'instance', 'mods'));
+	}
 	if (process.env.MC_MODS_DIR) add(process.env.MC_MODS_DIR);
 	for (const instancesRoot of instanceRoots.filter(Boolean)) {
 		for (const instance of directories(instancesRoot)) {

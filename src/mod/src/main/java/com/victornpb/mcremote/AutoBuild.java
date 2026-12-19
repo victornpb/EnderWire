@@ -36,6 +36,7 @@ final class AutoBuild {
 	private BlockPos temporary;
 	private boolean accessScaffold;
 	private BlockPos columnTop;
+	private BlockPos dirtFoothold;
 	private Direction rowDirection;
 	private Item requested;
 	private int delay, ticks, originalSlot;
@@ -209,6 +210,7 @@ final class AutoBuild {
 		requested = null;
 		layer.clear();
 		columnTop = null;
+		dirtFoothold = null;
 		rowDirection = null;
 		lastCompleted = null;
 		sweepEnd = null;
@@ -343,12 +345,13 @@ final class AutoBuild {
 			supports.remove(best);
 			supports.push(best);
 		}
-		if (!cleanup && ticks == 0 && temporary == null && layer.size() > 1) orientRun(client);
+		if (!cleanup && ticks == 0 && temporary == null && dirtFoothold == null && layer.size() > 1) orientRun(client);
 		var target = cleanup ? supports.peek() : layer.peek();
 		if (!cleanup && skipFluid(plan.get(target))) {
 			release(client);
 			layer.remove();
 			temporary = columnTop = sweepEnd = null;
+			dirtFoothold = null;
 			accessScaffold = false;
 			requested = null;
 			ticks = 0;
@@ -387,6 +390,7 @@ final class AutoBuild {
 			}
 			else {
 				layer.remove();
+				dirtFoothold = null;
 				failures.remove(pos);
 				rowDirection = lastCompleted != null && pos.distSqr(lastCompleted) == 1
 					&& plan.get(lastCompleted).is(desired.getBlock()) ? Direction.getNearest(pos.subtract(lastCompleted), null) : null;
@@ -394,11 +398,11 @@ final class AutoBuild {
 				if (pos.equals(sweepEnd)) sweepEnd = null;
 				preferReadyNeighbor(client, pos, BuildPlacement.material(desired), null);
 			}
-			if (keepSneaking && !layer.isEmpty() && pos.distSqr(layer.peek()) <= 2
+			if ((keepSneaking || previousMotion != null) && !layer.isEmpty() && pos.distSqr(layer.peek()) <= 2
 				&& desired.getBlock() == plan.get(layer.peek()).getBlock()) {
-				client.options.keyShift.setDown(true);
+				client.options.keyShift.setDown(keepSneaking);
 				if (previousMotion != null && pos.relative(previousMotion).equals(layer.peek())) {
-					walk.followRow(client, layer.peek(), previousMotion, Vec3.atCenterOf(pos).relative(previousMotion, .499));
+					walk.followRow(client, layer.peek(), previousMotion, Vec3.atCenterOf(pos).relative(previousMotion, .499), keepSneaking);
 				}
 			}
 			ticks = 0;
@@ -411,6 +415,20 @@ final class AutoBuild {
 				return;
 			}
 			defer(client, target);
+			return;
+		}
+		if (!cleanup && temporary == null && dirtFoothold != null) {
+			var stand = dirtFoothold.above();
+			if (!world.getBlockState(dirtFoothold).is(Blocks.DIRT)) {
+				defer(client, target);
+				return;
+			}
+			if (p.blockPosition().equals(stand) && p.onGround()) {
+				dirtFoothold = null;
+				release(client);
+			} else if (!walk.stepOntoFoothold(client, stand)) {
+				defer(client, target);
+			}
 			return;
 		}
 		boolean wrongSign = repairSigns && !cleanup && actual.getBlock() instanceof net.minecraft.world.level.block.SignBlock
@@ -473,6 +491,24 @@ final class AutoBuild {
 			return;
 		}
 		boolean onScaffold = BuildWalk.scaffold(client, p.blockPosition()) || BuildWalk.scaffold(client, p.blockPosition().below());
+		if (!adjust && item instanceof net.minecraft.world.item.BlockItem && !desired.getCollisionShape(world, pos).isEmpty()
+			&& p.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(pos))) {
+			lockedPlacement = null;
+			aligned = null;
+			settleTicks = missedTicks = 0;
+			// Keep this target queued while moving to the nearest usable face.
+			if (!approachPlacement(client, pos, attempt, desired)) {
+				var foothold = temporary == null && !onScaffold && p.onGround() ? bridgeStep(client, pos, true) : null;
+				if (foothold == null) defer(client, target);
+				else {
+					temporary = foothold;
+					dirtFoothold = foothold;
+					accessScaffold = false;
+					release(client);
+				}
+			}
+			return;
+		}
 		if (!adjust && temporary == null && !onScaffold && lastCompleted != null && attempt == 0
 			&& lastCompleted.distSqr(pos) == 1 && desired.isCollisionShapeFullBlock(world, pos)
 			&& p.getMainHandItem().is(item) && BuildPlacement.material(plan.get(lastCompleted)) == item
@@ -501,6 +537,18 @@ final class AutoBuild {
 				defer(client, target);
 				return;
 			}
+			if (temporary == null && !onScaffold && p.onGround() && p.blockPosition().getY() >= pos.getY()
+				&& pos.distSqr(p.blockPosition()) <= 36) {
+				if (anchored && walk.approachSurface(client, pos, attempt, desired)) return;
+				var foothold = bridgeStep(client, pos, false);
+				if (foothold != null) {
+					temporary = foothold;
+					dirtFoothold = foothold;
+					accessScaffold = false;
+					release(client);
+					return;
+				}
+			}
 			if (anchored && approachPlacement(client, pos, attempt, desired)) return;
 			// Walk to the work area before selecting a column.
 			if (p.position().distanceToSqr(Vec3.atBottomCenterOf(pos)) > 36 && walk.approach(client, pos, attempt)) return;
@@ -515,7 +563,6 @@ final class AutoBuild {
 			}
 			if (!wall && temporary == null && !anchored && world.getBlockState(pos.below()).isAir() && !plan.containsKey(pos.below())) {
 				var base = pos.below();
-				while (base.getY() > pos.getY() - 5 && world.getBlockState(base.below()).isAir() && !plan.containsKey(base.below())) base = base.below();
 				if (!world.getBlockState(base.below()).canBeReplaced()) {
 					temporary = base;
 					accessScaffold = false;
@@ -659,10 +706,12 @@ final class AutoBuild {
 		// Prefer extending the exposed end towards the player, then try the floor from a parallel lane.
 		for (var face : new Direction[]{direction, Direction.UP}) {
 			var anchor = pos.relative(face.getOpposite());
-			if (!client.level.getBlockState(anchor).isCollisionShapeFullBlock(client.level, anchor)) continue;
+			var support = client.level.getBlockState(anchor);
+			if (!support.isCollisionShapeFullBlock(client.level, anchor)) continue;
+			boolean sneak = !BuildPlacement.standingAnchor(support) || support.getMenuProvider(client.level, anchor) != null;
 			var point = Vec3.atCenterOf(anchor).relative(face, .499);
 			if (eye.distanceTo(point) > player.blockInteractionRange() - .1) {
-				if (face == Direction.UP && ticks < 24 && walk.followRow(client, pos, direction, point)) {
+				if (face == Direction.UP && ticks < 24 && walk.followRow(client, pos, direction, point, sneak)) {
 					rowMotion = direction;
 					walk.aim(client, point);
 					return true;
@@ -675,13 +724,13 @@ final class AutoBuild {
 			walk.aim(client, point);
 			var offset = eye.subtract(point);
 			boolean fillingTowardPlayer = face == direction && offset.x * direction.getStepX() + offset.z * direction.getStepZ() > 1;
-			if (!fillingTowardPlayer && walk.followRow(client, pos, direction, point)) rowMotion = direction;
+			if (!fillingTowardPlayer && walk.followRow(client, pos, direction, point, sneak)) rowMotion = direction;
 			else {
-				walk.hold(client, true);
+				walk.hold(client, sneak);
 				rowMotion = null;
 			}
 			var hit = currentHit(client);
-			if (!player.isShiftKeyDown() || hit == null || !hit.getBlockPos().equals(anchor) || hit.getDirection() != face) return true;
+			if (player.isShiftKeyDown() != sneak || hit == null || !hit.getBlockPos().equals(anchor) || hit.getDirection() != face) return true;
 			var context = new net.minecraft.world.item.context.BlockPlaceContext(player, InteractionHand.MAIN_HAND, player.getMainHandItem(), hit);
 			if (!BuildPlacement.predictsAt(context, pos, desired)) return false;
 			var result = client.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
@@ -802,6 +851,30 @@ final class AutoBuild {
 		return column.atY(height + 1);
 	}
 
+	private BlockPos bridgeStep(Minecraft client, BlockPos target, boolean clearTarget) {
+		var world = client.level;
+		var player = client.player;
+		var feet = player.blockPosition();
+		if (!world.getBlockState(feet.below()).isCollisionShapeFullBlock(world, feet.below())) return null;
+		var dirt = Blocks.DIRT.defaultBlockState();
+		BlockPos best = null;
+		double bestDistance = clearTarget ? Double.POSITIVE_INFINITY : feet.distSqr(target);
+		for (var direction : Direction.Plane.HORIZONTAL) {
+			var stand = feet.relative(direction);
+			var support = stand.below();
+			if (clearTarget && (stand.equals(target) || stand.above().equals(target))) continue;
+			double distance = stand.distSqr(target);
+			if (distance >= bestDistance || support.distSqr(target) > 25 || plan.containsKey(support)
+				|| !world.hasChunkAt(support) || !world.getBlockState(support).isAir()
+				|| !world.getBlockState(stand).isAir() || !world.getBlockState(stand.above()).isAir()) continue;
+			if (BuildPlacement.find(client, support, dirt, player.position(), false) == null) continue;
+			if (BuildPlacement.find(client, target, plan.get(target), Vec3.atBottomCenterOf(stand), false) == null) continue;
+			best = support;
+			bestDistance = distance;
+		}
+		return best;
+	}
+
 	private BlockPos scaffoldStep(Minecraft client, BlockPos target) {
 		var world = client.level;
 		var floor = client.player.blockPosition();
@@ -813,7 +886,7 @@ final class AutoBuild {
 		for (var support : supports) {
 			if (!BuildWalk.scaffold(client, support) || BuildWalk.scaffold(client, support.above())) continue;
 			double distance = support.atY(target.getY()).distSqr(target);
-			if (distance <= 16 && distance < nearest) {
+			if (distance <= 36 && distance < nearest) {
 				column = support;
 				nearest = distance;
 			}
@@ -854,6 +927,7 @@ final class AutoBuild {
 	}
 
 	private void defer(Minecraft client, BlockPos target) {
+		dirtFoothold = null;
 		sweepEnd = null;
 		columnTop = null;
 		release(client);
@@ -861,7 +935,7 @@ final class AutoBuild {
 		if (!layer.isEmpty()) {
 			// Retry an interrupted run from a new angle before leaving the row.
 			boolean retry = lastCompleted != null && target.distSqr(lastCompleted) == 1
-				&& plan.get(lastCompleted).is(plan.get(target).getBlock()) && failures.get(target) <= 2
+				&& plan.get(lastCompleted).is(plan.get(target).getBlock()) && failures.get(target) <= 4
 				&& client.level.getBlockState(target).canBeReplaced();
 			if (!retry) layer.addLast(layer.removeFirst());
 			if (!retry && lastCompleted != null && lastCompleted.distSqr(target) <= 4) {
@@ -878,27 +952,64 @@ final class AutoBuild {
 		if (next != null && rowDirection != null && skip == null && sweepEnd == null) {
 			var straight = from.relative(rowDirection);
 			if (layer.contains(straight) && BuildPlacement.material(plan.get(straight)) == item
-				&& failures.getOrDefault(straight, 0) < 2 && client.level.getBlockState(straight).canBeReplaced()) {
+				&& failures.getOrDefault(straight, 0) <= 4 && client.level.getBlockState(straight).canBeReplaced()) {
 				layer.remove(straight);
 				layer.addFirst(straight);
 				return;
 			}
 		}
 		if (next == null || !next.equals(skip) && from.distSqr(next) == 1 && BuildPlacement.material(plan.get(next)) == item) return;
-		var player = client.player;
-		var feet = player.blockPosition();
-		boolean onScaffold = BuildWalk.scaffold(client, feet) || BuildWalk.scaffold(client, feet.below());
+		int longest = 0;
+		Direction continuation = null;
 		for (var direction : Direction.Plane.HORIZONTAL) {
-			var neighbor = from.relative(direction);
-			int attempts = failures.getOrDefault(neighbor, 0);
-			if (neighbor.equals(skip) || skip != null && attempts > 2 || !layer.contains(neighbor)
-				|| !client.level.getBlockState(neighbor).canBeReplaced()) continue;
-			var desired = plan.get(neighbor);
-			if (BuildPlacement.material(desired) != item
-				|| BuildPlacement.find(client, neighbor, desired, player.position(), onScaffold) == null) continue;
+			int length = 0;
+			for (var pos = from.relative(direction); layer.contains(pos) && !pos.equals(skip)
+				&& BuildPlacement.material(plan.get(pos)) == item
+				&& failures.getOrDefault(pos, 0) <= 4 && client.level.getBlockState(pos).canBeReplaced(); pos = pos.relative(direction)) {
+				length++;
+			}
+			if (length > longest) {
+				longest = length;
+				continuation = direction;
+			}
+		}
+		if (continuation != null) {
+			var neighbor = from.relative(continuation);
 			layer.remove(neighbor);
 			layer.addFirst(neighbor);
 			return;
+		}
+		var player = client.player;
+		var feet = player.blockPosition();
+		boolean onScaffold = BuildWalk.scaffold(client, feet) || BuildWalk.scaffold(client, feet.below());
+		if (BuildPlacement.material(plan.get(next)) == item && next.distSqr(feet) <= 36 && !next.equals(skip)) return;
+		BlockPos best = null;
+		double bestCost = Math.min(6, Math.sqrt(feet.distSqr(next)) + 3);
+		for (var candidate : layer) {
+			if (candidate.equals(skip) || candidate.distSqr(from) > 49 || failures.getOrDefault(candidate, 0) >= 3
+				|| !client.level.getBlockState(candidate).canBeReplaced()) continue;
+			var desired = plan.get(candidate);
+			if (BuildPlacement.material(desired) != item) continue;
+			double cost = Math.sqrt(feet.distSqr(candidate));
+			if (cost > bestCost) continue;
+			if (BuildPlacement.find(client, candidate, desired, player.position(), onScaffold) == null) {
+				boolean anchored = false;
+				for (var side : Direction.values()) {
+					if (!client.level.getBlockState(candidate.relative(side)).canBeReplaced()) {
+						anchored = true;
+						break;
+					}
+				}
+				if (!anchored) continue;
+				cost += 1.5;
+			}
+			if (cost > bestCost) continue;
+			best = candidate;
+			bestCost = cost;
+		}
+		if (best != null) {
+			layer.remove(best);
+			layer.addFirst(best);
 		}
 	}
 

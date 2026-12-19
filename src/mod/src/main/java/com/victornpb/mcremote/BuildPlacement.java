@@ -63,18 +63,24 @@ final class BuildPlacement {
 	record Placement(BlockHitResult hit, boolean sneak) {}
 
 	static Placement find(Minecraft client, BlockPos pos, BlockState desired, Vec3 feet, boolean onScaffold) {
-		boolean sneak = !onScaffold && !desired.is(Blocks.CHEST) && !desired.is(Blocks.SCAFFOLDING);
+		boolean sneak = false;
 		var player = client.player;
 		var eye = feet.add(0, player.getEyeHeight(sneak ? Pose.CROUCHING : Pose.STANDING), 0);
-		var hit = findHit(client, pos, desired, eye, sneak);
+		var hit = findHit(client, pos, desired, eye, sneak, onScaffold);
 		if (hit == null && !sneak && !onScaffold) {
 			sneak = true;
-			hit = findHit(client, pos, desired, feet.add(0, player.getEyeHeight(Pose.CROUCHING), 0), true);
+			hit = findHit(client, pos, desired, feet.add(0, player.getEyeHeight(Pose.CROUCHING), 0), true, false);
 		}
 		return hit == null ? null : new Placement(hit, sneak);
 	}
 
-	private static BlockHitResult findHit(Minecraft client, BlockPos pos, BlockState desired, Vec3 eye, boolean sneak) {
+	static boolean standingAnchor(BlockState state) {
+		return state.getBlock().getClass() == net.minecraft.world.level.block.Block.class
+			|| state.getBlock().getClass() == net.minecraft.world.level.block.StairBlock.class
+			|| state.is(Blocks.SCAFFOLDING);
+	}
+
+	private static BlockHitResult findHit(Minecraft client, BlockPos pos, BlockState desired, Vec3 eye, boolean sneak, boolean onScaffold) {
 		var player = client.player;
 		var stack = material(desired).getDefaultInstance();
 		if (!sneak && desired.is(Blocks.SCAFFOLDING) && client.level.getBlockState(pos.below()).is(Blocks.SCAFFOLDING)) {
@@ -95,7 +101,8 @@ final class BuildPlacement {
 			BlockPos neighbor = pos.relative(face);
 			var support = client.level.getBlockState(neighbor);
 			// A standing interaction would open the anchor's menu and pause placement.
-			if (support.canBeReplaced() || !sneak && support.getMenuProvider(client.level, neighbor) != null) continue;
+			if (support.canBeReplaced() || !sneak && (!standingAnchor(support) && !onScaffold
+				|| support.getMenuProvider(client.level, neighbor) != null)) continue;
 			var side = face.getOpposite();
 			var origin = Vec3.atLowerCornerOf(neighbor);
 			for (var box : support.getShape(client.level, neighbor).toAabbs()) {
@@ -128,6 +135,8 @@ final class BuildPlacement {
 		}
 		return null;
 	}
+
+
 
 	/** Finds a reachable outline hit on the block, including exposed parts of hollow shapes. */
 	static BlockHitResult miningHit(Minecraft client, BlockPos pos, Vec3 eye) {

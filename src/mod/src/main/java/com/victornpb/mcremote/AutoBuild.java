@@ -80,6 +80,7 @@ final class AutoBuild {
 	private final Set<BlockPos> skippedForMissing = new HashSet<>();
 	private int skippedStock;
 	private int missingCount, desiredCount, materialsRequest;
+	private JsonArray materialNeeds = new JsonArray();
 	private int total, totalStock, remainingStock, checkedStock;
 	private JsonObject buildBounds;
 	private Set<String> requiredItems = Set.of();
@@ -124,11 +125,12 @@ final class AutoBuild {
 					missingPaused = false;
 					missingItem = null;
 					missingCount = 0;
+					materialNeeds = new JsonArray();
 					requested = null;
 				}
 				progress(client, paused ? "Paused." : "Resumed.");
 			}
-			case "materials-ready", "materials-retry", "materials-failed", "materials-unavailable" -> {
+			case "materials-ready", "materials-retry", "materials-failed", "materials-unavailable", "skip-material" -> {
 				if (!remote || missingItem == null) throw new IllegalArgumentException("No material request is pending.");
 				if (!action.has("materialsRequest") || action.get("materialsRequest").getAsInt() != materialsRequest)
 					throw new IllegalArgumentException("Material request changed.");
@@ -142,6 +144,7 @@ final class AutoBuild {
 						var item = missingItem;
 						missingItem = null;
 						missingCount = 0;
+						materialNeeds = new JsonArray();
 						unavailableItems.add(item);
 						skipMissing(client, item);
 						progress(client, "Skipped " + BuiltInRegistries.ITEM.getKey(item) + ". " + reason);
@@ -152,12 +155,25 @@ final class AutoBuild {
 					}
 					return;
 				}
+				if (action.get("operation").getAsString().equals("skip-material")) {
+					var item = missingItem;
+					missingItem = null;
+					missingCount = 0;
+					materialNeeds = new JsonArray();
+					missingPaused = false;
+					paused = false;
+					unavailableItems.add(item);
+					skipMissing(client, item);
+					progress(client, "Skipped remaining " + BuiltInRegistries.ITEM.getKey(item) + " for this build.");
+					return;
+				}
 				var inventory = client.player.getInventory();
 				if (action.get("operation").getAsString().equals("materials-retry")) {
 					if (!option("allowGive") || inventory.getFreeSlot() < 0)
 						throw new IllegalArgumentException("A free slot and /give are required to retry.");
 					missingItem = null;
 					missingCount = 0;
+					materialNeeds = new JsonArray();
 					requested = null;
 					delay = 3;
 					return;
@@ -175,6 +191,7 @@ final class AutoBuild {
 				progress(client, "Received " + BuiltInRegistries.ITEM.getKey(missingItem) + ".");
 				missingItem = null;
 				missingCount = 0;
+				materialNeeds = new JsonArray();
 				requested = null;
 				delay = 3;
 			}
@@ -215,6 +232,7 @@ final class AutoBuild {
 			requiredItems.forEach(items::add);
 			data.add("requiredItems", items);
 			data.addProperty("materialsRequest", materialsRequest);
+			data.add("materialNeeds", materialNeeds.deepCopy());
 		}
 		if (settings != null) data.add("settings", settings.deepCopy());
 		var recent = new JsonArray();
@@ -438,6 +456,7 @@ final class AutoBuild {
 		currentTarget = null;
 		missingItem = null;
 		missingCount = desiredCount = 0;
+		materialNeeds = new JsonArray();
 		buildBounds = null;
 		requiredItems = Set.of();
 		remainingStock = stock.size();
@@ -1481,7 +1500,14 @@ final class AutoBuild {
 			skippedStock += before - stock.size();
 			return;
 		}
-		if (!layer.isEmpty()) skippedForMissing.add(layer.removeFirst());
+		for (var iterator = layer.iterator(); iterator.hasNext();) {
+			var pos = iterator.next();
+			var desired = plan.get(pos);
+			if (desired != null && BuildPlacement.material(desired) == item) {
+				skippedForMissing.add(pos);
+				iterator.remove();
+			}
+		}
 		temporary = columnTop = dirtFoothold = dirtAnchor = sweepEnd = null;
 		accessScaffold = false;
 	}
@@ -1510,7 +1536,16 @@ final class AutoBuild {
 		}
 		release(client);
 		missingItem = item;
-		missingCount = minimum;
+		materialNeeds = layerMaterialNeeds(client, item);
+		int requestedLayerCount = 1;
+		for (var need : materialNeeds) {
+			var entry = need.getAsJsonObject();
+			if (entry.get("itemId").getAsString().equals(id.toString())) {
+				requestedLayerCount = entry.get("count").getAsInt();
+				break;
+			}
+		}
+		missingCount = Math.max(minimum, requestedLayerCount);
 		desiredCount = desired;
 		var items = new LinkedHashSet<String>();
 		for (var entry : plan.entrySet()) {
@@ -1523,7 +1558,50 @@ final class AutoBuild {
 		items.add(BuiltInRegistries.ITEM.getKey(Items.DIRT).toString());
 		items.add(id.toString());
 		requiredItems = items;
+		if (materialNeeds.isEmpty()) {
+			var need = new JsonObject();
+			need.addProperty("itemId", id.toString());
+			need.addProperty("count", missingCount);
+			materialNeeds.add(need);
+		}
 		materialsRequest++;
 		progress(client, "Waiting for " + minimum + " " + id + ".");
+	}
+
+	private JsonArray layerMaterialNeeds(Minecraft client, Item requestedItem) {
+		var needed = new LinkedHashMap<Item, Integer>();
+		for (var pos : layer) {
+			var desired = plan.get(pos);
+			if (desired == null || verified.contains(pos) || skipFluid(desired) || BuildPlacement.matches(client.level.getBlockState(pos), desired)) continue;
+			var material = BuildPlacement.material(desired);
+			needed.merge(material, 1, Integer::sum);
+		}
+		needed.putIfAbsent(requestedItem, 1);
+		var result = new JsonArray();
+		var inventory = client.player.getInventory();
+		int freeSlots = 0;
+		for (int slot = 0; slot < 36; slot++) if (inventory.getItem(slot).isEmpty()) freeSlots++;
+		for (var entry : needed.entrySet()) {
+			int owned = 0;
+			int matchingRoom = 0;
+			for (int slot = 0; slot < 36; slot++) {
+				var stack = inventory.getItem(slot);
+				if (stack.is(entry.getKey())) {
+					owned += stack.getCount();
+					matchingRoom += Math.max(0, stack.getMaxStackSize() - stack.getCount());
+				}
+			}
+			int maxStack = entry.getKey().getDefaultMaxStackSize();
+			int capacity = owned + matchingRoom + freeSlots * maxStack;
+			int target = Math.min(Math.min(maxStack, entry.getValue()), capacity);
+			int emptySlotsNeeded = Math.max(0, (target - owned - matchingRoom + maxStack - 1) / maxStack);
+			freeSlots = Math.max(0, freeSlots - emptySlotsNeeded);
+			if (owned >= target && entry.getKey() != requestedItem) continue;
+			var need = new JsonObject();
+			need.addProperty("itemId", BuiltInRegistries.ITEM.getKey(entry.getKey()).toString());
+			need.addProperty("count", Math.max(1, target));
+			result.add(need);
+		}
+		return result;
 	}
 }

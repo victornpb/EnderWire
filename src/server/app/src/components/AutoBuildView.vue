@@ -7,6 +7,8 @@
 			</div>
 			<div class="build-actions">
 				<template v-if="active">
+					<button v-if="run.missingItem && (run.paused || supply.paused)" class="inv-btn" type="button"
+						:disabled="busy || !canStop" @click="$emit('skip-material')">Skip current material</button>
 					<button v-if="!supply.inspecting" :class="paused ? 'inv-btn-positive' : ''" class="inv-btn" type="button"
 						:disabled="busy || saving || !canStop" @click="$emit(paused ? 'resume' : 'pause')">{{ paused ? 'Resume build' : 'Pause build' }}</button>
 					<button class="inv-btn inv-btn-danger" type="button" :disabled="busy || !canStop" @click="$emit('stop')">{{ supply.inspecting ? 'Stop checking' : 'Stop build' }}</button>
@@ -117,7 +119,7 @@ const props = defineProps({
 	saving: Boolean,
 	startHint: String
 });
-const emit = defineEmits(['start', 'pause', 'resume', 'stop', 'inspect', 'setting']);
+const emit = defineEmits(['start', 'pause', 'resume', 'stop', 'skip-material', 'inspect', 'setting']);
 const paused = computed(() => props.run.paused || props.supply.paused);
 const containersOpen = ref(true);
 const containers = computed(() => {

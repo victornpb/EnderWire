@@ -118,10 +118,20 @@ function normalizeAutoBuildContainers(raw) {
 	if (seen.has(key)) return [];
 	seen.add(key);
 	const kind = ['chest', 'barrel', 'shulker', 'ender_chest'].includes(entry.kind) ? entry.kind : 'chest';
+	const items = Array.isArray(entry.items) ? entry.items.slice(0, 54).flatMap(item => {
+		if (!item || typeof item.itemId !== 'string' || !/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(item.itemId)
+			|| !Number.isInteger(item.count) || item.count < 1 || typeof item.name !== 'string') return [];
+		return [{ itemId: item.itemId, name: item.name.slice(0, 120), count: Math.min(item.count, 9999),
+			...(typeof item.iconKey === 'string' ? { iconKey: item.iconKey.slice(0, 180) } : {}),
+			...(Array.isArray(item.tooltip) ? { tooltip: item.tooltip.slice(0, 12).map(line => String(line).slice(0, 160)) } : {}),
+			...(Number.isInteger(item.maxStackSize) && item.maxStackSize > 0 ? { maxStackSize: Math.min(item.maxStackSize, 999) } : {}) }];
+	}) : [];
 	return [{ key, kind, dimension, x: entry.x, y: entry.y, z: entry.z,
 		...(Number.isInteger(entry.otherX) && Number.isInteger(entry.otherY) && Number.isInteger(entry.otherZ)
 			? { doubleChest: true, otherX: entry.otherX, otherY: entry.otherY, otherZ: entry.otherZ } : {}),
-		enabled: entry.enabled !== false, label: typeof entry.label === 'string' ? entry.label.trim().slice(0, 40) : '' }];
+		enabled: entry.enabled !== false, label: typeof entry.label === 'string' ? entry.label.trim().slice(0, 40) : '',
+		...(entry.scanned === true ? { scanned: true, checkedAt: Number.isFinite(entry.checkedAt) ? entry.checkedAt : null, items } : {}),
+		...(entry.unreachable === true ? { unreachable: true, unreachableReason: typeof entry.unreachableReason === 'string' ? entry.unreachableReason.slice(0, 160) : '' } : {}) }];
 	});
 }
 

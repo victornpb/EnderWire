@@ -285,7 +285,8 @@
 					:active="buildActive" :can-start="canAct && !buildStartHint" :can-stop="ui.state.enabled && !ui.offline"
 					:busy="ui.buildBusy" :saving="ui.settingsSaving" :start-hint="buildStartHint"
 					@start="controlAutoBuild('start')" @pause="controlAutoBuild('pause')" @resume="controlAutoBuild('resume')"
-					@stop="controlAutoBuild('stop')" @inspect="controlAutoBuild('inspect-containers', $event)" @setting="saveBuildSetting" />
+					@stop="controlAutoBuild('stop')" @skip-material="controlAutoBuild('skip-material', ui.state.autoBuild?.materialsRequest)"
+					@inspect="controlAutoBuild('inspect-containers', $event)" @setting="saveBuildSetting" />
 				<template v-else-if="boardView">
 					<div class="view-actions">
 						<template v-if="containerOpen"><h1>{{ containerTitle }}</h1><button class="inv-btn" :disabled="!canHoldInput" @click="closeMenu"><UiIcon name="close" /><span>Close menu</span></button></template>
@@ -1215,12 +1216,13 @@ function saveBuildSetting(key, value) {
 	return saveGlobalSettings({ [key]: value });
 }
 
-async function controlAutoBuild(operation, keys) {
+async function controlAutoBuild(operation, value) {
 	if (!ui.remote || ui.buildBusy || ui.guest) return;
 	ui.buildBusy = true;
 	ui.error = '';
 	try {
-		const result = await ui.remote.action(ui.state, 'auto-build', { operation, ...(Array.isArray(keys) ? { keys } : {}) });
+		const result = await ui.remote.action(ui.state, 'auto-build', { operation,
+			...(Array.isArray(value) ? { keys: value } : Number.isSafeInteger(value) ? { materialsRequest: value } : {}) });
 		if (result.state) applyState(result.state);
 		ui.buildSupply = await ui.remote.autoBuildStatus();
 	} catch (error) {

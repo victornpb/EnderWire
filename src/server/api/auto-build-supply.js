@@ -15,6 +15,22 @@ function largestStack(state, itemId) {
 	return Math.max(0, ...state.inventory.filter(item => item.index >= 0 && item.index < 36 && item.itemId === itemId).map(item => item.count));
 }
 
+function inventoryTotal(state, itemId) {
+	return state.inventory.filter(item => item.index >= 0 && item.index < 36 && item.itemId === itemId)
+		.reduce((sum, item) => sum + item.count, 0);
+}
+
+function normalizeMaterialNeeds(build, itemId, count) {
+	const result = new Map();
+	for (const entry of Array.isArray(build.materialNeeds) ? build.materialNeeds : []) {
+		if (!entry || typeof entry.itemId !== 'string' || !/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(entry.itemId)
+			|| !Number.isInteger(entry.count) || entry.count < 1 || entry.count > 99) continue;
+		result.set(entry.itemId, Math.max(result.get(entry.itemId) || 0, entry.count));
+	}
+	result.set(itemId, Math.max(result.get(itemId) || 0, count));
+	return [...result].map(([id, needed]) => ({ itemId: id, count: needed }));
+}
+
 function sameSession(state, initial) {
 	return state?.connected && state.enabled && state.session === initial.session && state.controlEpoch === initial.controlEpoch;
 }
@@ -38,6 +54,15 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 		publish({ phase, details: details || '', container: container || null,
 			activeContainerKey: activeContainerKey || null, activeContainerPath: activeContainerPath || [],
 			steps: details ? [...status.steps.slice(-59), { text: details, at: Date.now() }] : status.steps });
+	}
+	function rememberContainer(container) {
+		if (!container?.key) return;
+		const current = settings.snapshot().autoBuildContainers || [];
+		const saved = current.find(entry => entry.key === container.key);
+		const next = current.filter(entry => entry.key !== container.key);
+		next.push({ ...container, enabled: saved ? saved.enabled : container.enabled === true });
+		settings.update({ autoBuildContainers: next });
+		publish({ containers: [...status.containers.filter(entry => entry.key !== container.key), container] });
 	}
 	async function send(state, action, fields) {
 		return bridge('/action', 'POST', { ...fields, action, id: randomUUID(),
@@ -102,11 +127,42 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 			}
 		}
 	}
+	async function skipMaterial(body) {
+		const running = job;
+		if (!running || running.inspection || !running.initial || running.control || running.stop)
+			return { status: 409, body: { error: 'No paused material request is available to skip.' } };
+		running.control = true;
+		try {
+			const response = await bridge('/state', 'GET');
+			if (response.status >= 400) return response;
+			const state = response.body;
+			const request = state.autoBuild?.materialsRequest;
+			if (!sameSession(state, running.initial) || !state.autoBuild?.active || !state.autoBuild.missingItem
+				|| !['materials', 'paused'].includes(state.autoBuild.phase)
+				|| !Number.isSafeInteger(body?.materialsRequest) || body.materialsRequest !== request
+				|| !(running.paused || state.autoBuild.paused))
+				return { status: 409, body: { error: 'Pause on a missing material before skipping it.' } };
+			const result = await send(state, 'auto-build', { operation: 'skip-material', materialsRequest: request });
+			if (running && result.status < 400 && !running.stop) {
+				const wasPaused = Boolean(running.paused);
+				if (!wasPaused) {
+					running.skippedRequests ??= new Set();
+					running.skippedRequests.add(request);
+				} else {
+					running.pausedTime += Date.now() - running.paused;
+				}
+				running.paused = 0;
+				publish({ paused: false, error: '' });
+			}
+			return result;
+		} finally { running.control = false; }
+	}
 	async function action(body) {
 		const operation = body?.operation;
 		if (operation === 'stop') return job ? cancel() : stopNative();
 		if (operation === 'pause' || operation === 'resume') return setPaused(operation);
 		const inspection = operation === 'inspect-containers';
+		if (operation === 'skip-material') return skipMaterial(body);
 		if (operation !== 'start' && !inspection) return { status: 400, body: { error: 'Unsupported Auto Build operation.' } };
 		const preferences = settings.snapshot();
 		if (!preferences.autoBuildEnabled) return { status: 409, body: { error: 'Enable Auto Build in Settings first.' } };
@@ -210,7 +266,7 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 				const tracker = new Map(settings.snapshot().autoBuildContainers.map(entry => [entry.key, entry]));
 				await inspectContainers({ remote, tracker, timing: defaultSellTiming, radius: CONTAINER_MAX_RADIUS,
 					signal, read, dispatch, waitFor, keys: inspectKeys, onProgress: progress, paceInspect: () => pace('chestInspect'),
-					onContainerUpdate: container => publish({ containers: [...status.containers.filter(entry => entry.key !== container.key), container] }) });
+					onContainerUpdate: rememberContainer });
 				return;
 			}
 			while (true) {
@@ -224,10 +280,12 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 				request = build.materialsRequest;
 				const itemId = build.missingItem;
 				const count = build.missingCount;
+				const materials = normalizeMaterialNeeds(build, itemId, count);
 				publish({ request, itemId, count, error: '' });
 				try {
 					if (!Number.isSafeInteger(request) || !/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(itemId || '')
 						|| !Number.isInteger(count) || count < 1 || count > 99) throw new Error('Invalid material request.');
+					if (!materials.length || materials.length > 128) throw new Error('Invalid layer material batch.');
 					progress({ phase: 'materials' });
 					const preferences = settings.snapshot();
 					const options = buildOptions(preferences);
@@ -243,36 +301,49 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 							return null;
 						}
 					}
-					let have = largestStack(state, itemId);
+					let latest = await read();
+					let have = largestStack(latest, itemId);
 					if (have < count && (options.collectChests || options.stashInventory && (give || donut && (options.collectOrders || options.buyAuction)))) {
-						const storage = await trySource('Storage', () => stockBuildMaterials({ remote, read, dispatch, waitFor, build, containers: preferences.autoBuildContainers, stash: options.stashInventory,
-							collect: options.collectChests, onProgress: progress, signal }));
-						have = largestStack(await read(), itemId);
+						const storage = await trySource('Storage', () => stockBuildMaterials({ remote, read, dispatch, waitFor,
+							build: { ...build, materialNeeds: materials }, containers: preferences.autoBuildContainers, stash: options.stashInventory,
+							collect: options.collectChests, onProgress: progress, signal, onContainerUpdate: rememberContainer }));
+						latest = await read();
+						have = largestStack(latest, itemId);
 						if (have < count && give && storage?.stashed) {
 							await dispatch('auto-build', { operation: 'materials-retry', materialsRequest: request });
 							progress({ phase: 'building' });
 							continue;
 						}
 					}
-					if (have < count && donut && options.collectOrders) {
-						await trySource('Orders', () => collectOrders({ target: { itemId, count: 1 }, slotLimit: Math.min(4, count - have), read, dispatch, waitFor, signal,
+					for (const need of materials) {
+						let available = inventoryTotal(latest, need.itemId);
+						if (available >= need.count) continue;
+						if (donut && options.collectOrders) {
+						await trySource('Orders', () => collectOrders({ target: { itemId: need.itemId, count: 1 },
+							slotLimit: Math.min(4, need.count - available), read, dispatch, waitFor, signal,
 							onProgress: progress, paceAction: () => pace('action'), paceContainer: () => pace('container') }));
-						have = largestStack(await read(), itemId);
+						latest = await read();
+						available = inventoryTotal(latest, need.itemId);
 					}
-					if (have < count && donut && options.buyAuction) {
-						const rule = preferences.autoBuildAuctionRules.find(entry => entry.itemId === itemId && entry.maxPrice > 0);
-						if (!rule) throw new Error('Set an auction rule with a positive price cap for ' + itemId + '.');
-						progress({ phase: 'auction' });
-						await buyBuildMaterial({ read, dispatch, itemId, count, maxPrice: rule.maxPrice,
-							preferredQuantity: Math.max(count, rule.preferredQuantity), signal,
-							authorize({ quantity, ceiling }) {
-								const latest = settings.snapshot();
-								const currentRule = latest.autoBuildAuctionRules.find(entry => entry.itemId === itemId);
-								return latest.autoBuildBuyAuction && currentRule?.maxPrice >= ceiling
-									&& Math.max(count, currentRule.preferredQuantity) >= quantity;
-							} });
-						have = largestStack(await read(), itemId);
+						if (available < need.count && donut && options.buyAuction) {
+							const rule = preferences.autoBuildAuctionRules.find(entry => entry.itemId === need.itemId && entry.maxPrice > 0);
+							if (!rule) {
+								if (need.itemId === itemId) throw new Error('Set an auction rule with a positive price cap for ' + need.itemId + '.');
+								continue;
+							}
+							progress({ phase: 'auction', details: 'Buying ' + need.itemId + '.' });
+							await trySource('Auction', () => buyBuildMaterial({ read, dispatch, itemId: need.itemId, count: need.count, maxPrice: rule.maxPrice,
+								preferredQuantity: Math.max(need.count, rule.preferredQuantity), signal,
+								authorize({ quantity, ceiling }) {
+									const latestSettings = settings.snapshot();
+									const currentRule = latestSettings.autoBuildAuctionRules.find(entry => entry.itemId === need.itemId);
+									return latestSettings.autoBuildBuyAuction && currentRule?.maxPrice >= ceiling
+										&& Math.max(need.count, currentRule.preferredQuantity) >= quantity;
+								} }));
+							latest = await read();
+						}
 					}
+					have = largestStack(latest, itemId);
 					if (have < count) {
 						const unsupported = !donut && (options.collectOrders || options.buyAuction) ? ' Orders and auctions require a DonutSMP connection.' : '';
 						const details = failures.length ? ' ' + failures.join(' ') : '';
@@ -287,6 +358,11 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 						&& latest.screen?.gameplay && !latest.screen.carried.count ? 'skip' : 'pause';
 					const reason = (error.message || 'Could not obtain the requested materials.').slice(0, 400);
 					await dispatch('auto-build', { operation: 'materials-unavailable', materialsRequest: request, policy, reason });
+					if (running.skippedRequests?.delete(request)) {
+						running.paused = 0;
+						progress({ phase: 'building', details: 'Skipped current material; continuing the build.' });
+						continue;
+					}
 					if (policy === 'pause') {
 						running.paused = Date.now();
 						publish({ paused: true });

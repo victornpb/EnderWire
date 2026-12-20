@@ -16,10 +16,18 @@ final class BuildPlan {
 		var visible = api.getMethod("visible", int.class);
 		var dimension = api.getMethod("dimension", int.class);
 		var expected = api.getMethod("expectedIn", int.class, int.class, int.class, int.class);
-		Integer id = null;
+		var inDimension = new java.util.ArrayList<Integer>();
+		var shown = new java.util.ArrayList<Integer>();
 		for (int candidate : (int[]) api.getMethod("ids").invoke(null)) {
-			if (!only && !(boolean) visible.invoke(null, candidate)) continue;
 			if (!client.level.dimension().identifier().toString().equals(dimension.invoke(null, candidate))) continue;
+			inDimension.add(candidate);
+			if ((boolean) visible.invoke(null, candidate)) shown.add(candidate);
+		}
+		// A single hidden placement is unambiguous. BuildPrint can leave its ghost hidden
+		// while the placement remains loaded, so do not require a separate visibility toggle.
+		var candidates = only ? inDimension : shown.isEmpty() && inDimension.size() == 1 ? inDimension : shown;
+		Integer id = null;
+		for (int candidate : candidates) {
 			if (id != null) throw new IllegalStateException("Multiple BuildPrint placements. Show just one and omit 'only'.");
 			id = candidate;
 		}

@@ -284,7 +284,8 @@
 					:run="ui.state.autoBuild" :supply="ui.buildSupply" :state="ui.state" :settings="ui.globalSettings"
 					:active="buildActive" :can-start="canAct && !buildStartHint" :can-stop="ui.state.enabled && !ui.offline"
 					:busy="ui.buildBusy" :saving="ui.settingsSaving" :start-hint="buildStartHint"
-					@start="controlAutoBuild('start')" @stop="controlAutoBuild('stop')" @setting="saveBuildSetting" />
+					@start="controlAutoBuild('start')" @pause="controlAutoBuild('pause')" @resume="controlAutoBuild('resume')"
+					@stop="controlAutoBuild('stop')" @inspect="controlAutoBuild('inspect-containers', $event)" @setting="saveBuildSetting" />
 				<template v-else-if="boardView">
 					<div class="view-actions">
 						<template v-if="containerOpen"><h1>{{ containerTitle }}</h1><button class="inv-btn" :disabled="!canHoldInput" @click="closeMenu"><UiIcon name="close" /><span>Close menu</span></button></template>
@@ -825,9 +826,9 @@ function readRouteLocation() {
 const initialP2pRoom = extractInitialP2pRoom();
 const initialP2pPin = extractInitialP2pPin();
 const buildDefaults = {
-	autoBuildEnabled: false, autoBuildSkipWater: true, autoBuildSkipLava: true, autoBuildAllowGive: false,
+	autoBuildEnabled: false, autoBuildSkipWater: true, autoBuildSkipLava: true, autoBuildAllowGive: false, autoBuildMissingMaterials: 'pause',
 	autoBuildCollectChests: false, autoBuildCollectOrders: false, autoBuildBuyAuction: false,
-	autoBuildStashInventory: false, autoBuildFillContainers: false, autoBuildMaxAuctionPrice: 0
+	autoBuildStashInventory: false, autoBuildFillContainers: false, autoBuildContainers: [], autoBuildAuctionRules: []
 };
 const ui = reactive({ password: '', showPassword: false, guest: false, p2pMode: Boolean(initialP2pRoom), staticHost: false, p2pRoomInput: initialP2pRoom, p2pEditingRoom: !initialP2pRoom, guestAccess: { loaded: false, enabled: false, passwordRequired: true }, guests: [], showGuests: false, remote: null, connecting: false, loginError: '', state: {}, offline: false, connectionError: '', busy: false, desktopBusy: false, tab: 'inventory', settingsSection: 'general', settingsHistorySearch: '', pip: savedPipState, pipFloating: savedPipFloating, autoSwitchContainer: savedAutoSwitchContainer, autoSwitchAuctionBuy: savedAutoSwitchAuctionBuy, buyConfirmMode: savedBuyConfirmMode, showSettingsTab: savedShowSettingsTab, autoSellEnabled: false, buildSupply: {}, buildBusy: false, globalSettings: { ...buildDefaults, guestEnabled: false, guestPassword: '', guestStreamEnabled: true, networkScope: 'all', checkForUpdates: true, includePrerelease: false, p2pEnabled: false, p2pRoomCode: '', p2pWebUrl: DEFAULT_P2P_WEB_URL, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 }, knownIps: [] }, p2p: { enabled: false, state: 'disabled', roomCode: '', webUrl: DEFAULT_P2P_WEB_URL, shareUrl: '', trackersConnected: 0, trackersTotal: 0, trackers: [], peers: 0, lastError: '' }, update: { currentVersion: appVersion, latestVersion: null, latestPrerelease: false, releaseUrl: 'https://github.com/victornpb/EnderWire/releases/latest', available: false, checking: false, checkedAt: null, error: null }, network: { host: '0.0.0.0', port: 3000, canChangeHost: false, canChangePassword: false }, savingHost: false, savingPassword: false, settingsSaving: false, yourIp: '', yourConnId: '', ipGuard: { blocked: [], cooldowns: [] }, access: { active: [], entries: [], hasMore: false, loadingOlder: false, olderLoaded: false, summary: { total: 0, owners: 0, guests: 0 } }, buyConfirmDialog: { open: false, listing: null }, donutTab: 'buy', lastView: 'inventory', controlChatOpen: false, landscapeImmersive: false, mode: 'interact', error: '', notice: '', message: '', chatInputFocused: false, chatOverlay: [], accessToasts: [], viewport: { width: innerWidth, height: innerHeight }, dock: { position: 'auto', bottom: 20, right: 25, collapsed: mobileLaunch, hudCollapsed: false, statusMode: 'compact' }, journal: { entries: [], error: '', hasMore: false, loadingOlder: false, olderLoaded: false }, chatFilters: { chat: true, event: true, text: '', mode: 'contains' }, selected: null, selectionGeneration: -1, selectionSession: '', confirmDrop: false, confirmStop: false, confirmResetPrefs: false, lastContainer: '', gesture: null, pointerX: 0, pointerY: 0, hoveredSlot: undefined });
 ui.trustedP2pPin = initialP2pPin;
@@ -1211,19 +1212,15 @@ const buildStartHint = computed(() => {
 });
 
 function saveBuildSetting(key, value) {
-	if (key === 'autoBuildMaxAuctionPrice' && (!Number.isSafeInteger(value) || value < 0)) {
-		ui.error = 'Enter a whole auction price of 0 or more.';
-		return;
-	}
 	return saveGlobalSettings({ [key]: value });
 }
 
-async function controlAutoBuild(operation) {
+async function controlAutoBuild(operation, keys) {
 	if (!ui.remote || ui.buildBusy || ui.guest) return;
 	ui.buildBusy = true;
 	ui.error = '';
 	try {
-		const result = await ui.remote.action(ui.state, 'auto-build', { operation });
+		const result = await ui.remote.action(ui.state, 'auto-build', { operation, ...(Array.isArray(keys) ? { keys } : {}) });
 		if (result.state) applyState(result.state);
 		ui.buildSupply = await ui.remote.autoBuildStatus();
 	} catch (error) {
@@ -1697,7 +1694,7 @@ const containerOpen = computed(() => Boolean(ui.state.screen?.interactive && !ui
 const containerTitle = computed(() => String(ui.state.screen?.title || '').replace(/\u00a7[0-9a-fk-or]/gi, '').trim() || 'Container');
 const hasSidebar = computed(() => Boolean(ui.selected && boardView.value));
 const updated = computed(() => ui.state.protocolVersion >= 2);
-const isRunning = computed(() => buildActive.value || ui.sell.running || ui.sell.refreshingAuction || ui.orders.run.running || ui.market.run.running || ui.market.watchlistRun.running);
+const isRunning = computed(() => (buildActive.value && !ui.state.autoBuild?.paused && !ui.buildSupply.paused) || ui.sell.running || ui.sell.refreshingAuction || ui.orders.run.running || ui.market.run.running || ui.market.watchlistRun.running);
 const activeTask = computed(() => {
 	if (buildActive.value) return 'Auto Build';
 	if (ui.sell.running) return 'Auto Sell';

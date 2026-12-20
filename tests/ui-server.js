@@ -36,6 +36,10 @@ const server = createGateway({ marketStore, journal, password: 'foobar', async b
 			state.autoBuild = { active: true, phase: 'building', status: 'Building Y=64', completed: 8, total: 20,
 				target: { x: 129, y: 64, z: -32 }, steps: [{ text: 'Verified stone at 128, 64, -32.', at: Date.now() }] };
 		}
+		if (body.action === 'auto-build' && body.operation === 'pause')
+			Object.assign(state.autoBuild, { paused: true, phase: 'paused', status: 'Paused.' });
+		if (body.action === 'auto-build' && body.operation === 'resume')
+			Object.assign(state.autoBuild, { paused: false, phase: 'building', status: 'Resumed.' });
 		if (body.action === 'auto-build' && body.operation === 'stop')
 			Object.assign(state.autoBuild, { active: false, phase: 'idle', status: 'Stopped.' });
 		if (body.action === 'open-inventory') Object.assign(state.screen, { interactive: true, inventory: true, gameplay: false, generation: state.screen.generation + 1 });
@@ -95,7 +99,7 @@ server.on('request', async (request, response) => {
 			const resetSettings = body.state.session !== state.session;
 			await server.dispatch('stop', {}); await Promise.all([server.sell.settled(), server.orders.settled(), server.market.settled(), server.autoBuild.cancel()]); ordersGame = null; marketGame = null; state = body.state; journal.chat(state); auction.calls.length = 0; auction.playerSlots = null;
 			if (resetSettings) {
-				server.settings.update({ autoSellEnabled: false, autoBuildEnabled: false, autoBuildSkipWater: true, autoBuildSkipLava: true, autoBuildAllowGive: false, guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 } });
+				server.settings.update({ autoSellEnabled: false, autoBuildEnabled: false, autoBuildSkipWater: true, autoBuildSkipLava: true, autoBuildAllowGive: false, autoBuildContainers: [], autoBuildAuctionRules: [], guestEnabled: false, guestPassword: '', guestStreamEnabled: true, ipProtection: { cooldownEnabled: true, cooldownMaxAttempts: 3, cooldownSeconds: 60, autoBlockEnabled: true, autoBlockAttempts: 5, autoBlockMinutes: 60 } });
 				await server.sell.configure({ directives: [], settings: { ...defaultAuctionSlots }, timing: { ...defaultSellTiming } });
 				for (const item of server.ipGuard.snapshot().blocked) server.ipGuard.unblock(item.ip);
 				for (const item of server.ipGuard.snapshot().cooldowns) server.ipGuard.unblock(item.ip);

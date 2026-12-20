@@ -20,6 +20,11 @@ test('gateway starts Auto Build in single-player, supplies a request, and sends 
 				if (body.operation === 'start') state.autoBuild = {
 					active: true, phase: 'materials', materialsRequest: 7, missingItem: 'minecraft:diamond', missingCount: 16
 				};
+				if (body.operation === 'materials-unavailable') {
+					if (body.policy === 'pause') Object.assign(state.autoBuild, { phase: 'paused', paused: true });
+					else state.autoBuild = { active: true, phase: 'building', skippedBlocks: 1 };
+				}
+				if (body.operation === 'resume') Object.assign(state.autoBuild, { phase: 'materials', paused: false, materialsRequest: 8 });
 				if (body.operation === 'materials-ready') state.autoBuild = { active: true, phase: 'building' };
 				if (body.operation === 'stop') state.autoBuild = { active: false, phase: 'idle' };
 				state.sequence++;
@@ -54,4 +59,21 @@ test('gateway starts Auto Build in single-player, supplies a request, and sends 
 	assert.equal((await autoBuild('stop')).status, 200);
 	await until(() => actions.some(action => action.operation === 'stop'));
 	assert.equal(state.autoBuild.active, false);
+
+	state.inventory[0].count = 0;
+	assert.equal((await autoBuild('start')).status, 200);
+	await until(() => state.autoBuild.paused === true);
+	assert.equal(actions.findLast(action => action.operation === 'materials-unavailable').policy, 'pause');
+	state.inventory[0].count = 16;
+	assert.equal((await autoBuild('resume')).status, 200);
+	await until(() => actions.some(action => action.operation === 'materials-ready' && action.materialsRequest === 8));
+	assert.equal((await autoBuild('stop')).status, 200);
+
+	state.inventory[0].count = 0;
+	assert.equal((await post('settings', { autoBuildMissingMaterials: 'skip' })).status, 200);
+	assert.equal((await autoBuild('start')).status, 200);
+	await until(() => state.autoBuild.skippedBlocks === 1);
+	assert.equal(actions.findLast(action => action.operation === 'materials-unavailable').policy, 'skip');
+	assert.equal(state.autoBuild.active, true);
+	assert.equal((await autoBuild('stop')).status, 200);
 });

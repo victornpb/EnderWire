@@ -107,6 +107,36 @@ function redactSettings(value) {
 	};
 }
 
+function normalizeAutoBuildContainers(raw) {
+	if (!Array.isArray(raw)) return [];
+	const seen = new Set();
+	return raw.slice(0, 256).flatMap(entry => {
+		if (!entry || !Number.isInteger(entry.x) || !Number.isInteger(entry.y) || !Number.isInteger(entry.z)) return [];
+	const dimension = typeof entry.dimension === 'string' && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(entry.dimension)
+		? entry.dimension : 'minecraft:overworld';
+	const key = `${dimension}:${entry.x},${entry.y},${entry.z}`;
+	if (seen.has(key)) return [];
+	seen.add(key);
+	const kind = ['chest', 'barrel', 'shulker', 'ender_chest'].includes(entry.kind) ? entry.kind : 'chest';
+	return [{ key, kind, dimension, x: entry.x, y: entry.y, z: entry.z,
+		...(Number.isInteger(entry.otherX) && Number.isInteger(entry.otherY) && Number.isInteger(entry.otherZ)
+			? { doubleChest: true, otherX: entry.otherX, otherY: entry.otherY, otherZ: entry.otherZ } : {}),
+		enabled: entry.enabled !== false, label: typeof entry.label === 'string' ? entry.label.trim().slice(0, 40) : '' }];
+	});
+}
+
+function normalizeAutoBuildAuctionRules(raw) {
+	if (!Array.isArray(raw)) return [];
+	const seen = new Set();
+	return raw.slice(0, 256).flatMap(rule => {
+		if (!rule || typeof rule.itemId !== 'string' || !/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(rule.itemId)
+			|| !Number.isInteger(rule.preferredQuantity) || rule.preferredQuantity < 1 || rule.preferredQuantity > 99
+			|| !Number.isSafeInteger(rule.maxPrice) || rule.maxPrice < 0 || seen.has(rule.itemId)) return [];
+		seen.add(rule.itemId);
+		return [{ itemId: rule.itemId, preferredQuantity: rule.preferredQuantity, maxPrice: rule.maxPrice }];
+	});
+}
+
 function sessionTag(id) {
 	if (!id) return '';
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
@@ -178,12 +208,15 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			autoBuildSkipWater: raw?.autoBuildSkipWater !== false,
 			autoBuildSkipLava: raw?.autoBuildSkipLava !== false,
 			autoBuildAllowGive: raw?.autoBuildAllowGive === true,
+			autoBuildMissingMaterials: raw?.autoBuildMissingMaterials === 'skip' ? 'skip' : 'pause',
 			autoBuildCollectChests: raw?.autoBuildCollectChests === true,
 			autoBuildCollectOrders: raw?.autoBuildCollectOrders === true,
 			autoBuildBuyAuction: raw?.autoBuildBuyAuction === true,
 			autoBuildStashInventory: raw?.autoBuildStashInventory === true,
 			autoBuildFillContainers: raw?.autoBuildFillContainers === true,
 			autoBuildMaxAuctionPrice: Number.isSafeInteger(raw?.autoBuildMaxAuctionPrice) && raw.autoBuildMaxAuctionPrice >= 0 ? raw.autoBuildMaxAuctionPrice : 0,
+			autoBuildContainers: normalizeAutoBuildContainers(raw?.autoBuildContainers),
+			autoBuildAuctionRules: normalizeAutoBuildAuctionRules(raw?.autoBuildAuctionRules),
 			guestEnabled: typeof raw?.guestEnabled === 'boolean' ? raw.guestEnabled : Boolean(guestEnabled),
 			guestPassword: typeof raw?.guestPassword === 'string' ? raw.guestPassword : String(guestPassword || ''),
 			guestStreamEnabled: typeof raw?.guestStreamEnabled === 'boolean' ? raw.guestStreamEnabled : true,
@@ -249,9 +282,23 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 					next[key] = patch[key];
 				}
 			}
+			if (Object.hasOwn(patch, 'autoBuildMissingMaterials')) {
+				if (!['pause', 'skip'].includes(patch.autoBuildMissingMaterials)) { const error = new Error('autoBuildMissingMaterials must be pause or skip.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.autoBuildMissingMaterials = patch.autoBuildMissingMaterials;
+			}
 			if (Object.hasOwn(patch, 'autoBuildMaxAuctionPrice')) {
 				if (!Number.isSafeInteger(patch.autoBuildMaxAuctionPrice) || patch.autoBuildMaxAuctionPrice < 0) { const error = new Error('autoBuildMaxAuctionPrice must be a nonnegative integer.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.autoBuildMaxAuctionPrice = patch.autoBuildMaxAuctionPrice;
+			}
+			if (Object.hasOwn(patch, 'autoBuildContainers')) {
+				if (!Array.isArray(patch.autoBuildContainers)) { const error = new Error('autoBuildContainers must be an array.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.autoBuildContainers = normalizeAutoBuildContainers(patch.autoBuildContainers);
+			}
+			if (Object.hasOwn(patch, 'autoBuildAuctionRules')) {
+				if (!Array.isArray(patch.autoBuildAuctionRules)) { const error = new Error('autoBuildAuctionRules must be an array.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				const normalized = normalizeAutoBuildAuctionRules(patch.autoBuildAuctionRules);
+				if (normalized.length !== patch.autoBuildAuctionRules.length) { const error = new Error('Each auction rule needs a unique item ID, quantity from 1 to 99, and nonnegative whole price.'); error.status = 400; error.publicMessage = error.message; throw error; }
+				next.autoBuildAuctionRules = normalized;
 			}
 			if (Object.hasOwn(patch, 'guestEnabled')) {
 				if (typeof patch.guestEnabled !== 'boolean') { const error = new Error('guestEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
@@ -650,10 +697,10 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		if (method === 'stop') { sell.cancel(); orders.cancel(); market.cancel(); autoBuild.cancel(); }
 		const releasingInput = body?.action === 'input' && Array.isArray(body.controls) && body.controls.length === 0
 			&& (body.keyboard === undefined || Array.isArray(body.keyboard) && body.keyboard.every(event => event?.action === 0));
-		if ((sell.active() || orders.active() || market.active() || autoBuild.active()) && (method === 'enable' || method === 'action' && !releasingInput && body?.action !== 'auto-build')) return { status: 409, body: { error: 'An inventory job is running. Stop it before issuing manual actions.' } };
+		if ((sell.active() || orders.active() || market.active() || autoBuild.controlsGame()) && (method === 'enable' || method === 'action' && !releasingInput && body?.action !== 'auto-build')) return { status: 409, body: { error: 'An inventory job is running. Stop it before issuing manual actions.' } };
 		if (method === 'action') {
 			if (body?.action === 'auto-build') {
-				if (body.operation === 'start' && (sell.active() || orders.active() || market.active()))
+				if (['start', 'inspect-containers'].includes(body.operation) && (sell.active() || orders.active() || market.active()))
 					return { status: 409, body: { error: 'Stop the current inventory job before starting Auto Build.' } };
 				return autoBuild.action(body);
 			}

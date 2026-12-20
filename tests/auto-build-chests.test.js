@@ -25,7 +25,7 @@ test('Auto Build stashes a spare stack in outside storage and collects materials
 	const transfers = [];
 	const read = async () => structuredClone(state);
 	const result = await stockBuildMaterials({
-		read, remote: {}, stash: true, collect: true,
+		read, remote: {}, stash: true, collect: true, containers: [{ ...location, x: 1, enabled: true }, { ...location, enabled: true }],
 		build: { missingItem: obsidian, missingCount: 1, desiredCount: 16, requiredItems: ['minecraft:stone'],
 			buildBounds: { minX: 0, maxX: 1, minY: 64, maxY: 64, minZ: 0, maxZ: 0 } },
 		onProgress: update => progress.push(update),

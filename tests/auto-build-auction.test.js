@@ -4,7 +4,7 @@ import { buyBuildMaterial } from '../src/server/api/auto-build-auction.js';
 
 function auction({ price = '40,000', confirmationPrice = price } = {}) {
 	const itemId = 'minecraft:diamond';
-	const game = { connected: true, serverAddress: 'donutsmp.net', inventory: [{ index: 0, count: 0 }] };
+	const game = { connected: true, serverAddress: 'donutsmp.net', inventory: [{ index: 0, count: 0, maxStackSize: 64 }] };
 	const listing = { slot: 0, itemId, name: 'Diamond', count: 16, fingerprint: 'listed', tooltip: ['Diamond', '$ ' + price] };
 	const buttons = [
 		{ ...listing, slot: 13, fingerprint: 'reviewed', tooltip: ['Diamond', 'Price: $' + confirmationPrice] },
@@ -36,15 +36,15 @@ function auction({ price = '40,000', confirmationPrice = price } = {}) {
 
 test('Auto Build confirms a purchase only after verifying the reviewed item and exact price', async () => {
 	const game = auction();
-	await buyBuildMaterial(game);
+	await buyBuildMaterial({ ...game, preferredQuantity: 16 });
 	assert.deepEqual(game.clicks, [0, 15]);
 });
 
 test('Auto Build leaves changed confirmation prices and ambiguous price caps unpurchased', async () => {
 	const changed = auction({ confirmationPrice: '40,001' });
-	await assert.rejects(buyBuildMaterial(changed), /price changed/);
+	await assert.rejects(buyBuildMaterial({ ...changed, preferredQuantity: 16 }), /price changed/);
 	assert.deepEqual(changed.clicks, [0]);
 	const abbreviated = auction({ price: '40K' });
-	await assert.rejects(buyBuildMaterial(abbreviated), /price cap/);
+	await assert.rejects(buyBuildMaterial({ ...abbreviated, preferredQuantity: 16 }), /quantity and price limits/);
 	assert.deepEqual(abbreviated.clicks, []);
 });

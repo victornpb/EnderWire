@@ -28,8 +28,11 @@ function hasSpace(state, itemId, listing) {
 	return slots.some(slot => !slot.count || slot.itemId === itemId && slot.count + listing.quantity <= slot.maxStackSize);
 }
 
-export async function buyBuildMaterial({ read, dispatch, itemId, count, maxPrice, signal }) {
-	if (!Number.isSafeInteger(maxPrice) || maxPrice < 1) throw new Error('Set a maximum auction purchase price before enabling purchases.');
+export async function buyBuildMaterial({ read, dispatch, itemId, count, maxPrice, preferredQuantity = count, authorize, signal }) {
+	if (!Number.isSafeInteger(maxPrice) || maxPrice < 1) throw new Error('Set a positive maximum auction purchase price for this material.');
+	if (!Number.isInteger(count) || count < 1 || count > 99) throw new Error('Invalid minimum material quantity.');
+	if (!Number.isInteger(preferredQuantity) || preferredQuantity < count || preferredQuantity > 99)
+		throw new Error('Preferred auction quantity must be at least the missing quantity.');
 	if (!/^minecraft:[a-z0-9_]+$/.test(itemId)) throw new Error('Auction search requires a vanilla material.');
 	const initial = await read();
 	if (!isDonutSmp(initial)) throw new Error('Auction purchases are available on DonutSMP.');
@@ -46,23 +49,56 @@ export async function buyBuildMaterial({ read, dispatch, itemId, count, maxPrice
 		}
 		throw new Error(message);
 	}
+	async function turnPage(state, step) {
+		const page = auctionPage(state.screen);
+		const slotNumber = step > 0 ? 53 : 45;
+		const name = step > 0 ? 'Next page' : 'Previous page';
+		const button = state.screen.slots.find(slot => !slot.playerInventory && slot.slot === slotNumber
+			&& slot.itemId === 'minecraft:arrow' && slot.name === name && slot.fingerprint);
+		if (!button) return null;
+		await dispatch('container-input', guardedClick(state, button));
+		const next = await waitFor(value => auctionPage(value.screen) === page + step, 'Auction page did not change.');
+		ownedGeneration = next.screen.generation;
+		return next;
+	}
+
 	try {
 		await dispatch('command', { text: 'ah ' + auctionSearchText(itemId) });
-		const search = await waitFor(state => auctionPage(state.screen) === 1 && state.screen.generation !== initial.screen.generation, 'Auction search did not open.');
+		let search = await waitFor(state => auctionPage(state.screen) === 1 && state.screen.generation !== initial.screen.generation, 'Auction search did not open.');
 		ownedGeneration = search.screen.generation;
 		const candidates = [];
-		for (const slot of search.screen.slots) {
-			if (slot.itemId !== itemId || !slot.fingerprint) continue;
-			let listing;
-			try { listing = readAuctionListing(slot); } catch { continue; }
-			if (!listing || listing.quantity < count || !hasSpace(search, itemId, listing)) continue;
-			const ceiling = listing.price + (listing.approximate ? listing.priceResolution : 0);
-			if (ceiling <= maxPrice) candidates.push({ slot, listing, ceiling });
+		const seenPages = new Set();
+		for (let pageCount = 0; pageCount < 4 && search && !seenPages.has(auctionPage(search.screen)); pageCount++) {
+			const page = auctionPage(search.screen);
+			seenPages.add(page);
+			for (const slot of search.screen.slots) {
+				if (slot.itemId !== itemId || !slot.fingerprint) continue;
+				let listing;
+				try { listing = readAuctionListing(slot); } catch { continue; }
+				if (!listing || listing.quantity < count || listing.quantity > preferredQuantity || !hasSpace(search, itemId, listing)) continue;
+				const ceiling = listing.price + (listing.approximate ? listing.priceResolution : 0);
+				if (ceiling <= maxPrice) candidates.push({ slot, listing, ceiling, page });
+			}
+			if (pageCount === 3) break;
+			search = await turnPage(search, 1);
 		}
-		candidates.sort((a, b) => a.ceiling - b.ceiling || a.listing.quantity - b.listing.quantity);
+		candidates.sort((a, b) => {
+			const preferredA = Math.abs(a.listing.quantity - preferredQuantity);
+			const preferredB = Math.abs(b.listing.quantity - preferredQuantity);
+			return preferredA - preferredB || a.ceiling - b.ceiling || a.listing.quantity - b.listing.quantity;
+		});
 		const candidate = candidates[0];
-		if (!candidate) throw new Error('No listing on the first auction page has enough material within the price cap and available inventory space.');
-		await dispatch('container-input', guardedClick(search, candidate.slot));
+		if (!candidate) throw new Error('No listing within the quantity and price limits was found on the first four auction pages.');
+		search = await read();
+		while (auctionPage(search.screen) > candidate.page) {
+			search = await turnPage(search, -1);
+			if (!search) throw new Error('Could not return to the selected auction page.');
+		}
+		if (auctionPage(search.screen) !== candidate.page) throw new Error('Auction page changed before purchase review.');
+		const currentListing = search.screen.slots.find(slot => slot.slot === candidate.slot.slot
+			&& slot.fingerprint === candidate.slot.fingerprint && slot.itemId === itemId);
+		if (!currentListing) throw new Error('Auction listing changed before purchase review.');
+		await dispatch('container-input', guardedClick(search, currentListing));
 		const review = await waitFor(state => state.screen.interactive && state.screen.title === 'Confirm Purchase'
 			&& state.screen.generation !== ownedGeneration, 'The auction purchase confirmation did not open.');
 		ownedGeneration = review.screen.generation;
@@ -78,9 +114,14 @@ export async function buyBuildMaterial({ read, dispatch, itemId, count, maxPrice
 		if (price.price !== candidate.listing.price
 			|| price.price + (price.approximate ? price.priceResolution : 0) > maxPrice)
 			throw new Error('The auction confirmation price changed.');
-		await dispatch('container-input', guardedClick(review, confirm[0], [
+		const purchase = guardedClick(review, confirm[0], [
 			expectValue(['screen', 'slots', product[0].slot, 'fingerprint'], product[0].fingerprint)
-		]));
+		]);
+		await dispatch('container-input', authorize ? () => {
+			if (!authorize({ quantity: candidate.listing.quantity, ceiling: candidate.ceiling }))
+				throw new Error('The material auction rule changed before purchase.');
+			return purchase;
+		} : purchase);
 		const result = await waitFor(state => inventoryCount(state, itemId) >= before + candidate.listing.quantity,
 			'Auction delivery could not be verified. Check inventory before restarting.');
 		if (auctionPage(result.screen) !== null) ownedGeneration = result.screen.generation;

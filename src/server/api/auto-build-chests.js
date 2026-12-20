@@ -1,6 +1,6 @@
 import { walkToAndOpenContainer } from './container-refill.js';
 import { expectValue } from '../shared/bridge.js';
-import { CONTAINER_MAX_RADIUS, normalizeTrackedContainer } from '../shared/containers.js';
+import { CONTAINER_MAX_RADIUS, mergeNearbyContainers } from '../shared/containers.js';
 import { defaultSellTiming } from '../shared/sell-timing.js';
 
 function inside(bounds, x, y, z) {
@@ -12,18 +12,22 @@ const mainInventory = state => state.inventory.filter(slot => slot.index >= 0 &&
 const hasSpace = state => mainInventory(state).some(slot => !slot.count);
 const largest = (state, itemId) => Math.max(0, ...mainInventory(state).filter(slot => slot.itemId === itemId).map(slot => slot.count));
 
-export async function stockBuildMaterials({ remote, read, dispatch, waitFor, build, stash, collect, onProgress = () => {}, signal }) {
+export async function stockBuildMaterials({ remote, read, dispatch, waitFor, build, containers = [], stash, collect, onProgress = () => {}, signal }) {
 	const initial = await read();
 	const itemId = build.missingItem;
 	const protectedItems = new Set([itemId, ...(build.requiredItems || [])]);
-	const candidates = (initial.nearbyContainers || []).map(normalizeTrackedContainer).filter(container => container
+	const candidates = mergeNearbyContainers(containers, initial.nearbyContainers, { radius: CONTAINER_MAX_RADIUS }).filter(container => container.enabled
 		&& ['chest', 'barrel'].includes(container.kind)
 		&& container.dimension === initial.player.dimension
 		&& !inside(build.buildBounds, container.x, container.y, container.z)
 		&& (!container.doubleChest || !inside(build.buildBounds, container.otherX, container.otherY, container.otherZ)));
 	let count = largest(initial, itemId);
 	if (!initial.screen.gameplay || initial.screen.carried.count) throw new Error('Close the current menu before retrieving building materials.');
-	if (!build.buildBounds || !candidates.length) return { count, stashed: false };
+	if (!build.buildBounds) return { count, stashed: false };
+	if (!candidates.length) {
+		if (collect) throw new Error('No enabled nearby storage container is available. Select a chest or barrel in the Auto Build storage list and keep it within 48 blocks.');
+		return { count, stashed: false };
+	}
 	let stashed = false;
 	while (candidates.length && count < build.missingCount) {
 		signal?.throwIfAborted();

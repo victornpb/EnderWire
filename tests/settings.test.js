@@ -46,12 +46,15 @@ test('global settings persist across restarts, redact guestPassword from guests,
 		autoBuildSkipWater: true,
 		autoBuildSkipLava: true,
 		autoBuildAllowGive: false,
+		autoBuildMissingMaterials: 'pause',
 		autoBuildCollectChests: false,
 		autoBuildCollectOrders: false,
 		autoBuildBuyAuction: false,
 		autoBuildStashInventory: false,
 		autoBuildFillContainers: false,
 		autoBuildMaxAuctionPrice: 0,
+		autoBuildContainers: [],
+		autoBuildAuctionRules: [],
 		guestEnabled: true,
 		guestPassword: 'guest',
 		guestStreamEnabled: true,
@@ -145,7 +148,9 @@ test('global settings persist across restarts, redact guestPassword from guests,
 
 	// Changing guest password revokes active guest control socket
 	const controlClosed = once(guestControl, 'close');
-	await remoteA.saveSettings({ autoSellEnabled: true, autoBuildEnabled: true, autoBuildSkipLava: false, autoBuildMaxAuctionPrice: 40_000, guestPassword: 'new-guest-pw' });
+	const autoBuildContainers = [{ x: 4, y: 64, z: -2, kind: 'chest', dimension: 'minecraft:overworld', enabled: false, label: 'Building supplies' }];
+	const autoBuildAuctionRules = [{ itemId: 'minecraft:stone', preferredQuantity: 32, maxPrice: 750 }];
+	await remoteA.saveSettings({ autoSellEnabled: true, autoBuildEnabled: true, autoBuildSkipLava: false, autoBuildMissingMaterials: 'skip', autoBuildMaxAuctionPrice: 40_000, autoBuildContainers, autoBuildAuctionRules, guestPassword: 'new-guest-pw' });
 	const [controlCloseCode] = await controlClosed;
 	assert.equal(controlCloseCode, 4401);
 	await new Promise(resolve => setTimeout(resolve, 30));
@@ -171,12 +176,15 @@ test('global settings persist across restarts, redact guestPassword from guests,
 		autoBuildSkipWater: true,
 		autoBuildSkipLava: false,
 		autoBuildAllowGive: false,
+		autoBuildMissingMaterials: 'skip',
 		autoBuildCollectChests: false,
 		autoBuildCollectOrders: false,
 		autoBuildBuyAuction: false,
 		autoBuildStashInventory: false,
 		autoBuildFillContainers: false,
 		autoBuildMaxAuctionPrice: 40_000,
+		autoBuildContainers: [{ key: 'minecraft:overworld:4,64,-2', kind: 'chest', dimension: 'minecraft:overworld', x: 4, y: 64, z: -2, enabled: false, label: 'Building supplies' }],
+		autoBuildAuctionRules,
 		guestEnabled: false,
 		guestPassword: 'new-guest-pw',
 		guestStreamEnabled: false,

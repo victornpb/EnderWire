@@ -8,8 +8,8 @@
 		<div class="auction-content">
 			<div class="containers-toolbar">
 				<div class="containers-bulk-group" role="group" aria-label="Bulk container selection">
-					<button type="button" class="sell-btn sell-btn-sm" :disabled="!containers.length || checkedCount === containers.length" @click="setAll(true)">Enable all</button>
-					<button type="button" class="sell-btn sell-btn-sm" :disabled="!checkedCount" @click="setAll(false)">Disable all</button>
+					<button type="button" class="sell-btn sell-btn-sm" :disabled="selectionDisabled || !containers.length || checkedCount === containers.length" @click="setAll(true)">Enable all</button>
+					<button type="button" class="sell-btn sell-btn-sm" :disabled="selectionDisabled || !checkedCount" @click="setAll(false)">Disable all</button>
 				</div>
 				<button type="button" class="sell-btn sell-btn-sm containers-check-btn" :class="{ spinning: refreshing }" aria-label="Check all containers" title="Walk to all checked containers and rescan their contents" :aria-busy="refreshing" :disabled="!canRefresh || !checkedCount" @click="$emit('refresh')"><UiIcon name="refresh" /><span>Check all</span></button>
 			</div>
@@ -17,8 +17,16 @@
 			<p v-if="!supported" class="muted container-empty-note">Update the EnderWire mod to discover and refill from nearby containers.</p>
 			<p v-else-if="!containers.length" class="muted container-empty-note">No chests, shulker boxes, or barrels found within {{ radius }} blocks.</p>
 
+			<fieldset v-if="showSelectionList && supported && containers.length" class="nearby-selection" :disabled="selectionDisabled">
+				<legend>Use for material collection and storage</legend>
+				<label v-for="entry in containers" :key="entry.key">
+					<input type="checkbox" :checked="entry.enabled" @change="toggleEnabled(entry, $event.target.checked)">
+					<span>{{ entry.label || entry.name }} <small class="muted">({{ entry.x }}, {{ entry.y }}, {{ entry.z }})</small></span>
+				</label>
+			</fieldset>
+
 			<!-- Simplified Interactive 3D Viewport -->
-			<div v-else class="viewport-3d-shell">
+			<div v-if="supported && (containers.length || showSelectionList)" class="viewport-3d-shell">
 				<div class="viewport-hud">
 					<div class="viewport-toggles">
 						<button type="button" class="vp-btn" :class="{ active: followView }" :aria-pressed="followView" title="Keep 3D camera synced to your Minecraft facing direction" @click="toggleFollowView">Match view</button>
@@ -65,6 +73,11 @@
 					</g>
 					<!-- Compass markers on floor edges -->
 					<text v-for="c in compassMarkers" :key="c.label" :x="c.x" :y="c.y" text-anchor="middle" class="compass-3d">{{ c.label }}</text>
+
+					<g v-if="buildMarker" :transform="`translate(${buildMarker.sx} ${buildMarker.sy})`">
+						<circle r="5" class="build-target-marker" />
+						<text x="9" y="3" class="build-target-label">Build target</text>
+					</g>
 
 					<!-- Depth-sorted 3D items (player + containers) -->
 					<template v-for="item in sceneItems" :key="item.id">
@@ -321,6 +334,9 @@ import { isShulkerBoxItem, shulkerContainsTarget } from '../../../shared/contain
 
 const props = defineProps({
 	open: Boolean,
+	showSelectionList: Boolean,
+	selectionDisabled: Boolean,
+	buildTarget: { type: Object, default: null },
 	supported: Boolean,
 	containers: { type: Array, required: true },
 	player: { type: Object, required: true },
@@ -725,6 +741,13 @@ const compassMarkers = computed(() => {
 	].map(p => ({ label: p.label, x: p.sx, y: p.sy }));
 });
 
+const buildMarker = computed(() => {
+	const target = props.buildTarget;
+	const player = props.player;
+	if (!target || !player || ![target.x, target.y, target.z, player.x, player.y, player.z].every(Number.isFinite)) return null;
+	return project3D(target.x + .5 - player.x, target.y + .5 - player.y, target.z + .5 - player.z, sceneFrame.value);
+});
+
 const livePathDots = computed(() => {
 	if (!Array.isArray(props.activePath) || !props.activePath.length) return [];
 	const frame = sceneFrame.value;
@@ -1083,6 +1106,7 @@ function containerPatch(entry, patch) {
 }
 
 function toggleEnabled(entry, enabled) {
+	if (props.selectionDisabled) return;
 	emit('update:containers', [containerPatch(entry, { enabled })]);
 }
 
@@ -1127,6 +1151,11 @@ function entryTooltip(e) {
 </script>
 
 <style scoped>
+.nearby-selection { display: grid; gap: 6px; max-height: 190px; overflow: auto; margin: 0 0 10px; padding: 8px 10px; border: 1px solid #34414a; border-radius: 6px; }
+.nearby-selection label { display: flex; align-items: center; gap: 8px; }
+.build-target-marker { fill: #9de191; stroke: #182128; stroke-width: 2; }
+.build-target-label { fill: #e5f6e1; stroke: #182128; stroke-width: 2px; paint-order: stroke; font-size: 12px; }
+
 .sell-containers {
 	min-width: 0;
 	border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);

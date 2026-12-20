@@ -1850,7 +1850,7 @@ final class AutoBuild {
 			if (!stack.isEmpty()) available.add(stack.getItem());
 		}
 		var selected = layerPlanner.select(layer, plan, pos -> inspectCandidate(client, pos, available),
-			buildDistance("groupingRadius", 10, 1, 32));
+			buildDistance("groupingRadius", 10, 1, 32), buildDistance("maxWalkBetweenPlacements", 12, 0, 64));
 		var selection = layerPlanner.selection();
 		if (selection != loggedSelection) {
 			loggedSelection = selection;

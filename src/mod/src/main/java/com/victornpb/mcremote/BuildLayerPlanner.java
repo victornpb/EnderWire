@@ -109,6 +109,11 @@ final class BuildLayerPlanner {
 
 	BlockPos select(Collection<BlockPos> remaining, Map<BlockPos, BlockState> plan,
 	                Function<BlockPos, Candidate> inspect, double radius) {
+		return select(remaining, plan, inspect, radius, radius);
+	}
+
+	BlockPos select(Collection<BlockPos> remaining, Map<BlockPos, BlockState> plan,
+	                Function<BlockPos, Candidate> inspect, double radius, double maxWalk) {
 		if (target != null && remaining.contains(target)) return target;
 		var candidates = new HashMap<BlockPos, Candidate>();
 		for (var pos : remaining) {
@@ -119,7 +124,13 @@ final class BuildLayerPlanner {
 			deferred.clear();
 			for (var pos : remaining) candidates.put(pos, inspect.apply(pos));
 		}
-		boolean inventoryWork = candidates.values().stream().anyMatch(BuildLayerPlanner::canUseInventory);
+		// Compare materials only within the current work area. Access describes
+		// whether a placement has an anchor, not how far the player must walk.
+		double nearestWork = candidates.values().stream().filter(candidate -> candidate.access() != Access.SUPPORT)
+			.mapToDouble(Candidate::distance).min().orElse(Double.POSITIVE_INFINITY);
+		double localDistance = nearestWork + maxWalk;
+		boolean inventoryWork = candidates.values().stream().anyMatch(candidate ->
+			canUseInventory(candidate) && candidate.distance() <= localDistance);
 		boolean collectionCandidate = candidates.values().stream().anyMatch(candidate -> !candidate.inInventory()
 			&& candidate.access() != Access.SUPPORT);
 		if (!inventoryWork && collectionCandidate) {
@@ -127,7 +138,8 @@ final class BuildLayerPlanner {
 			for (var pos : remaining) {
 				if (!deferred.contains(pos) || checkedBeforeCollection.contains(pos)) continue;
 				var candidate = inspect.apply(pos);
-				if (candidate.inInventory() && candidate.access() == Access.DIRECT) {
+				if (candidate.inInventory() && candidate.access() == Access.DIRECT
+					&& candidate.distance() <= localDistance) {
 					candidates.put(pos, candidate);
 					inventoryWork = true;
 				}
@@ -137,7 +149,8 @@ final class BuildLayerPlanner {
 
 		if (previous != null) {
 			limitWalk = candidates.values().stream().anyMatch(candidate ->
-				candidate.item() != material && candidate.access() != Access.SUPPORT);
+				candidate.item() != material && candidate.access() != Access.SUPPORT
+					&& candidate.distance() <= localDistance);
 			var partner = chestPartner(previous, plan.get(previous));
 			if (partner != null && candidates.containsKey(partner)
 				&& (!useInventoryFirst || candidates.get(partner).inInventory())) {
@@ -148,6 +161,7 @@ final class BuildLayerPlanner {
 			if (direction != null) {
 				var next = candidates.get(previous.relative(direction));
 				if (next != null && next.item() == material && next.access() != Access.SUPPORT
+					&& next.distance() <= localDistance
 					&& (!useInventoryFirst || next.inInventory()))
 					return choose(next, "Continue the straight run");
 			}
@@ -155,6 +169,7 @@ final class BuildLayerPlanner {
 
 		direction = null;
 		var choices = new ArrayList<>(candidates.values().stream()
+			.filter(candidate -> candidate.distance() <= localDistance)
 			.filter(candidate -> !useInventoryFirst || canUseInventory(candidate)).toList());
 		choices.sort(Comparator.comparing(Candidate::access).thenComparingDouble(Candidate::distance)
 			.thenComparing(Candidate::pos));
@@ -167,7 +182,8 @@ final class BuildLayerPlanner {
 			// A fall can leave an entire layer temporarily inaccessible. Let the
 			// active group try its access fallback once before equipping a different item.
 			var retry = remaining.stream().filter(accessDeferred::contains).map(inspect)
-				.filter(candidate -> candidate.item() == material && candidate.pos().distSqr(previous) <= radius * radius)
+				.filter(candidate -> candidate.item() == material && candidate.pos().distSqr(previous) <= radius * radius
+					&& candidate.distance() <= localDistance)
 				.filter(Candidate::inInventory)
 				.min(Comparator.comparing(Candidate::access).thenComparingDouble(Candidate::distance)
 					.thenComparing(Candidate::pos));

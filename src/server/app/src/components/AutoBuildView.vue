@@ -65,12 +65,10 @@
 							<input type="checkbox" :checked="settings[option.key]" @change="$emit('setting', option.key, $event.target.checked)">
 							<span>{{ option.label }}</span>
 						</label>
-						<label class="missing-policy">
-							<span>When materials are missing</span>
-							<select :value="settings.autoBuildMissingMaterials" @change="$emit('setting', 'autoBuildMissingMaterials', $event.target.value)">
-								<option value="pause">Pause build</option>
-								<option value="skip">Skip affected blocks and slots</option>
-							</select>
+						<label>
+							<input type="checkbox" :checked="settings.autoBuildMissingMaterials === 'skip'"
+								@change="$emit('setting', 'autoBuildMissingMaterials', $event.target.checked ? 'skip' : 'pause')">
+							<span>Auto-skip missing items and continue building</span>
 						</label>
 					</fieldset>
 				</section>
@@ -209,7 +207,6 @@ progress { width: 100%; accent-color: #9de191; }
 .auction-rules li > div { flex: 1; min-width: 105px; display: grid; }
 .auction-rules small { color: #aabac5; }
 .rule-editor, .rule-editor label { display: grid; gap: 8px; }
-.build-settings label.missing-policy { display: grid; }
 .build-settings label { display: flex; align-items: start; gap: 7px; }
 @media (max-width: 800px) { .build-layout { grid-template-columns: 1fr; } }
 </style>

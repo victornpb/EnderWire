@@ -293,6 +293,19 @@ final class AutoBuild {
 				}
 				return 1;
 			})))
+			.then(ClientCommands.literal("auto-skip").executes(context -> {
+				context.getSource().sendFeedback(Component.literal("Auto-skip missing items: " + AutoBuildSettings.autoSkipMissing()));
+				return 1;
+			}).then(ClientCommands.argument("enabled", BoolArgumentType.bool()).executes(context -> {
+				boolean enabled = BoolArgumentType.getBool(context, "enabled");
+				try {
+					AutoBuildSettings.setAutoSkipMissing(enabled);
+					context.getSource().sendFeedback(Component.literal("Auto-skip missing items: " + enabled));
+				} catch (Exception error) {
+					context.getSource().sendFeedback(Component.literal("Could not save Auto Build settings: " + error.getMessage()));
+				}
+				return 1;
+			})))
 			.then(ClientCommands.literal("repair-signs").executes(context -> {
 				if (plan == null) return 0;
 				repairSigns = true;
@@ -797,7 +810,7 @@ final class AutoBuild {
 				defer(client, target);
 				return;
 			}
-			if (!equip(client, wrongSign ? Items.IRON_AXE : reversed ? Items.IRON_PICKAXE : Items.IRON_SHOVEL)) return;
+			if (!equipTool(client, wrongSign ? Items.IRON_AXE : reversed ? Items.IRON_PICKAXE : Items.IRON_SHOVEL)) return;
 			if (walk.settling(client)) {
 				if (!walk.approach(client, pos, attempt)) defer(client, target);
 				return;
@@ -1490,6 +1503,49 @@ final class AutoBuild {
 		return false;
 	}
 
+	// Tools only speed up mining; anything can be broken bare handed.
+	// Equip the best tool of the family that is already available and never
+	// pause the build to obtain one.
+	private boolean equipTool(Minecraft client, Item tool) {
+		var p = client.player;
+		var inventory = p.getInventory();
+		var suffix = toolFamilySuffix(tool);
+		if (toolFamily(p.getMainHandItem(), suffix)) return true;
+		release(client);
+		int bestSlot = -1, bestTier = -1;
+		for (int slot = 0; slot < 36; slot++) {
+			var stack = inventory.getItem(slot);
+			if (!toolFamily(stack, suffix)) continue;
+			int tier = toolTier(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+			if (tier > bestTier) { bestTier = tier; bestSlot = slot; }
+		}
+		if (bestSlot < 0) return true;
+		if (bestSlot < 9) inventory.setSelectedSlot(bestSlot);
+		else client.gameMode.handleContainerInput(p.inventoryMenu.containerId, bestSlot, inventory.getSelectedSlot(), ContainerInput.SWAP, p);
+		delay = 3;
+		return false;
+	}
+
+	private static String toolFamilySuffix(Item tool) {
+		var id = BuiltInRegistries.ITEM.getKey(tool).toString();
+		int separator = id.lastIndexOf('_');
+		return separator < 0 ? id : id.substring(separator);
+	}
+
+	private static boolean toolFamily(ItemStack stack, String suffix) {
+		return !stack.isEmpty() && BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().endsWith(suffix);
+	}
+
+	private static int toolTier(String id) {
+		var path = id.substring(id.indexOf(':') + 1);
+		if (path.startsWith("netherite_")) return 6;
+		if (path.startsWith("diamond_")) return 5;
+		if (path.startsWith("iron_") || path.startsWith("golden_")) return 4;
+		if (path.startsWith("stone_")) return 3;
+		if (path.startsWith("wooden_")) return 2;
+		return 1;
+	}
+
 	private void skipMissing(Minecraft client, Item item) {
 		release(client);
 		requested = null;
@@ -1531,6 +1587,12 @@ final class AutoBuild {
 			return;
 		}
 		if (!remote) {
+			if (AutoBuildSettings.autoSkipMissing()) {
+				unavailableItems.add(item);
+				skipMissing(client, item);
+				progress(client, "Skipped " + id + " and continued building without it.");
+				return;
+			}
 			finish(client, "Need " + minimum + " " + id + ". Place the materials in your inventory and restart.");
 			return;
 		}

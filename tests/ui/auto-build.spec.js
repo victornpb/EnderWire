@@ -24,9 +24,10 @@ test('Automation enables the single-player Auto Build tab, start and stop, and l
 	await expect(page.getByLabel('Skip water')).toBeChecked();
 	await expect(page.getByLabel('Skip lava')).toBeChecked();
 	await expect(page.getByLabel('Use /give commands')).not.toBeChecked();
-	await expect(page.getByLabel('When materials are missing')).toHaveValue('pause');
-	await page.getByLabel('When materials are missing').selectOption('skip');
-	await expect(page.getByLabel('When materials are missing')).toHaveValue('skip');
+	const autoSkip = page.getByLabel('Auto-skip missing items and continue building');
+	await expect(autoSkip).not.toBeChecked();
+	await autoSkip.check();
+	await expect(autoSkip).toBeChecked();
 	await page.getByLabel('Skip water').uncheck();
 	await expect(page.getByLabel('Skip water')).not.toBeChecked();
 	const source = page.getByRole('group', { name: 'Use for material collection and storage' }).getByRole('checkbox', { name: /Chest/ });

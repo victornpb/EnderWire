@@ -54,19 +54,27 @@ test('gateway starts Auto Build in single-player, supplies a request, and sends 
 	assert.equal((await autoBuild('start')).status, 200);
 	await until(() => actions.some(action => action.operation === 'materials-ready'));
 	assert.deepEqual(actions[0].settings, { skipWater: true, skipLava: false, allowGive: false, collectChests: false,
-		collectOrders: false, buyAuction: false, stashInventory: false, fillContainers: false });
+		collectOrders: false, buyAuction: false, stashInventory: false, fillContainers: false, ignoreItems: [] });
 	assert.equal(actions[1].materialsRequest, 7);
 	assert.equal((await autoBuild('stop')).status, 200);
 	await until(() => actions.some(action => action.operation === 'stop'));
 	assert.equal(state.autoBuild.active, false);
 
 	state.inventory[0].count = 0;
+	assert.equal((await post('settings', { autoBuildIgnoreItems: ['minecraft:dirt', 'bad id', 'minecraft:dirt'] })).status, 200);
+	assert.equal((await post('settings', { autoBuildExcludeBuyItems: ['minecraft:obsidian'] })).status, 200);
+	assert.equal((await post('settings', { autoBuildIgnoreItems: 'nope' })).status, 400);
 	assert.equal((await autoBuild('start')).status, 200);
 	await until(() => state.autoBuild.paused === true);
 	assert.equal(actions.findLast(action => action.operation === 'materials-unavailable').policy, 'pause');
+	assert.deepEqual(actions.findLast(action => action.operation === 'start').settings.ignoreItems, ['minecraft:dirt']);
 	state.inventory[0].count = 16;
 	assert.equal((await autoBuild('resume')).status, 200);
 	await until(() => actions.some(action => action.operation === 'materials-ready' && action.materialsRequest === 8));
+	assert.deepEqual(actions.findLast(action => action.operation === 'resume').settings.ignoreItems, ['minecraft:dirt']);
+	const savedSettings = await (await fetch(base + '/api/settings', { headers })).json();
+	assert.deepEqual(savedSettings.autoBuildIgnoreItems, ['minecraft:dirt']);
+	assert.deepEqual(savedSettings.autoBuildExcludeBuyItems, ['minecraft:obsidian']);
 	assert.equal((await autoBuild('stop')).status, 200);
 
 	state.inventory[0].count = 0;

@@ -48,7 +48,7 @@ final class BuildPlacement {
 		if (!(context.getItemInHand().getItem() instanceof BlockItem item)) return false;
 		try {
 			var state = (BlockState) PLACEMENT.invoke(item, context);
-			return state != null && placeable(state, desired);
+			return state != null && (placeable(state, desired) || placeable(state, withCurrentStairShape(desired, state)));
 		} catch (ReflectiveOperationException error) {
 			throw new IllegalStateException(error.getCause());
 		}
@@ -62,12 +62,32 @@ final class BuildPlacement {
 
 	record Placement(BlockHitResult hit, boolean sneak) {}
 
+	static boolean overlapsPlayer(Minecraft client, BlockPos pos, BlockState state, Vec3 feet) {
+		var playerBox = client.player.getBoundingBox().move(feet.subtract(client.player.position()));
+		var shape = state.getCollisionShape(client.level, pos);
+		for (var box : shape.toAabbs()) {
+			if (playerBox.intersects(box.move(pos.getX(), pos.getY(), pos.getZ()))) return true;
+		}
+		return false;
+	}
+
+	private static BlockState withCurrentStairShape(BlockState desired, BlockState actual) {
+		var shape = net.minecraft.world.level.block.state.properties.BlockStateProperties.STAIRS_SHAPE;
+		return desired.getBlock() instanceof net.minecraft.world.level.block.StairBlock && actual.is(desired.getBlock())
+			? desired.setValue(shape, actual.getValue(shape)) : desired;
+	}
+
+	static boolean awaitingStairShape(BlockState actual, BlockState desired) {
+		var provisional = withCurrentStairShape(desired, actual);
+		return provisional != desired && matches(actual, provisional);
+	}
+
 	static Placement find(Minecraft client, BlockPos pos, BlockState desired, Vec3 feet, boolean onScaffold) {
 		boolean sneak = false;
 		var player = client.player;
 		var eye = feet.add(0, player.getEyeHeight(sneak ? Pose.CROUCHING : Pose.STANDING), 0);
 		var hit = findHit(client, pos, desired, eye, sneak, onScaffold);
-		if (hit == null && !sneak && !onScaffold) {
+		if (hit == null && !onScaffold) {
 			sneak = true;
 			hit = findHit(client, pos, desired, feet.add(0, player.getEyeHeight(Pose.CROUCHING), 0), true, false);
 		}
@@ -88,17 +108,30 @@ final class BuildPlacement {
 		var player = client.player;
 		var stack = material(desired).getDefaultInstance();
 		if (!sneak && desired.is(Blocks.SCAFFOLDING) && client.level.getBlockState(pos.below()).is(Blocks.SCAFFOLDING)) {
-			// Right-clicking the side extends the same column upward from below.
-			for (int depth = 1; depth <= 7 && client.level.getBlockState(pos.below(depth)).is(Blocks.SCAFFOLDING); depth++) {
-				var base = pos.below(depth);
-				var center = Vec3.atCenterOf(base);
-				if (eye.distanceTo(center) > player.blockInteractionRange()) continue;
-				var hit = client.level.clip(new ClipContext(eye, center, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-				if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(base) || hit.getDirection().getAxis().isVertical()) continue;
-				var context = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, stack, hit) {
-					@Override public boolean isSecondaryUseActive() { return false; }
-				};
-				if (predictsAt(context, pos, desired)) return hit;
+			// A normal click on an exposed side or underside grows the column.
+			// Work from the lowest block up so successive clicks keep the same aim.
+			var bottom = pos.below();
+			while (client.level.getBlockState(bottom.below()).is(Blocks.SCAFFOLDING)) bottom = bottom.below();
+			for (var base = bottom; base.getY() < pos.getY(); base = base.above()) {
+				if (eye.distanceTo(Vec3.atCenterOf(base)) > player.blockInteractionRange() + 1) continue;
+				var origin = Vec3.atLowerCornerOf(base);
+				var state = client.level.getBlockState(base);
+				for (var box : state.getShape(client.level, base, net.minecraft.world.phys.shapes.CollisionContext.of(player)).toAabbs()) {
+					for (var face : Direction.values()) {
+						if (face == Direction.UP) continue;
+						for (double across : FACE_SAMPLES) for (double along : FACE_SAMPLES) {
+							var point = facePoint(box, face, across, along).add(origin);
+							if (eye.distanceTo(point) > player.blockInteractionRange()) continue;
+							var hit = client.level.clip(new ClipContext(eye, point, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+							if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(base)
+								|| hit.getDirection() == Direction.UP || eye.distanceTo(hit.getLocation()) > player.blockInteractionRange()) continue;
+							var context = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, stack, hit) {
+								@Override public boolean isSecondaryUseActive() { return false; }
+							};
+							if (predictsAt(context, pos, desired)) return hit;
+						}
+					}
+				}
 			}
 		}
 		for (Direction face : Direction.values()) {
@@ -196,10 +229,6 @@ final class BuildPlacement {
 			if (actual.getValue(property).equals(desired.getValue(property))) continue;
 			switch (property.getName()) {
 				case "delay", "mode", "note", "waterlogged", "open" -> { continue; }
-				case "type" -> {
-					if (desired.is(Blocks.CHEST) && actual.getValue(net.minecraft.world.level.block.ChestBlock.TYPE)
-						== net.minecraft.world.level.block.state.properties.ChestType.SINGLE) continue;
-				}
 			}
 			if (!dynamic(desired, property.getName())) return false;
 		}

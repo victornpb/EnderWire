@@ -3,13 +3,10 @@ import { expectValue } from '../shared/bridge.js';
 import { CONTAINER_MAX_RADIUS, mergeNearbyContainers, summarizeContainerSlots } from '../shared/containers.js';
 import { defaultSellTiming } from '../shared/sell-timing.js';
 
-function inside(bounds, x, y, z) {
-	return bounds && x >= bounds.minX && x <= bounds.maxX && y >= bounds.minY && y <= bounds.maxY
-		&& z >= bounds.minZ && z <= bounds.maxZ;
-}
-
 const mainInventory = state => state.inventory.filter(slot => slot.index >= 0 && slot.index < 36);
 const hasSpace = state => mainInventory(state).some(slot => !slot.count);
+const hasCapacityForItem = (state, itemId) => hasSpace(state)
+	|| mainInventory(state).some(slot => slot.itemId === itemId && slot.count < slot.maxStackSize);
 const largest = (state, itemId) => Math.max(0, ...mainInventory(state).filter(slot => slot.itemId === itemId).map(slot => slot.count));
 const total = (state, itemId) => mainInventory(state).filter(slot => slot.itemId === itemId).reduce((sum, slot) => sum + slot.count, 0);
 
@@ -24,22 +21,21 @@ export async function stockBuildMaterials({ remote, read, dispatch, waitFor, bui
 	if (itemId && Number.isInteger(build.missingCount) && build.missingCount > 0)
 		needs.set(itemId, Math.max(needs.get(itemId) || 0, build.missingCount));
 	if (!needs.size) return { count: 0, stashed: false };
+	const orderedNeeds = [...needs].sort(([a], [b]) => Number(b === itemId) - Number(a === itemId));
 	const protectedItems = new Set([itemId, ...needs.keys(), ...(build.requiredItems || [])]);
 	const nearby = mergeNearbyContainers(containers, initial.nearbyContainers, { radius: CONTAINER_MAX_RADIUS }).filter(container => container.enabled
 		&& ['chest', 'barrel'].includes(container.kind)
-		&& container.dimension === initial.player.dimension
-		&& !inside(build.buildBounds, container.x, container.y, container.z)
-		&& (!container.doubleChest || !inside(build.buildBounds, container.otherX, container.otherY, container.otherZ)));
+		&& container.dimension === initial.player.dimension);
 	function cachedMatches(container) {
 		let score = 0;
 		for (const item of container.items || []) if (needs.has(item.itemId)) score += item.count;
 		return score;
 	}
-	const now = Date.now();
-	const needsStorageForSpace = Boolean(stash && !hasSpace(initial));
-	const candidates = nearby.filter(container => needsStorageForSpace || !container.scanned || !container.checkedAt
-		|| now - container.checkedAt > 30 * 60 * 1000 || cachedMatches(container) > 0);
-	candidates.sort((a, b) => cachedMatches(b) - cachedMatches(a)
+	// Visit known sources first. If their saved contents are stale or insufficient,
+	// continue through every enabled nearby container once before reporting a miss.
+	const candidates = [...nearby];
+	const cachedRequested = container => (container.items || []).some(item => item.itemId === itemId && item.count > 0);
+	candidates.sort((a, b) => Number(cachedRequested(b)) - Number(cachedRequested(a)) || cachedMatches(b) - cachedMatches(a)
 		|| Number(Boolean(a.scanned)) - Number(Boolean(b.scanned))
 		|| Math.hypot(a.aimX - initial.player.x, a.aimY - initial.player.y, a.aimZ - initial.player.z)
 			- Math.hypot(b.aimX - initial.player.x, b.aimY - initial.player.y, b.aimZ - initial.player.z));
@@ -54,13 +50,15 @@ export async function stockBuildMaterials({ remote, read, dispatch, waitFor, bui
 		return { count, stashed: false };
 	}
 	let stashed = false;
-	const remaining = () => [...needs].filter(([id, target]) => total(latest, id) < target);
+	const needsItem = (state, id, target) => id === itemId ? largest(state, id) < target : total(state, id) < target;
+	const remaining = () => [...needs].filter(([id, target]) => needsItem(latest, id, target));
 	let latest = initial;
 	while (candidates.length && remaining().length) {
 		signal?.throwIfAborted();
 		const state = latest = await read();
-		const free = hasSpace(state);
-		if ((free && !collect) || (!free && !stash)) break;
+		const canCollect = collect && [...needs].some(([id, target]) => needsItem(state, id, target) && hasCapacityForItem(state, id));
+		const canStash = stash && !hasSpace(state);
+		if (!canCollect && !canStash) break;
 		let container = candidates.shift();
 		const emit = (phase, fields = {}) => onProgress({ phase, container, activeContainerKey: container.key, itemId, count: largest(latest, itemId), ...fields });
 		emit('container-walking');
@@ -82,15 +80,20 @@ export async function stockBuildMaterials({ remote, read, dispatch, waitFor, bui
 			if (slots.length !== storageSize) throw new Error('The storage menu has an unexpected slot layout.');
 			return slots;
 		}
-		async function move(state, slot) {
-			await dispatch('container-input', {
-				expect: [
-					expectValue(['screen', 'generation'], generation),
-					expectValue(['screen', 'stateId'], state.screen.stateId),
-					expectValue(['screen', 'carried', 'count'], 0),
-					expectValue(['screen', 'slots', slot.slot, 'fingerprint'], slot.fingerprint)
-				],
-				clicks: [{ slot: slot.slot, input: 'QUICK_MOVE', button: 0 }]
+		async function move(slot) {
+			await dispatch('container-input', fresh => {
+				storage(fresh);
+				const current = fresh.screen.slots.find(entry => entry.slot === slot.slot);
+				if (!current || current.fingerprint !== slot.fingerprint || current.playerInventory !== slot.playerInventory)
+					throw new Error('The source stack changed before the storage transfer.');
+				return {
+					expect: [
+						expectValue(['screen', 'generation'], generation),
+						expectValue(['screen', 'carried', 'count'], 0),
+						expectValue(['screen', 'slots', slot.slot, 'fingerprint'], slot.fingerprint)
+					],
+					clicks: [{ slot: slot.slot, input: 'QUICK_MOVE', button: 0 }]
+				};
 			});
 		}
 		try {
@@ -111,7 +114,7 @@ export async function stockBuildMaterials({ remote, read, dispatch, waitFor, bui
 					const source = open.screen.slots.find(slot => slot.playerInventory && slot.inventoryIndex === item.index
 						&& slot.fingerprint === item.fingerprint);
 					if (!source) continue;
-					await move(open, source);
+					await move(source);
 					open = (await waitFor(next => next.inventory[item.index]?.count < item.count, 1800, 'Could not verify that the stack moved into storage.')).state;
 					slots = storage(open);
 					const transferred = item.count - open.inventory[item.index].count;
@@ -122,14 +125,15 @@ export async function stockBuildMaterials({ remote, read, dispatch, waitFor, bui
 					if (hasSpace(open)) break;
 				}
 			}
-			if (collect && hasSpace(open)) {
-				for (const [needId, target] of needs) {
-					while (total(open, needId) < target && hasSpace(open)) {
+			if (collect) {
+				for (const [needId, target] of orderedNeeds) {
+					if (needId !== itemId && needs.has(itemId) && needsItem(open, itemId, needs.get(itemId))) break;
+					while (needsItem(open, needId, target) && hasCapacityForItem(open, needId)) {
 						const sources = slots.filter(slot => slot.active !== false && slot.itemId === needId && slot.count && slot.fingerprint);
 						sources.sort((a, b) => Math.abs(a.count - target) - Math.abs(b.count - target));
 						const source = sources[0];
 						if (!source) break;
-						await move(open, source);
+						await move(source);
 						open = (await waitFor(next => next.screen.generation === generation
 							&& next.screen.slots[source.slot]?.count < source.count, 1800, 'Could not verify the material transfer from storage.')).state;
 						slots = storage(open);

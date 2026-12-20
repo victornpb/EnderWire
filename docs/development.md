@@ -25,6 +25,50 @@ npm run build
 
 `npm run build` creates `release/` with the mod JAR, server ZIP, and an end-user install README. The project is not an npm library.
 
+## Update and restart OneClient on macOS
+
+Build the gateway bundle and Mac mod. Add `npm run build:app` first when the
+frontend changed:
+
+```sh
+npm run build:server
+ENDERWIRE_PLATFORM=macos npm run build:mod
+```
+
+Download the OneClient 2.16.0 arm64 CLI once to `/tmp` (might be already there):
+
+```sh
+curl -fL 'https://github.com/Polyfrost/OneLauncher/releases/download/oneclient-2.16.0/oneclient-cli-darwin-aarch64' -o /tmp/oneclient-cli-darwin-aarch64
+shasum -a 256 /tmp/oneclient-cli-darwin-aarch64
+chmod 700 /tmp/oneclient-cli-darwin-aarch64
+```
+
+Stop Minecraft, back up the active OneClient JAR target, replace it, then
+launch directly into Bot testing:
+
+```sh
+CLI=/tmp/oneclient-cli-darwin-aarch64
+"$CLI" cluster "26.3 Fabric" stop
+VERSION=$(node -p 'require("./package.json").version')
+MODS="$HOME/Library/Application Support/Polyfrost/OneClient/clusters/26.3 Fabric/mods"
+LINK="$MODS/enderwire-v$VERSION-macos.jar"
+TARGET="$(readlink "$LINK")"
+BACKUP="$MODS/.enderwire-installer-backups/$(date +%Y%m%d-%H%M%S)"
+JAR="release/enderwire-v$VERSION-macos.jar"
+mkdir -p "$BACKUP"
+cp -p "$TARGET" "$BACKUP/"
+cp "$JAR" "$TARGET.new"
+mv -f "$TARGET.new" "$TARGET"
+"$CLI" cluster "26.3 Fabric" config set game-args '--quickPlaySingleplayer "Bot testing"'
+"$CLI" cluster "26.3 Fabric" launch --detach
+"$CLI" cluster "26.3 Fabric" config unset game-args
+```
+
+`cluster launch --detach` starts Minecraft in Bot testing. Restore the prior
+`game-args` value instead of unsetting it if the cluster had one.
+
+Do not delete userdata inside mods/enderwire/
+
 ## Project layout
 
 - `src/mod/`: Fabric client mod and local HTTP bridge.

@@ -37,90 +37,7 @@ public final class BuildPaletteTest {
 			if (BuildWalk.steer(projection, false) || !BuildWalk.steer(projection, true))
 				throw new AssertionError("Steering toggled at a diagonal boundary");
 		}
-		var layout = new java.util.LinkedHashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>();
-		for (int z = 0; z < 8; z++) {
-			for (int x : new int[]{0, 1, 10, 11}) {
-				layout.put(new net.minecraft.core.BlockPos(x, 0, z), (x == 0 || x == 11 ? Blocks.STONE : Blocks.GLASS).defaultBlockState());
-			}
-		}
-		var queue = new java.util.ArrayDeque<>(layout.keySet());
-		BuildRows.order(queue, layout, net.minecraft.core.BlockPos.ZERO, pos -> true);
-		for (int x : new int[]{0, 1, 10, 11}) {
-			for (int z = 0; z < 8; z++) {
-				var next = queue.remove();
-				if (next.getX() != x || next.getZ() != (x == 0 || x == 10 ? z : 7 - z))
-					throw new AssertionError("Unexpected row traversal at " + next);
-			}
-		}
-		if (!queue.isEmpty()) throw new AssertionError("Duplicate positions");
-
-		// From a clear end lane, extend a reachable row toward the player.
-		layout.clear();
-		for (int x = 1; x <= 3; x++) {
-			layout.put(new net.minecraft.core.BlockPos(x, 0, 0), Blocks.STONE.defaultBlockState());
-		}
-		queue.addAll(layout.keySet());
-		BuildRows.order(queue, layout, net.minecraft.core.BlockPos.ZERO, pos -> true);
-		for (int x = 3; x >= 1; x--) {
-			if (queue.remove().getX() != x) throw new AssertionError("Row did not extend toward the player");
-		}
-		// Dense connected sheets should remain a coherent serpentine traversal.
-		layout.clear();
-		for (int z = 0; z < 12; z++) for (int x = 0; x < 9; x++)
-			layout.put(new net.minecraft.core.BlockPos(x, 20, z), Blocks.GLASS.defaultBlockState());
-		queue.addAll(layout.keySet());
-		BuildRows.order(queue, layout, new net.minecraft.core.BlockPos(-1, 20, 0), pos -> true);
-		var previous = new net.minecraft.core.BlockPos(-1, 20, 0);
-		while (!queue.isEmpty()) {
-			var next = queue.remove();
-			if (previous.distManhattan(next) > 2) throw new AssertionError("Dense sheet traversal lost its working edge");
-			previous = next;
-		}
-		// A suspended surface can grow from an anchor in the middle of a row.
-		var anchor = new net.minecraft.core.BlockPos(4, 20, 5);
-		queue.addAll(layout.keySet());
-		BuildRows.order(queue, layout, anchor, anchor::equals);
-		if (!queue.remove().equals(anchor)) throw new AssertionError("Planner skipped the first supported surface cell");
-		var surface = new java.util.HashSet<net.minecraft.core.BlockPos>();
-		surface.add(anchor);
-		while (!queue.isEmpty()) {
-			var next = queue.remove();
-			boolean connected = false;
-			for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
-				if (surface.contains(next.relative(direction))) connected = true;
-			}
-			if (!connected) throw new AssertionError("Surface traversal left its supported frontier at " + next);
-			surface.add(next);
-		}
-
-		// A nearby mixed-material run should beat a distant same-material task.
-		layout.clear();
-		var near = new net.minecraft.core.BlockPos(1, 0, 0);
-		var far = new net.minecraft.core.BlockPos(20, 0, 0);
-		layout.put(near, Blocks.STONE.defaultBlockState());
-		layout.put(far, Blocks.STONE.defaultBlockState());
-		layout.put(new net.minecraft.core.BlockPos(0, 0, 1), Blocks.GLASS.defaultBlockState());
-		queue.addAll(layout.keySet());
-		BuildRows.order(queue, layout, near, pos -> true);
-		if (!queue.remove().equals(near) || queue.remove().equals(far))
-			throw new AssertionError("Planner crossed the layer for a distant same-material task");
-		queue.clear();
-		// Check translated and irregular footprints, including disconnected islands.
-		var random = new java.util.Random(51);
-		for (int trial = 0; trial < 40; trial++) {
-			layout.clear();
-			for (int x = -11; x <= 12; x++) {
-				for (int z = -9; z < 9; z++) {
-					if (random.nextInt(3) == 0) continue;
-					layout.put(new net.minecraft.core.BlockPos(x, trial, z), (random.nextBoolean() ? Blocks.OAK_PLANKS : Blocks.STONE).defaultBlockState());
-				}
-			}
-			queue.addAll(layout.keySet());
-			BuildRows.order(queue, layout, new net.minecraft.core.BlockPos(-15, trial, 7), pos -> pos.getX() % 2 == 0);
-			if (queue.size() != layout.size() || !new java.util.HashSet<>(queue).equals(layout.keySet()))
-				throw new AssertionError("Lost or duplicated a position");
-			queue.clear();
-		}
+		checkLayerPlanner();
 		var repeater = Blocks.REPEATER.defaultBlockState();
 		var delayed = repeater.setValue(RepeaterBlock.DELAY, 3);
 		if (!BuildPlacement.placeable(repeater, delayed) || BuildPlacement.matches(repeater, delayed))
@@ -129,6 +46,10 @@ public final class BuildPaletteTest {
 			throw new AssertionError("Reversed repeater accepted");
 		if (!BuildPlacement.matches(repeater, repeater.cycle(RepeaterBlock.POWERED)))
 			throw new AssertionError("Transient power rejected");
+		var straight = Blocks.END_STONE_BRICK_STAIRS.defaultBlockState();
+		var corner = straight.cycle(net.minecraft.world.level.block.state.properties.BlockStateProperties.STAIRS_SHAPE);
+		if (!BuildPlacement.awaitingStairShape(straight, corner) || BuildPlacement.matches(straight, corner))
+			throw new AssertionError("A stair awaiting its neighbors must still require final shape verification");
 		if (args.length == 0) return;
 		var path = Path.of(args[0]);
 		if (java.nio.file.Files.isDirectory(path)) {
@@ -145,6 +66,113 @@ public final class BuildPaletteTest {
 			}
 			if (failed > 0) throw new AssertionError(failed + " unsupported palettes");
 		} else checkPalette(path);
+	}
+
+	private static void checkLayerPlanner() {
+		var layout = new java.util.LinkedHashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>();
+		var origin = net.minecraft.core.BlockPos.ZERO;
+		var wire = Blocks.REDSTONE_WIRE.defaultBlockState();
+		var stone = Blocks.STONE.defaultBlockState();
+		for (int x = 0; x < 7; x++) layout.put(origin.offset(x, 0, 0), wire);
+		var distraction = origin.offset(2, 0, 1);
+		layout.put(distraction, stone);
+		var planner = new BuildLayerPlanner();
+		var pending = new java.util.LinkedHashSet<>(layout.keySet());
+		java.util.function.Function<net.minecraft.core.BlockPos, BuildLayerPlanner.Candidate> inspect = pos ->
+			new BuildLayerPlanner.Candidate(pos, layout.get(pos), BuildLayerPlanner.Access.DIRECT, Math.sqrt(pos.distSqr(origin)), true);
+		var first = planner.select(pending, layout, inspect, 10);
+		if (!first.equals(origin) || !planner.select(pending, layout, inspect, 10).equals(first))
+			throw new AssertionError("A reachable row end must stay selected until placed");
+		for (int x = 0; x < 7; x++) {
+			var next = planner.select(pending, layout, inspect, 10);
+			if (!next.equals(origin.offset(x, 0, 0))) throw new AssertionError("Continuous wire line was interrupted");
+			pending.remove(next);
+			planner.completed(next, Items.REDSTONE);
+		}
+		if (!planner.select(pending, layout, inspect, 10).equals(distraction))
+			throw new AssertionError("Planner did not move on after completing the line");
+		planner.reset();
+		pending.add(origin);
+		planner.failed(origin);
+		if (!planner.select(pending, layout, inspect, 10).equals(distraction))
+			throw new AssertionError("Broken placement must yield to another candidate");
+
+		// Nearby material stays active even when another item can be placed
+		// immediately and the next row requires walking across the group.
+		var otherRow = origin.offset(9, 0, 0);
+		layout.put(otherRow, wire);
+		pending.clear();
+		pending.add(distraction);
+		pending.add(otherRow);
+		planner.reset();
+		planner.completed(origin, Items.REDSTONE);
+		var grouped = planner.select(pending, layout, pos -> new BuildLayerPlanner.Candidate(pos, layout.get(pos),
+			pos.equals(otherRow) ? BuildLayerPlanner.Access.WALK : BuildLayerPlanner.Access.DIRECT,
+			Math.sqrt(pos.distSqr(origin)), true), 10);
+		if (!grouped.equals(otherRow)) throw new AssertionError("Nearby material was abandoned in favor of easier work");
+		var feet = net.minecraft.world.phys.Vec3.ZERO;
+		planner.samplePosition(feet);
+		planner.samplePosition(feet.add(3, 0, 0));
+		planner.samplePosition(feet);
+		if (!planner.reachedWalkLimit(6)) throw new AssertionError("Walking limit must count path traveled, even on returning");
+		planner.completed(otherRow, Items.REDSTONE);
+		if (planner.reachedWalkLimit(6)) throw new AssertionError("Placing the next block must reset the walking limit");
+
+		// Work occupied by the player is still part of the active material group.
+		var occupied = origin.offset(1, 0, 0);
+		var open = origin.offset(3, 0, 0);
+		pending.clear();
+		pending.add(open);
+		pending.add(occupied);
+		planner.reset();
+		planner.completed(origin, Items.REDSTONE);
+		var stepClear = planner.select(pending, layout, pos -> new BuildLayerPlanner.Candidate(pos, layout.get(pos),
+			pos.equals(occupied) ? BuildLayerPlanner.Access.STEP_CLEAR : BuildLayerPlanner.Access.DIRECT,
+			Math.sqrt(pos.distSqr(origin)), true), 10);
+		if (!occupied.equals(stepClear)) throw new AssertionError("Occupied work was put behind other blocks in the material group");
+
+		pending.clear();
+		pending.add(occupied);
+		pending.add(distraction);
+		planner.reset();
+		planner.completed(origin, Items.REDSTONE);
+		planner.failed(occupied, true);
+		if (!planner.select(pending, layout, inspect, 10).equals(occupied))
+			throw new AssertionError("The material group must get one access retry before switching");
+		planner.failed(occupied, true);
+		if (!planner.select(pending, layout, inspect, 10).equals(distraction))
+			throw new AssertionError("A second access failure must yield to available work");
+
+
+		pending.clear();
+		pending.add(occupied);
+		pending.add(distraction);
+		planner.reset();
+		java.util.function.Function<net.minecraft.core.BlockPos, BuildLayerPlanner.Candidate> supply = pos ->
+			new BuildLayerPlanner.Candidate(pos, layout.get(pos),
+				pos.equals(occupied) ? BuildLayerPlanner.Access.WALK : BuildLayerPlanner.Access.DIRECT,
+				Math.sqrt(pos.distSqr(origin)), pos.equals(occupied));
+		if (!planner.select(pending, layout, supply, 10).equals(occupied))
+			throw new AssertionError("A missing material must not start a supply trip before usable inventory work");
+		planner.failed(occupied);
+		if (!planner.select(pending, layout, supply, 10).equals(distraction))
+			throw new AssertionError("The supply trip can begin when inventory work has no usable route");
+
+		var chest = Blocks.CHEST.defaultBlockState();
+		var left = chest.setValue(net.minecraft.world.level.block.ChestBlock.TYPE,
+			net.minecraft.world.level.block.state.properties.ChestType.LEFT);
+		var right = chest.setValue(net.minecraft.world.level.block.ChestBlock.TYPE,
+			net.minecraft.world.level.block.state.properties.ChestType.RIGHT);
+		var partner = BuildLayerPlanner.chestPartner(origin, left);
+		layout.put(origin, left);
+		layout.put(partner, right);
+		pending.clear();
+		pending.add(partner);
+		pending.add(distraction);
+		planner.reset();
+		planner.completed(origin, Items.CHEST);
+		if (BuildPlacement.placeable(chest, right) || !planner.select(pending, layout, inspect, 10).equals(partner))
+			throw new AssertionError("A double chest must finish its pair and reject a second single");
 	}
 
 	private static void checkPalette(Path path) throws Exception {

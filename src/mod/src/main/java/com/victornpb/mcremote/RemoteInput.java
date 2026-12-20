@@ -11,8 +11,11 @@ import org.lwjgl.sdl.SDLKeyboard;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 final class RemoteInput {
 	record KeyboardEvent(int scan, int action, int modifiers, int character) {}
@@ -20,8 +23,57 @@ final class RemoteInput {
 	private final Set<String> held = new LinkedHashSet<>();
 	private final Set<Integer> heldKeys = new LinkedHashSet<>();
 	private final LinkedHashMap<String, Long> sequences = new LinkedHashMap<>();
+	private final String automationController = UUID.randomUUID().toString();
+	private final Map<String, Set<String>> automationControls = new HashMap<>();
+	private long automationSequence;
 	private String owner = "";
 	private long expiresAt;
+
+	void automation(Minecraft client, String source, Set<String> controls) {
+		automation(client, source, controls, 0, 0);
+	}
+
+	void automation(Minecraft client, String source, Set<String> controls, double yaw, double pitch) {
+		if (controls.isEmpty()) automationControls.remove(source);
+		else automationControls.put(source, Set.copyOf(controls));
+		var combined = new LinkedHashSet<String>();
+		automationControls.values().forEach(combined::addAll);
+		update(client, automationController, ++automationSequence, combined, 500, yaw, pitch, null);
+	}
+
+	void pulse(Minecraft client, String source, String control) {
+		automation(client, source, Set.of(control));
+		automation(client, source, Set.of());
+	}
+
+	void releaseAutomation(Minecraft client) {
+		automationControls.clear();
+		if (owner.equals(automationController)) release(client);
+	}
+
+	void selectHotbar(Minecraft client, int slot) {
+		if (slot < 0 || slot > 8 || client.player == null) return;
+		client.player.getInventory().setSelectedSlot(slot);
+	}
+
+	void openInventory(Minecraft client) {
+		if (client.player == null || client.gameMode == null || client.gui.screen() != null) return;
+		if (client.gameMode.isServerControlledInventory()) client.player.sendOpenInventory();
+		else {
+			client.getTutorial().onOpenInventory();
+			client.gui.setScreen(new net.minecraft.client.gui.screens.inventory.InventoryScreen(client.player));
+		}
+	}
+
+	void closeScreen(Minecraft client) {
+		if (client.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen)
+			screen.onClose();
+	}
+
+	void containerInput(Minecraft client, int menuId, int slot, int button, net.minecraft.world.inventory.ContainerInput input) {
+		if (client.gameMode == null || client.player == null) return;
+		client.gameMode.handleContainerInput(menuId, slot, button, input, client.player);
+	}
 
 	boolean isAttackHeld() {
 		return held.contains("key.attack") && System.nanoTime() < expiresAt;
@@ -78,6 +130,7 @@ final class RemoteInput {
 	}
 
 	void release(Minecraft client) {
+		automationControls.clear();
 		releaseControls(client);
 		for (int scan : heldKeys) KeyMapping.set(InputConstants.Type.KEYBOARD.getOrCreate(scan), false);
 		heldKeys.clear();

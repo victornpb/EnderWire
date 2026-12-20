@@ -32,6 +32,50 @@
 					<p v-if="supply.error" class="build-error" role="alert">{{ supply.error }}</p>
 				</section>
 
+				<section class="build-panel materials-panel">
+					<div class="materials-head">
+						<h2>Materials</h2>
+						<label v-if="layers.length" class="materials-scope">
+							<span>Scope</span>
+							<select v-model="layerView" aria-label="Material scope">
+								<option value="total">Entire build</option>
+								<option v-for="layer in layers" :key="layer.y" :value="String(layer.y)">Layer Y={{ layer.y }}</option>
+							</select>
+						</label>
+					</div>
+					<p v-if="!materials" class="muted">Required materials appear here when a build starts.</p>
+					<template v-else>
+						<p v-if="active && ignoreItems.length" class="muted build-hint">Ignored materials are skipped when the build resumes.</p>
+						<ul class="materials-list" aria-label="Required materials">
+							<li v-for="material in shownMaterials" :key="material.itemId">
+								<div class="material-info">
+									<strong>{{ itemName(material.itemId) }}</strong>
+									<small>
+										<span>{{ material.count }} needed</span>
+										<span class="material-available" :class="availabilityClass(material)" :title="availabilityTitle(material)">{{ availabilityText(material) }}</span>
+									</small>
+								</div>
+								<label class="material-toggle">
+									<input type="checkbox" :checked="isIgnored(material.itemId)" :disabled="saving"
+										@change="toggleIgnore(material.itemId, $event.target.checked)">
+									<span>Ignore</span>
+								</label>
+								<label class="material-toggle" :title="settings.autoBuildBuyAuction ? '' : 'Requires the Buy materials from DonutSMP auctions option'">
+									<input type="checkbox" :checked="!excluded('buy', material.itemId)" :disabled="saving || !settings.autoBuildBuyAuction"
+										@change="toggleExclusion('buy', material.itemId, $event.target.checked)">
+									<span>Buy</span>
+								</label>
+								<label class="material-toggle" :title="settings.autoBuildCollectOrders ? '' : 'Requires the Collect delivered DonutSMP orders option'">
+									<input type="checkbox" :checked="!excluded('orders', material.itemId)" :disabled="saving || !settings.autoBuildCollectOrders"
+										@change="toggleExclusion('orders', material.itemId, $event.target.checked)">
+									<span>Collect orders</span>
+								</label>
+							</li>
+						</ul>
+						<p v-if="!shownMaterials.length" class="muted">No materials on this layer.</p>
+					</template>
+				</section>
+
 				<SellContainersPanel v-if="state.player" :open="containersOpen" :supported="Boolean(state.capabilities?.nearbyContainers)"
 					show-selection-list :selection-disabled="saving" :build-target="target" :containers="containers" :player="state.player" :icons="state.icons || {}" :radius="48"
 					:refreshing="supply.inspecting" :can-refresh="canStart && !active && !busy && !saving"
@@ -43,14 +87,32 @@
 				</p>
 
 				<section class="build-panel">
-					<h2>Live steps</h2>
+					<div class="build-log-header">
+						<h2>Live steps</h2>
+						<select v-model="stepFilter" aria-label="Filter build steps">
+							<option value="">All steps</option>
+							<option value="planning">Queue and decisions</option>
+							<option value="issues">Deferred and skipped</option>
+							<option value="supply">Material collection</option>
+						</select>
+					</div>
 					<ol v-if="steps.length" class="build-steps" aria-label="Build steps">
 						<li v-for="(step, index) in steps" :key="step.at + ':' + index">
 							<time>{{ new Date(step.at).toLocaleTimeString() }}</time>
-							<span>{{ step.text }}</span>
+							<div>
+								<span v-if="stepLabels[step.kind]" class="build-log-label">{{ stepLabels[step.kind] }}</span>
+								<span>{{ step.text }}</span>
+								<div v-if="step.attempt" class="muted">Attempt {{ step.attempt }}</div>
+								<details v-if="step.kind === 'queue' && step.materials?.length">
+									<summary>Queued materials and positions</summary>
+									<p>{{ step.materials.map(entry => entry.count + ' × ' + itemName(entry.itemId)).join(', ') }}</p>
+									<p v-for="entry in step.preview" :key="coords(entry)">{{ itemName(entry.itemId) }} · {{ coords(entry) }}</p>
+									<p v-if="step.remaining > step.preview.length" class="muted">{{ step.remaining - step.preview.length }} more positions</p>
+								</details>
+							</div>
 						</li>
 					</ol>
-					<p v-else class="muted">Steps appear when a build starts.</p>
+					<p v-else class="muted">{{ stepFilter ? 'No recent steps match this filter.' : 'Steps appear when a build starts.' }}</p>
 				</section>
 			</div>
 
@@ -69,6 +131,16 @@
 							<input type="checkbox" :checked="settings.autoBuildMissingMaterials === 'skip'"
 								@change="$emit('setting', 'autoBuildMissingMaterials', $event.target.checked ? 'skip' : 'pause')">
 							<span>Auto-skip missing items and continue building</span>
+						</label>
+						<label>
+							Group same blocks within (blocks)
+							<input type="number" min="1" max="32" step="0.25" :value="settings.autoBuildGroupingRadius ?? 10"
+								@change="$event.target.validity.valid && $emit('setting', 'autoBuildGroupingRadius', $event.target.valueAsNumber)">
+						</label>
+						<label>
+							Maximum walk between placements to keep the material (blocks)
+							<input type="number" min="0" max="64" step="0.25" :value="settings.autoBuildMaxWalkBetweenPlacements ?? 12"
+								@change="$event.target.validity.valid && $emit('setting', 'autoBuildMaxWalkBetweenPlacements', $event.target.valueAsNumber)">
 						</label>
 					</fieldset>
 				</section>
@@ -101,7 +173,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import SellContainersPanel from './SellContainersPanel.vue';
 import { mergeNearbyContainers } from '../../../shared/containers.js';
 
@@ -134,6 +206,56 @@ function updateContainers(patches) {
 	const tracked = new Map((props.settings.autoBuildContainers || []).map(entry => [entry.key, entry]));
 	for (const patch of patches) tracked.set(patch.key, { ...tracked.get(patch.key), ...patch });
 	emit('setting', 'autoBuildContainers', [...tracked.values()]);
+}
+
+const materials = computed(() => props.run.materials || null);
+const layers = computed(() => props.run.materials?.layers || []);
+const layerView = ref('total');
+watch(layers, list => {
+	if (layerView.value !== 'total' && !list.some(entry => String(entry.y) === layerView.value)) layerView.value = 'total';
+});
+const shownMaterials = computed(() => {
+	if (!materials.value) return [];
+	if (layerView.value === 'total') return materials.value.total || [];
+	return (materials.value.layers || []).find(entry => String(entry.y) === layerView.value)?.materials || [];
+});
+const ignoreItems = computed(() => props.settings.autoBuildIgnoreItems || []);
+function inventoryCount(itemId) {
+	return (props.state.inventory || []).filter(item => item.index >= 0 && item.index < 36 && item.itemId === itemId)
+		.reduce((sum, item) => sum + item.count, 0);
+}
+function storageCount(itemId) {
+	return (props.settings.autoBuildContainers || []).filter(entry => entry.scanned && Array.isArray(entry.items))
+		.flatMap(entry => entry.items).filter(item => item.itemId === itemId)
+		.reduce((sum, item) => sum + item.count, 0);
+}
+function availability(material) {
+	const inventory = inventoryCount(material.itemId);
+	const storage = storageCount(material.itemId);
+	return { inventory, storage, total: inventory + storage };
+}
+function availabilityClass(material) {
+	const { total } = availability(material);
+	if (total >= material.count) return 'ok';
+	return total > 0 ? 'partial' : 'missing';
+}
+function availabilityText(material) {
+	return availability(material).total + ' available';
+}
+function availabilityTitle(material) {
+	const { inventory, storage } = availability(material);
+	return 'Inventory: ' + inventory + ' · Storage: ' + storage;
+}
+function isIgnored(itemId) { return ignoreItems.value.includes(itemId); }
+function toggleIgnore(itemId, checked) {
+	emit('setting', 'autoBuildIgnoreItems', checked ? [...ignoreItems.value, itemId] : ignoreItems.value.filter(id => id !== itemId));
+}
+const exclusionKeys = { buy: 'autoBuildExcludeBuyItems', orders: 'autoBuildExcludeOrderItems' };
+function excluded(kind, itemId) { return (props.settings[exclusionKeys[kind]] || []).includes(itemId); }
+function toggleExclusion(kind, itemId, checked) {
+	const key = exclusionKeys[kind];
+	const list = props.settings[key] || [];
+	emit('setting', key, checked ? list.filter(id => id !== itemId) : [...list, itemId]);
 }
 
 const rules = computed(() => props.settings.autoBuildAuctionRules || []);
@@ -178,7 +300,14 @@ const phaseLabels = {
 };
 const supplyPhase = computed(() => phaseLabels[props.supply.phase] || 'Waiting for materials');
 const target = computed(() => props.run.containers?.target || props.run.target);
-const steps = computed(() => [...(props.run.steps || []), ...(props.supply.steps || [])].sort((a, b) => b.at - a.at).slice(0, 60));
+const stepFilter = ref('');
+const stepLabels = { queue: 'Queue', select: 'Selected', placement: 'Placed', defer: 'Deferred', skip: 'Skipped', supply: 'Supply', support: 'Support' };
+const stepKinds = { planning: ['queue', 'select', 'support'], issues: ['defer', 'skip'], supply: ['supply'] };
+const steps = computed(() => [
+	...(props.run.steps || []),
+	...(props.supply.steps || []).map(step => ({ ...step, kind: 'supply' }))
+].filter(step => !stepFilter.value || stepKinds[stepFilter.value].includes(step.kind))
+	.sort((a, b) => b.at - a.at));
 const coords = point => [point.x, point.y, point.z].map(value => Math.floor(value)).join(', ');
 const itemName = id => id.replace(/^minecraft:/, '').replaceAll('_', ' ');
 </script>
@@ -200,6 +329,10 @@ progress { width: 100%; accent-color: #9de191; }
 .build-steps li { display: grid; grid-template-columns: auto 1fr; gap: 10px; padding-block: 6px; }
 .build-steps li + li { border-top: 1px solid #34414a; }
 .build-steps time { color: #aabac5; font-variant-numeric: tabular-nums; font-size: .83rem; }
+.build-log-header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.build-log-label { color: #aabac5; font-size: .8rem; margin-inline-end: .5rem; }
+.build-steps details { margin-block-start: 4px; }
+.build-steps details p { margin-block: 4px; }
 .build-settings { display: grid; gap: 10px; border: 0; padding: 0; margin: 0; }
 .build-hint { margin-bottom: 12px; }
 .auction-rules { list-style: none; display: grid; gap: 8px; padding: 0; margin: 0 0 10px; }
@@ -208,5 +341,19 @@ progress { width: 100%; accent-color: #9de191; }
 .auction-rules small { color: #aabac5; }
 .rule-editor, .rule-editor label { display: grid; gap: 8px; }
 .build-settings label { display: flex; align-items: start; gap: 7px; }
+.materials-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.materials-head h2 { margin-block-end: 0; }
+.materials-scope { display: flex; align-items: center; gap: 6px; color: #aabac5; font-size: .85rem; }
+.materials-scope select { background: #10161b; color: inherit; border: 1px solid #34414a; border-radius: 6px; padding: 3px 6px; }
+.materials-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; max-height: 360px; overflow: auto; }
+.materials-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-block: 7px; }
+.materials-list li + li { border-top: 1px solid #34414a; }
+.material-info { flex: 1; min-width: 150px; display: grid; gap: 2px; }
+.material-info small { color: #aabac5; display: flex; gap: 10px; flex-wrap: wrap; }
+.material-available.ok { color: #9de191; }
+.material-available.partial { color: #e8c17a; }
+.material-available.missing { color: #ffa99d; }
+.material-toggle { display: flex; align-items: center; gap: 5px; font-size: .85rem; color: #aabac5; white-space: nowrap; }
+.material-toggle input:disabled + span { opacity: .5; }
 @media (max-width: 800px) { .build-layout { grid-template-columns: 1fr; } }
 </style>

@@ -34,7 +34,14 @@ const server = createGateway({ marketStore, journal, password: 'foobar', async b
 		auction.calls.push({ ...body, time: Date.now() });
 		if (body.action === 'auto-build' && body.operation === 'start') {
 			state.autoBuild = { active: true, phase: 'building', status: 'Building Y=64', completed: 8, total: 20,
-				target: { x: 129, y: 64, z: -32 }, steps: [{ text: 'Verified stone at 128, 64, -32.', at: Date.now() }] };
+				target: { x: 129, y: 64, z: -32 }, steps: [{ text: 'Verified stone at 128, 64, -32.', at: Date.now() }],
+				materials: {
+					total: [{ itemId: 'minecraft:stone', count: 12 }, { itemId: 'minecraft:diamond', count: 8 }],
+					layers: [
+						{ y: 64, materials: [{ itemId: 'minecraft:stone', count: 12 }] },
+						{ y: 65, materials: [{ itemId: 'minecraft:diamond', count: 8 }] }
+					]
+				} };
 		}
 		if (body.action === 'auto-build' && body.operation === 'pause')
 			Object.assign(state.autoBuild, { paused: true, phase: 'paused', status: 'Paused.' });
@@ -114,6 +121,6 @@ server.on('request', async (request, response) => {
 		state.sequence = (state.sequence || 0) + 1;
 		for (const subscriber of subscribers.get('/events') || []) subscriber(structuredClone(state));
 	}
-	response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ state, calls: marketGame ? marketGame.calls : ordersGame ? ordersGame.calls : auction.calls, market: server.market.snapshot(), orders: server.orders.snapshot(), job: server.sell.snapshot() }));
+	response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ state, settings: server.settings.snapshot(), calls: marketGame ? marketGame.calls : ordersGame ? ordersGame.calls : auction.calls, market: server.market.snapshot(), orders: server.orders.snapshot(), job: server.sell.snapshot() }));
 });
 server.listen(3101, '127.0.0.1');

@@ -99,7 +99,8 @@ public final class RemoteClient implements ClientModInitializer {
 	private long screenGeneration;
 	private int screenWidth;
 	private int screenHeight;
-	private final AutoBuild autoBuild = new AutoBuild();
+	private final RemoteInput remoteInput = new RemoteInput();
+	private final AutoBuild autoBuild = new AutoBuild(remoteInput);
 	private final MenuPointer menuPointer = new MenuPointer();
 	private long lastSnapshot;
 	private long messageId;
@@ -110,7 +111,6 @@ public final class RemoteClient implements ClientModInitializer {
 	private StackIdentity stackIdentity;
 	private final ItemIcons icons = new ItemIcons();
 	private String iconError = "";
-	private final RemoteInput remoteInput = new RemoteInput();
 	private final GamePreview preview = new GamePreview();
 	private PushStream stateStream;
 	private BinaryFrames frameStream;

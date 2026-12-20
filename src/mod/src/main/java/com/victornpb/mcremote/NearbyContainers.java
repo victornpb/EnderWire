@@ -19,6 +19,7 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.EnderChestBlockEntity;
 import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -181,6 +182,7 @@ final class NearbyContainers {
 			response.addProperty("reason", "Player is not standing on a walkable block");
 			return response;
 		}
+		int maxDrop = dropLimit(player);
 		if (exact && start.equals(target)) {
 			response.addProperty("reachable", true);
 			response.add("waypoints", new JsonArray());
@@ -205,11 +207,14 @@ final class NearbyContainers {
 		Vec3 goalAim = null;
 		double bestGoalScore = Double.POSITIVE_INFINITY;
 		int expanded = 0;
+		int lowestY = start.getY();
+		int fallEdges = 0;
 
 		while (!open.isEmpty() && expanded < MAX_PATH_NODES) {
 			Node current = open.poll();
 			if (!closed.add(current.pos())) continue;
 			expanded++;
+			lowestY = Math.min(lowestY, current.pos().getY());
 
 			if (exact) {
 				if (current.pos().equals(target)) {
@@ -235,11 +240,20 @@ final class NearbyContainers {
 				}
 			}
 
-			for (BlockPos next : neighbors(level, current.pos(), start, range)) {
+			for (Step step : neighbors(level, current.pos(), start, range, maxDrop)) {
+				BlockPos next = step.pos();
+				if (step.fall() > 0) fallEdges++;
 				if (closed.contains(next)) continue;
-				double stepCost = Math.sqrt(current.pos().distSqr(next));
-				// Strongly prefer standing on the floor and looking up rather than jumping onto blocks/chests.
-				if (next.getY() > current.pos().getY()) stepCost += 2.5;
+				double stepCost;
+				if (step.fall() > 0) {
+					// Falling is quicker than walking but less controlled; prefer shallow drops.
+					double horiz = Math.hypot(next.getX() - current.pos().getX(), next.getZ() - current.pos().getZ());
+					stepCost = horiz + 2.0 * step.fall();
+				} else {
+					stepCost = Math.sqrt(current.pos().distSqr(next));
+					// Strongly prefer standing on the floor and looking up rather than jumping onto blocks/chests.
+					if (next.getY() > current.pos().getY()) stepCost += 2.5;
+				}
 				// Gently prefer open tiles over hugging walls/chests so movement doesn't scrape obstacles.
 				if (!exact || !next.equals(target)) stepCost += wallProximityPenalty(level, next);
 				double tentative = current.g() + stepCost;
@@ -254,6 +268,10 @@ final class NearbyContainers {
 		if (goal == null) {
 			response.addProperty("reachable", false);
 			response.addProperty("reason", "No safe walkable path to container");
+			response.addProperty("searchExpanded", expanded);
+			response.addProperty("searchLowestY", lowestY);
+			response.addProperty("searchMaxDrop", maxDrop);
+			response.addProperty("searchFallEdges", fallEdges);
 			return response;
 		}
 
@@ -309,8 +327,20 @@ final class NearbyContainers {
 		return base;
 	}
 
-	private static List<BlockPos> neighbors(ClientLevel level, BlockPos pos, BlockPos origin, int range) {
-		List<BlockPos> result = new ArrayList<>(12);
+	private record Step(BlockPos pos, int fall) {}
+
+	// Mirrors BuildWalk.dropLimit: the deepest fall this player can survive right now.
+	private static int dropLimit(LocalPlayer player) {
+		if (player.getAbilities().invulnerable) return 24;
+		double safe = player.getAttributeValue(Attributes.SAFE_FALL_DISTANCE);
+		double multiplier = player.getAttributeValue(Attributes.FALL_DAMAGE_MULTIPLIER);
+		int limit = 0;
+		while (limit < 24 && BuildWalk.survivable(limit + 1, safe, multiplier, player.getHealth())) limit++;
+		return limit;
+	}
+
+	private static List<Step> neighbors(ClientLevel level, BlockPos pos, BlockPos origin, int range, int maxDrop) {
+		List<Step> result = new ArrayList<>(12);
 		int[][] dirs = {
 			{ 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
 			{ 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 }
@@ -329,14 +359,14 @@ final class NearbyContainers {
 			}
 			BlockPos flat = new BlockPos(nx, pos.getY(), nz);
 			if (isStandable(level, flat)) {
-				result.add(flat);
+				result.add(new Step(flat, 0));
 				continue;
 			}
 			// Step up 1 block (cardinal only for clean natural movement)
 			if (!diagonal && isPassable(level, pos.above(2))) {
 				BlockPos up = flat.above();
 				if (isStandable(level, up)) {
-					result.add(up);
+					result.add(new Step(up, 0));
 					continue;
 				}
 			}
@@ -344,12 +374,33 @@ final class NearbyContainers {
 			if (!diagonal && isPassableBody(level, flat)) {
 				BlockPos down1 = flat.below();
 				if (isStandable(level, down1)) {
-					result.add(down1);
+					result.add(new Step(down1, 0));
 					continue;
 				}
 				BlockPos down2 = flat.below(2);
 				if (isPassable(level, down1) && isStandable(level, down2)) {
-					result.add(down2);
+					result.add(new Step(down2, 0));
+				}
+			}
+			// Fall off the edge: drop through the adjacent column onto the first
+			// standable floor within a survivable fall (mirrors BuildWalk's descent).
+			if (!diagonal && isPassable(level, flat) && isPassable(level, flat.above())) {
+				for (int depth = 1; depth <= maxDrop; depth++) {
+					BlockPos land = flat.below(depth);
+					// The first candidate floor wins; anything deeper is unreachable through it.
+					if (!isPassableBody(level, land)) break;
+					if (!isStandable(level, land)) continue;
+					// The whole fall corridor plus headroom above the landing must stay open.
+					boolean corridor = true;
+					for (int height = 1; height <= depth + 1; height++) {
+						if (!isPassable(level, land.above(height))) { corridor = false; break; }
+					}
+					if (!corridor) break;
+					// A fall overshoots a little; keep the landing surroundings hazard-free.
+					if (isHazard(level.getBlockState(land.north())) || isHazard(level.getBlockState(land.south()))
+						|| isHazard(level.getBlockState(land.east())) || isHazard(level.getBlockState(land.west()))) break;
+					result.add(new Step(land, depth));
+					break;
 				}
 			}
 		}

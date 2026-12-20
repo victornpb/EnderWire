@@ -16,8 +16,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.ContainerInput;
@@ -39,7 +41,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 final class AutoBuild {
-	private final BuildWalk walk = new BuildWalk();
+	private final RemoteInput input;
+	private final BuildWalk walk;
 	private final Deque<BlockPos> layer = new ArrayDeque<>();
 	private final Deque<BlockPos> supports = new ArrayDeque<>();
 	private final Map<BlockPos, Integer> failures = new HashMap<>();
@@ -51,18 +54,21 @@ final class AutoBuild {
 	private BlockPos temporary;
 	private boolean accessScaffold;
 	private BlockPos columnTop;
+	private BlockPos scaffoldColumn;
+	private BlockPos scaffoldStand;
+	private final Set<BlockPos> rejectedScaffoldColumns = new HashSet<>();
 	private BlockPos dirtFoothold;
 	private BlockPos dirtAnchor;
-	private Direction rowDirection;
+	private BlockPos clearanceStand;
 	private Item requested;
 	private int delay, ticks, originalSlot;
 	private boolean mining, editingSign, repairSigns;
 	private boolean repairFacing;
 	private Path journal;
 	private BlockPos aligned;
+	private final BuildLayerPlanner layerPlanner = new BuildLayerPlanner();
 	private BlockPos lastCompleted;
 	private Direction rowMotion;
-	private BlockPos sweepEnd;
 	private BuildPlacement.Placement lockedPlacement;
 	private int settleTicks, missedTicks;
 	private java.util.concurrent.CompletableFuture<Boolean> emptyDispenser;
@@ -71,15 +77,26 @@ final class AutoBuild {
 	private boolean stocking;
 	private int openWait;
 	private Object stockMenu;
+	private int equipTargetSlot = -1;
+	private boolean waitingForInventory = false;
+	private int equipSelectedSlot = -1;
+	private ItemStack equipSourceBefore = ItemStack.EMPTY;
+	private ItemStack equipDestinationBefore = ItemStack.EMPTY;
+	private boolean equipSwapSent;
+	private int equipSwapWait;
 	private Object worldIdentity;
 	private boolean remote, fillContainers, paused;
 	private JsonObject settings;
 	private Item missingItem;
 	private boolean missingPaused;
 	private final Set<Item> unavailableItems = new HashSet<>();
+	private final Set<Item> runtimeSkipped = new HashSet<>();
+	private final Map<Item, String> materialSkipReasons = new HashMap<>();
+	private JsonObject materials;
 	private final Set<BlockPos> skippedForMissing = new HashSet<>();
 	private int skippedStock;
 	private int missingCount, desiredCount, materialsRequest;
+	private boolean hotbarRequest;
 	private JsonArray materialNeeds = new JsonArray();
 	private int total, totalStock, remainingStock, checkedStock;
 	private JsonObject buildBounds;
@@ -87,6 +104,22 @@ final class AutoBuild {
 	private BlockPos currentTarget;
 	private final Set<BlockPos> verified = new HashSet<>();
 	private final Deque<JsonObject> steps = new ArrayDeque<>();
+	private final Deque<JsonObject> queueSteps = new ArrayDeque<>();
+	private final Map<BlockPos, String> recordedSkips = new HashMap<>();
+	private BuildLayerPlanner.Selection loggedSelection;
+	private enum EscapePhase { AIM, JUMP, CONFIRM, EXIT, CLEANUP }
+	private record PocketEscape(BlockPos support, BlockPos landing, BlockState state) {}
+	private final Set<BlockPos> failedPocketEscapes = new HashSet<>();
+	private PocketEscape pocketEscape;
+	private EscapePhase escapePhase;
+	private int escapeTicks, escapePhaseTicks;
+	private BuildPlacement.Placement escapePlacement;
+	private boolean escapeExitMoving;
+
+	AutoBuild(RemoteInput input) {
+		this.input = input;
+		this.walk = new BuildWalk(input);
+	}
 
 	boolean controlsGame() { return plan != null && !paused && missingItem == null; }
 
@@ -120,6 +153,9 @@ final class AutoBuild {
 					totalStock = fillContainers ? stock.size() + checkedStock : 0;
 					total = (int) plan.values().stream().filter(state -> !skipFluid(state)).count();
 					verified.removeIf(pos -> skipFluid(plan.get(pos)));
+					unavailableItems.removeIf(item -> !runtimeSkipped.contains(item));
+					applyIgnoredItems();
+					materials = materialBreakdown();
 				}
 				if (!paused && missingPaused) {
 					missingPaused = false;
@@ -134,6 +170,8 @@ final class AutoBuild {
 				if (!remote || missingItem == null) throw new IllegalArgumentException("No material request is pending.");
 				if (!action.has("materialsRequest") || action.get("materialsRequest").getAsInt() != materialsRequest)
 					throw new IllegalArgumentException("Material request changed.");
+				if (hotbarRequest && !Set.of("materials-ready", "materials-failed").contains(action.get("operation").getAsString()))
+					throw new IllegalArgumentException("Hotbar preparation must be confirmed or stopped.");
 				if (action.get("operation").getAsString().equals("materials-failed")) {
 					finish(client, action.has("reason") ? action.get("reason").getAsString() : "Could not obtain the requested materials.");
 					return;
@@ -145,7 +183,8 @@ final class AutoBuild {
 						missingItem = null;
 						missingCount = 0;
 						materialNeeds = new JsonArray();
-						unavailableItems.add(item);
+						markUnavailable(item);
+						materialSkipReasons.put(item, "Missing material policy. " + reason);
 						skipMissing(client, item);
 						progress(client, "Skipped " + BuiltInRegistries.ITEM.getKey(item) + ". " + reason);
 					} else {
@@ -162,7 +201,8 @@ final class AutoBuild {
 					materialNeeds = new JsonArray();
 					missingPaused = false;
 					paused = false;
-					unavailableItems.add(item);
+					markUnavailable(item);
+					materialSkipReasons.put(item, "Skipped by request");
 					skipMissing(client, item);
 					progress(client, "Skipped remaining " + BuiltInRegistries.ITEM.getKey(item) + " for this build.");
 					return;
@@ -179,7 +219,7 @@ final class AutoBuild {
 					return;
 				}
 				boolean available = false;
-				for (int slot = 0; slot < 36; slot++) {
+				for (int slot = 0; slot < (hotbarRequest ? 9 : 36); slot++) {
 					var stack = inventory.getItem(slot);
 					if (stack.is(missingItem) && stack.getCount() >= missingCount && (!stocking
 						|| ItemStack.isSameItemSameComponents(stack, missingItem.getDefaultInstance()))) {
@@ -208,6 +248,22 @@ final class AutoBuild {
 				throw new IllegalArgumentException("Invalid Auto Build setting: " + key);
 			parsed.addProperty(key, value == null ? key.equals("skipWater") || key.equals("skipLava") : value.getAsBoolean());
 		}
+		var ignored = new JsonArray();
+		var items = options == null ? null : options.get("ignoreItems");
+		if (items != null) {
+			if (!items.isJsonArray()) throw new IllegalArgumentException("Invalid Auto Build setting: ignoreItems");
+			for (var element : items.getAsJsonArray()) {
+				if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString())
+					throw new IllegalArgumentException("Invalid Auto Build setting: ignoreItems");
+				ignored.add(element.getAsString());
+			}
+		}
+		parsed.add("ignoreItems", ignored);
+		for (var key : List.of("groupingRadius", "maxWalkBetweenPlacements")) {
+			var value = options == null ? null : options.get(key);
+			if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber())
+				parsed.add(key, value);
+		}
 		return parsed;
 	}
 
@@ -227,6 +283,7 @@ final class AutoBuild {
 		if (missingItem != null) {
 			data.addProperty("missingItem", BuiltInRegistries.ITEM.getKey(missingItem).toString());
 			data.addProperty("missingCount", missingCount);
+			data.addProperty("prepareHotbar", hotbarRequest);
 			data.addProperty("desiredCount", desiredCount);
 			var items = new JsonArray();
 			requiredItems.forEach(items::add);
@@ -235,8 +292,10 @@ final class AutoBuild {
 			data.add("materialNeeds", materialNeeds.deepCopy());
 		}
 		if (settings != null) data.add("settings", settings.deepCopy());
+		if (materials != null) data.add("materials", materials);
 		var recent = new JsonArray();
-		steps.forEach(recent::add);
+		java.util.stream.Stream.concat(queueSteps.stream(), steps.stream())
+			.sorted(java.util.Comparator.comparingLong(step -> step.get("at").getAsLong())).forEach(recent::add);
 		data.add("steps", recent);
 		var contents = new JsonObject();
 		contents.addProperty("total", totalStock);
@@ -256,6 +315,28 @@ final class AutoBuild {
 	}
 
 	private boolean option(String key) { return settings != null && settings.get(key).getAsBoolean(); }
+
+	private List<String> optionStrings(String key) {
+		var result = new ArrayList<String>();
+		if (settings == null || !settings.has(key)) return result;
+		for (var element : settings.getAsJsonArray(key)) result.add(element.getAsString());
+		return result;
+	}
+
+	private void applyIgnoredItems() {
+		for (var id : optionStrings("ignoreItems")) {
+			var location = Identifier.tryParse(id);
+			if (location == null) continue;
+			var item = BuiltInRegistries.ITEM.getValue(location);
+			if (item == null || item == Items.AIR) continue;
+			unavailableItems.add(item);
+		}
+	}
+
+	private void markUnavailable(Item item) {
+		unavailableItems.add(item);
+		runtimeSkipped.add(item);
+	}
 
 	void register() {
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registry) -> dispatcher.register(ClientCommands.literal("autobuild")
@@ -349,6 +430,7 @@ final class AutoBuild {
 
 	private void start(Minecraft client, boolean loadItems, boolean only, boolean gateway) throws Exception {
 		if (client.player == null || client.level == null) throw new IllegalStateException("Join a world first.");
+		input.release(client);
 		stock.clear();
 		fillContainers = gateway && option("fillContainers");
 		var snapshot = BuildPlan.read(client, loadItems || gateway ? stock : null, only);
@@ -391,12 +473,21 @@ final class AutoBuild {
 		buildBounds = bounds(snapshot.keySet());
 		stocking = loadItems;
 		steps.clear();
+		queueSteps.clear();
+		failedPocketEscapes.clear();
+		pocketEscape = null;
+		recordedSkips.clear();
+		loggedSelection = null;
+		materialSkipReasons.clear();
 		verified.clear();
 		unavailableItems.clear();
+		runtimeSkipped.clear();
+		applyIgnoredItems();
 		skippedForMissing.clear();
 		skippedStock = 0;
 		currentTarget = null;
 		total = loadItems ? 0 : (int) plan.values().stream().filter(state -> !skipFluid(state)).count();
+		materials = materialBreakdown();
 		checkedStock = 0;
 		totalStock = loadItems || fillContainers ? stock.size() : 0;
 		delay = 5;
@@ -419,6 +510,45 @@ final class AutoBuild {
 		return result;
 	}
 
+	private JsonObject materialBreakdown() {
+		var totals = new LinkedHashMap<String, Integer>();
+		var layerTotals = new LinkedHashMap<Integer, LinkedHashMap<String, Integer>>();
+		for (var entry : plan.entrySet()) {
+			var state = entry.getValue();
+			if (skipFluid(state)) continue;
+			var id = BuiltInRegistries.ITEM.getKey(BuildPlacement.material(state)).toString();
+			totals.merge(id, 1, Integer::sum);
+			layerTotals.computeIfAbsent(entry.getKey().getY(), key -> new LinkedHashMap<>()).merge(id, 1, Integer::sum);
+		}
+		var result = new JsonObject();
+		result.add("total", materialCounts(totals));
+		var layers = new JsonArray();
+		for (var entry : layerTotals.entrySet()) {
+			var layer = new JsonObject();
+			layer.addProperty("y", entry.getKey());
+			layer.add("materials", materialCounts(entry.getValue()));
+			layers.add(layer);
+		}
+		result.add("layers", layers);
+		return result;
+	}
+
+	private static JsonArray materialCounts(Map<String, Integer> counts) {
+		var sorted = new ArrayList<>(counts.entrySet());
+		sorted.sort((a, b) -> {
+			var diff = b.getValue() - a.getValue();
+			return diff != 0 ? diff : a.getKey().compareTo(b.getKey());
+		});
+		var items = new JsonArray();
+		for (var entry : sorted) {
+			var material = new JsonObject();
+			material.addProperty("itemId", entry.getKey());
+			material.addProperty("count", entry.getValue());
+			items.add(material);
+		}
+		return items;
+	}
+
 	private void message(Minecraft client, String text) {
 		progress(client, text);
 		client.gui.hud.getChat().addClientSystemMessage(Component.literal("Auto build: " + text));
@@ -426,11 +556,59 @@ final class AutoBuild {
 
 	private void progress(Minecraft client, String text) {
 		status = text;
+		logStep("progress", text);
+	}
+
+	private JsonObject logStep(String kind, String text) {
 		var step = new JsonObject();
 		step.addProperty("at", System.currentTimeMillis());
+		step.addProperty("kind", kind);
 		step.addProperty("text", text);
-		steps.add(step);
-		if (steps.size() > 80) steps.removeFirst();
+		var history = kind.equals("queue") ? queueSteps : steps;
+		history.add(step);
+		if (history.size() > (history == queueSteps ? 8 : 180)) history.removeFirst();
+		return step;
+	}
+
+	private JsonObject logBlock(String kind, BlockPos pos, BlockState state, String reason) {
+		var item = BuiltInRegistries.ITEM.getKey(BuildPlacement.material(state)).toString();
+		var step = logStep(kind, item + " at " + pos.toShortString() + ". " + reason);
+		step.addProperty("itemId", item);
+		step.add("position", position(pos));
+		step.addProperty("reason", reason);
+		return step;
+	}
+
+	private void logSkip(BlockPos pos, BlockState state, String reason) {
+		logBlockOnce("skip", pos, state, reason);
+	}
+
+	private void logBlockOnce(String kind, BlockPos pos, BlockState state, String reason) {
+		var key = kind + ":" + reason;
+		if (!key.equals(recordedSkips.put(pos, key))) logBlock(kind, pos, state, reason);
+	}
+
+	private String skipReason(BlockState state) {
+		if (skipFluid(state)) return state.is(Blocks.LAVA) ? "Skip lava is enabled" : "Skip water is enabled";
+		return materialSkipReasons.getOrDefault(BuildPlacement.material(state), "Material is ignored in build settings");
+	}
+
+	private void logLayerQueue() {
+		var step = logStep("queue", "Queued " + layer.size() + " blocks on Y=" + layer.getFirst().getY() + ".");
+		var counts = new LinkedHashMap<String, Integer>();
+		var preview = new JsonArray();
+		for (var pos : layer) {
+			var item = BuiltInRegistries.ITEM.getKey(BuildPlacement.material(plan.get(pos))).toString();
+			counts.merge(item, 1, Integer::sum);
+			if (preview.size() < 24) {
+				var entry = position(pos);
+				entry.addProperty("itemId", item);
+				preview.add(entry);
+			}
+		}
+		step.add("materials", materialCounts(counts));
+		step.add("preview", preview);
+		step.addProperty("remaining", layer.size());
 	}
 
 	private void saveSupports() {
@@ -456,10 +634,10 @@ final class AutoBuild {
 
 	private void finish(Minecraft client, String reason) {
 		release(client);
-		if (client.player == player) client.player.getInventory().setSelectedSlot(originalSlot);
+		if (client.player == player) input.selectHotbar(client, originalSlot);
 		if (stocking && openWait > 0 && client.player == player
 			&& client.player.containerMenu != client.player.inventoryMenu && client.player.containerMenu.getCarried().isEmpty())
-			client.player.closeContainer();
+			input.closeScreen(client);
 		if (!skippedForMissing.isEmpty() || skippedStock > 0)
 			reason += " Missing materials left " + skippedForMissing.size() + " block positions and " + skippedStock + " container slots unfilled.";
 		if (!supports.isEmpty()) reason += " Temporary supports remaining: " + supports;
@@ -474,6 +652,7 @@ final class AutoBuild {
 		requiredItems = Set.of();
 		remainingStock = stock.size();
 		settings = null;
+		materials = null;
 		temporary = null;
 		accessScaffold = false;
 		editingSign = false;
@@ -485,29 +664,48 @@ final class AutoBuild {
 		stock.clear();
 		requested = null;
 		layer.clear();
+		pocketEscape = null;
 		blocked.clear();
 		blockedSupports.clear();
 		retriedBlocked = false;
 		columnTop = null;
+		scaffoldColumn = null;
+		scaffoldStand = null;
+		rejectedScaffoldColumns.clear();
 		dirtFoothold = null;
 		dirtAnchor = null;
-		rowDirection = null;
+		layerPlanner.reset();
 		lastCompleted = null;
-		sweepEnd = null;
 		supports.clear();
 		failures.clear();
+		equipTargetSlot = -1;
+		equipSelectedSlot = -1;
+		equipSourceBefore = equipDestinationBefore = ItemStack.EMPTY;
+		equipSwapSent = false;
+		equipSwapWait = 0;
+		waitingForInventory = false;
 		ticks = 0;
 		message(client, reason);
 	}
 
-	private void release(Minecraft client) {
+	private void resetPlacement() {
 		rowMotion = null;
 		aligned = null;
 		lockedPlacement = null;
 		settleTicks = missedTicks = 0;
 		emptyDispenser = null;
+	}
+
+	private void release(Minecraft client) {
+		resetPlacement();
+		clearanceStand = null;
 		walk.stop(client);
-		if (mining && client.gameMode != null && client.player != null) client.gameMode.stopDestroyBlock();
+		input.automation(client, "autobuild-action", Set.of());
+		mining = false;
+	}
+
+	private void stopMining(Minecraft client) {
+		input.automation(client, "autobuild-action", Set.of());
 		mining = false;
 	}
 
@@ -523,6 +721,20 @@ final class AutoBuild {
 			return desired.setValue(BlockStateProperties.WATERLOGGED, wet);
 		}
 		return desired;
+	}
+
+	private BlockState chestPlacementState(Minecraft client, BlockPos pos, BlockState desired) {
+		var partner = BuildLayerPlanner.chestPartner(pos, desired);
+		if (partner != null && pos.equals(BuildLayerPlanner.chestPartner(partner, plan.get(partner)))
+			&& client.level.getBlockState(partner).canBeReplaced()) {
+			return desired.setValue(ChestBlock.TYPE, ChestType.SINGLE);
+		}
+		return desired;
+	}
+
+	private boolean awaitingChestPartner(Minecraft client, BlockPos pos, BlockState actual, BlockState desired) {
+		var firstHalf = chestPlacementState(client, pos, desired);
+		return firstHalf != desired && BuildPlacement.matches(actual, firstHalf);
 	}
 
 	private void tick(Minecraft client) {
@@ -546,10 +758,24 @@ final class AutoBuild {
 			screen.onClose();
 			editingSign = false;
 		}
+
+		// Handle inventory equip swap before checking if inventory is open
+		if (waitingForInventory) {
+			processEquipSwap(client);
+			if (waitingForInventory) return;
+		}
+
 		if (client.gui.screen() != null || p.containerMenu != p.inventoryMenu || client.isPaused()) {
 			release(client);
 			return;
 		}
+		if (!layer.isEmpty()) layerPlanner.samplePosition(p.position());
+		if (pocketEscape != null) {
+			tickPocketEscape(client);
+			return;
+		}
+		if (walk.continueClimb(client)) return;
+		if (!layer.isEmpty() && temporary == null && beginPocketEscape(client, layer.peek())) return;
 		if (delay > 0) {
 			delay--;
 			return;
@@ -557,8 +783,8 @@ final class AutoBuild {
 		// Keep the approach direction through takeoff. Stopping to aim mid-jump
 		// drops the player back into the gap they were climbing out of.
 		if (!p.onGround() && walk.moving && !p.isInWater() && !p.getAbilities().flying
-			&& !BuildWalk.climbable(client, p.blockPosition()) && !BuildWalk.climbable(client, p.blockPosition().below())) {
-			client.options.keyJump.setDown(false);
+			&& !BuildWalk.climbableFrom(client, p.blockPosition())) {
+			walk.clearJump(client);
 			walk.brakeDescent(client);
 			return;
 		}
@@ -567,7 +793,7 @@ final class AutoBuild {
 			|| !blockedSupports.contains(pos) && (!BuildWalk.scaffold(client, pos) || removableBase(client, pos)));
 		if (layer.isEmpty() && !cleanupAvailable) {
 			lastCompleted = null;
-			rowDirection = null;
+			layerPlanner.reset();
 			// Recheck earlier layers after neighbor updates and server corrections.
 			BlockPos pending = null;
 			BlockPos firstBlocked = null;
@@ -579,17 +805,28 @@ final class AutoBuild {
 				var state = entry.getValue();
 				if (skipFluid(state)) {
 					skipped++;
+					logSkip(pos, state, skipReason(state));
 					continue;
 				}
 				var actualState = world.getBlockState(pos);
+				if (awaitingChestPartner(client, pos, actualState, state)) {
+					verified.remove(pos);
+					continue;
+				}
 				if (BuildPlacement.matches(actualState, placementState(state, actualState))) {
 					verified.add(pos);
 					skippedForMissing.remove(pos);
 					continue;
 				}
 				verified.remove(pos);
+				if (BuildPlacement.awaitingStairShape(actualState, placementState(state, actualState))) {
+					logBlockOnce("defer", pos, state, "Waiting for adjacent stairs to determine the final shape");
+					if (pending == null) pending = pos;
+					continue;
+				}
 				if (skippedForMissing.contains(pos) || unavailableItems.contains(BuildPlacement.material(state))) {
 					skippedForMissing.add(pos);
+					logSkip(pos, state, skipReason(state));
 					continue;
 				}
 				if (blocked.contains(pos)) {
@@ -600,6 +837,7 @@ final class AutoBuild {
 				// These are produced by the mechanism, sometimes by a later layer.
 				if (BuildPlacement.generated(state) || state.is(Blocks.BUBBLE_COLUMN) && world.getBlockState(pos).is(Blocks.WATER)
 					|| state.getBlock() != world.getBlockState(pos).getBlock() && BuildPlacement.placeable(world.getBlockState(pos), state)) {
+					logBlockOnce("defer", pos, state, "Waiting for the mechanism or another schematic block to produce this state");
 					if (pending == null) pending = pos;
 					continue;
 				}
@@ -619,7 +857,11 @@ final class AutoBuild {
 					return;
 				}
 				if (pending != null) {
-					finish(client, "Waiting for " + plan.get(pending) + " at " + pending.toShortString() + ". Check the mechanism and restart.");
+					var expected = plan.get(pending);
+					var found = world.getBlockState(pending);
+					if (BuildPlacement.awaitingStairShape(found, placementState(expected, found)))
+						finish(client, "Stair shape did not match at " + pending.toShortString() + ". Check the adjoining stairs.");
+					else finish(client, "Waiting for " + expected + " at " + pending.toShortString() + ". Check the mechanism and restart.");
 					return;
 				}
 				if (fillContainers && !stock.isEmpty()) {
@@ -631,13 +873,8 @@ final class AutoBuild {
 				finish(client, "Verified " + verified.size() + " block positions. Skipped " + skipped + " fluid positions.");
 				return;
 			}
-			BuildRows.order(layer, plan, p.blockPosition(), pos -> {
-				for (var side : Direction.values()) {
-					if (!world.getBlockState(pos.relative(side)).canBeReplaced()) return true;
-				}
-				return false;
-			});
 			message(client, "Building Y=" + layer.peek().getY());
+			logLayerQueue();
 		}
 		boolean cleanup = layer.isEmpty();
 		if (cleanup && !mining && ticks == 0) {
@@ -666,21 +903,18 @@ final class AutoBuild {
 			supports.remove(best);
 			supports.push(best);
 		}
-		if (!cleanup && ticks == 0 && temporary == null && dirtFoothold == null && dirtAnchor == null && layer.size() > 1) {
-			if (lastCompleted != null) {
-				var item = BuildPlacement.material(plan.get(lastCompleted));
-				if (p.getMainHandItem().is(item)) preferReadyNeighbor(client, lastCompleted, item, null);
-			}
-			orientRun(client);
+		if (!cleanup && ticks == 0 && temporary == null && dirtFoothold == null && dirtAnchor == null) {
+			selectLayerTarget(client);
 		}
 		var target = cleanup ? supports.peek() : layer.peek();
 		currentTarget = target;
 		if (!cleanup && (skipFluid(plan.get(target)) || unavailableItems.contains(BuildPlacement.material(plan.get(target))))) {
+			logSkip(target, plan.get(target), skipReason(plan.get(target)));
 			if (!skipFluid(plan.get(target)) && !BuildPlacement.matches(world.getBlockState(target), plan.get(target)))
 				skippedForMissing.add(target);
 			release(client);
 			layer.remove();
-			temporary = columnTop = sweepEnd = null;
+			temporary = columnTop = null;
 			dirtFoothold = null;
 			dirtAnchor = null;
 			accessScaffold = false;
@@ -692,14 +926,16 @@ final class AutoBuild {
 		var desired = temporary == null ? plan.get(target) : (accessScaffold ? Blocks.SCAFFOLDING : Blocks.DIRT).defaultBlockState();
 		var actual = world.getBlockState(pos);
 		if (!cleanup) desired = placementState(desired, actual);
-		if (cleanup ? actual.isAir() : BuildPlacement.matches(actual, desired)
+		if (cleanup ? actual.isAir() : BuildPlacement.matches(actual, desired) || awaitingChestPartner(client, pos, actual, desired)
+			|| BuildPlacement.awaitingStairShape(actual, desired)
 			|| actual.getBlock() != desired.getBlock() && BuildPlacement.placeable(actual, desired)
 			|| desired.is(Blocks.BUBBLE_COLUMN) && actual.is(Blocks.WATER)) {
-			boolean keepSneaking = !cleanup && temporary == null && !mining && client.options.keyShift.isDown();
-			var previousMotion = rowMotion;
-			release(client);
+			boolean building = !cleanup && temporary == null;
+			var previousMotion = building && !mining ? rowMotion : null;
+			boolean continued = false;
 			if (cleanup) {
 				supports.remove();
+				logStep("support", "Temporary support cleared at " + pos.toShortString() + ".");
 				// Give the server time to collapse the rest of a mined column.
 				if (BuildWalk.scaffold(client, pos.above())) delay = 12;
 				failures.remove(pos);
@@ -708,8 +944,12 @@ final class AutoBuild {
 			else if (temporary != null) {
 				if (!supports.contains(pos)) {
 					supports.push(pos);
+					logBlock("support", pos, desired, accessScaffold ? "Scaffold for access. Added to the cleanup queue"
+						: dirtFoothold != null ? "Foothold to reach " + target.toShortString() + ". Added to the cleanup queue"
+						: "Anchor for " + target.toShortString() + ". Added to the cleanup queue");
 					saveSupports();
 				}
+				if (accessScaffold) scaffoldColumn = pos;
 				if (accessScaffold && columnTop != null && pos.getY() < columnTop.getY()
 					&& !plan.containsKey(pos.above()) && world.getBlockState(pos.above()).isAir()) {
 					temporary = pos.above();
@@ -723,37 +963,42 @@ final class AutoBuild {
 				layer.remove();
 				if (BuildPlacement.matches(actual, desired)) {
 					verified.add(pos);
-					progress(client, "Verified " + BuiltInRegistries.BLOCK.getKey(desired.getBlock()) + " at " + pos.toShortString() + ".");
+					status = "Verified " + BuiltInRegistries.BLOCK.getKey(desired.getBlock()) + " at " + pos.toShortString() + ".";
+					logBlock("placement", pos, desired, "Placement verified").addProperty("text", status);
+				} else if (awaitingChestPartner(client, pos, actual, desired)) {
+					logBlock("placement", pos, desired, "First half placed. Waiting for the matching chest");
 				}
 				dirtFoothold = null;
 				dirtAnchor = null;
 				failures.remove(pos);
-				rowDirection = lastCompleted != null && pos.distSqr(lastCompleted) == 1
-					&& plan.get(lastCompleted).is(desired.getBlock()) ? Direction.getNearest(pos.subtract(lastCompleted), null) : null;
 				lastCompleted = pos;
-				if (pos.equals(sweepEnd)) sweepEnd = null;
-				preferReadyNeighbor(client, pos, BuildPlacement.material(desired), null);
+				layerPlanner.completed(pos, BuildPlacement.material(desired));
 			}
-			if ((keepSneaking || previousMotion != null) && !layer.isEmpty() && pos.distSqr(layer.peek()) <= 2
-				&& desired.getBlock() == plan.get(layer.peek()).getBlock()) {
-				var nextPlacement = BuildPlacement.find(client, layer.peek(), plan.get(layer.peek()), p.position(), false);
-				keepSneaking = keepSneaking && nextPlacement != null && nextPlacement.sneak();
-				client.options.keyShift.setDown(keepSneaking);
-				if (previousMotion != null && pos.relative(previousMotion).equals(layer.peek())) {
-					walk.followRow(client, layer.peek(), previousMotion, Vec3.atCenterOf(pos).relative(previousMotion, .499), keepSneaking);
+			if (previousMotion != null && !layer.isEmpty()) {
+				selectLayerTarget(client);
+				var next = layer.peek();
+				if (previousMotion == layerPlanner.direction() && pos.relative(previousMotion).equals(next)
+					&& desired.is(plan.get(next).getBlock())) {
+					var aim = Vec3.atCenterOf(pos).relative(previousMotion, .499);
+					continued = walk.followRow(client, next, previousMotion, aim, p.isShiftKeyDown());
 				}
 			}
+			if (continued) resetPlacement();
+			else release(client);
 			ticks = 0;
 			return;
 		}
+		if (!cleanup && temporary == null) desired = chestPlacementState(client, pos, desired);
 		int attempt = failures.getOrDefault(target, 0);
 		if (++ticks > 180 || attempt >= 10) {
+			if (!cleanup && temporary == null && beginPocketEscape(client, target)) return;
 			if (attempt >= 10) {
 				if (!cleanup) {
 					blocked.add(target);
+					logBlock("skip", target, plan.get(target), "Retry limit reached. Will recheck after support cleanup");
 					layer.removeFirst();
 					release(client);
-					temporary = columnTop = dirtFoothold = dirtAnchor = sweepEnd = null;
+					temporary = columnTop = dirtFoothold = dirtAnchor = null;
 					accessScaffold = false;
 					ticks = 0;
 					message(client, "Deferred " + target.toShortString() + " after repeated attempts. Continuing the build.");
@@ -770,7 +1015,7 @@ final class AutoBuild {
 		}
 		if (!cleanup && temporary == null && dirtFoothold != null) {
 			var stand = dirtFoothold.above();
-			if (!world.getBlockState(dirtFoothold).is(Blocks.DIRT)) {
+			if (!world.getBlockState(dirtFoothold).isCollisionShapeFullBlock(world, dirtFoothold)) {
 				defer(client, target);
 				return;
 			}
@@ -818,20 +1063,22 @@ final class AutoBuild {
 			var sight = BuildPlacement.miningHit(client, pos, p.getEyePosition());
 			if (sight != null) {
 				walk.stop(client);
-				if (!walk.aim(client, sight.getLocation())) return;
+				if (mining) {
+					input.automation(client, "autobuild-action", Set.of("key.attack"));
+					if (!world.getBlockState(pos).isAir()) return;
+					stopMining(client);
+				} else if (!walk.aim(client, sight.getLocation())) return;
 				var selected = currentHit(client);
 				if (selected == null || !selected.getBlockPos().equals(pos)) {
 					if (++missedTicks >= 4 && !walk.approach(client, pos, attempt)) defer(client, target);
 					return;
 				}
 				missedTicks = 0;
-				mining = mining ? client.gameMode.continueDestroyBlock(pos, selected.getDirection())
-					: client.gameMode.startDestroyBlock(pos, selected.getDirection());
-				if (mining) {
-					p.swing(InteractionHand.MAIN_HAND, p.getMainHandItem().getAttackAnimation(), false);
-					return;
-				}
+				input.automation(client, "autobuild-action", Set.of("key.attack"));
+				mining = true;
+				return;
 			}
+			stopMining(client);
 			if (!walk.approach(client, pos, attempt)) defer(client, target);
 			return;
 		}
@@ -850,37 +1097,48 @@ final class AutoBuild {
 			return;
 		}
 		boolean onScaffold = BuildWalk.scaffold(client, p.blockPosition()) || BuildWalk.scaffold(client, p.blockPosition().below());
-		if (!adjust && item instanceof net.minecraft.world.item.BlockItem && !desired.getCollisionShape(world, pos).isEmpty()
-			&& p.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(pos))) {
-			lockedPlacement = null;
-			aligned = null;
-			settleTicks = missedTicks = 0;
-			// Keep this target queued while moving to the nearest usable face.
-			if (!approachPlacement(client, pos, attempt, desired)) {
-				var foothold = temporary == null && !onScaffold && p.onGround() ? bridgeStep(client, pos, true) : null;
-				if (foothold == null) defer(client, target);
-				else {
-					temporary = foothold;
-					dirtFoothold = foothold;
-					accessScaffold = false;
-					release(client);
-				}
+		if (!adjust && item instanceof net.minecraft.world.item.BlockItem
+			&& BuildPlacement.overlapsPlayer(client, pos, desired, p.position())) {
+			resetPlacement();
+			if (stepClearForPlacement(client, pos, desired, onScaffold, attempt)
+				|| approachPlacement(client, pos, attempt, desired)) return;
+			if (temporary == null && beginPocketEscape(client, target)) return;
+			var foothold = temporary == null && !onScaffold && p.onGround() ? bridgeStep(client, pos, true) : null;
+			if (foothold == null) defer(client, target, "standing in the placement with no usable route to step clear");
+			else {
+				temporary = foothold;
+				dirtFoothold = foothold;
+				accessScaffold = false;
+				release(client);
 			}
 			return;
 		}
+		clearanceStand = null;
+		if (!adjust && temporary == null && approachScaffoldLanding(client, pos, desired, attempt)) return;
+		double maxWalk = buildDistance("maxWalkBetweenPlacements", 12, 0, 64);
+		if (!adjust && temporary == null && p.onGround() && !walk.climbing(client)
+			&& layerPlanner.reachedWalkLimit(maxWalk)
+			&& BuildPlacement.find(client, pos, desired, p.position(), onScaffold) == null) {
+			layerPlanner.failed(target);
+			release(client);
+			ticks = 0;
+			logBlock("defer", target, plan.get(target), "Reached the walking limit without placing. Trying closer work");
+			return;
+		}
 		if (!adjust && temporary == null && !onScaffold && lastCompleted != null && attempt == 0
-			&& lastCompleted.distSqr(pos) == 1 && desired.isCollisionShapeFullBlock(world, pos)
+			&& layerPlanner.direction() != null && lastCompleted.relative(layerPlanner.direction()).equals(pos)
+			&& (desired.isCollisionShapeFullBlock(world, pos) || desired.is(Blocks.REDSTONE_WIRE))
 			&& p.getMainHandItem().is(item) && BuildPlacement.material(plan.get(lastCompleted)) == item
 			&& continueRow(client, pos, desired)) return;
 		var placement = lockedPlacement;
+		if (!adjust && placement == null) placement = BuildPlacement.find(client, pos, desired, p.position(), onScaffold);
 		if (!adjust && placement == null && temporary == null && walk.canLookForSurface() && pos.getY() >= p.blockPosition().getY() + 2
 			&& pos.distSqr(p.blockPosition()) < 36 && desired.isCollisionShapeFullBlock(world, pos)
-			&& BuildRows.isSurface(plan, pos, item) && walk.approachSurface(client, pos, attempt, desired)) return;
+			&& BuildLayerPlanner.isSurface(plan, pos, item) && walk.approachSurface(client, pos, attempt, desired)) return;
 		if (!adjust && placement == null && (walk.climbing(client) || walk.settling(client))) {
 			if (!approachPlacement(client, pos, attempt, desired)) defer(client, target);
 			return;
 		}
-		if (!adjust && placement == null) placement = BuildPlacement.find(client, pos, desired, p.position(), onScaffold);
 		if (dirtAnchor != null && temporary == null && placement != null
 			&& !placement.hit().getBlockPos().equals(dirtAnchor)) {
 			defer(client, target);
@@ -898,8 +1156,48 @@ final class AutoBuild {
 				|| desired.is(Blocks.REDSTONE_WALL_TORCH) || desired.getBlock() instanceof net.minecraft.world.level.block.WallSignBlock
 				|| desired.is(Blocks.LADDER);
 			if (wall && !desired.canSurvive(world, pos)) {
-				defer(client, target);
+				defer(client, target, "required attachment is missing");
 				return;
+			}
+			// When on scaffold and need to place a block (especially adjacent to trapdoors),
+			// try to find a nearby solid block to stand on or place temporary dirt
+			if (temporary == null && onScaffold && p.onGround() && p.blockPosition().getY() >= pos.getY()
+				&& pos.distSqr(p.blockPosition()) <= 36) {
+				// Look for nearby solid blocks we can stand on
+				BlockPos bestStand = null;
+				double bestDistance = Double.POSITIVE_INFINITY;
+				for (var direction : Direction.Plane.HORIZONTAL) {
+					var stand = p.blockPosition().relative(direction);
+					var support = stand.below();
+					if (world.getBlockState(support).isCollisionShapeFullBlock(world, support)
+						&& world.getBlockState(stand).isAir()
+						&& stand.distSqr(pos) <= 9) { // Within 3 blocks
+						double distance = stand.distSqr(pos);
+						if (distance < bestDistance) {
+							bestDistance = distance;
+							bestStand = stand;
+						}
+					}
+				}
+				// If we found a solid block nearby, try to move to it
+				if (bestStand != null && bestStand.distSqr(p.blockPosition()) <= 4) {
+					if (walk.stepOntoFoothold(client, bestStand)) {
+						dirtFoothold = bestStand.below();
+						return;
+					}
+				}
+				// If no solid block found, try to place temporary dirt
+				if (dirtAnchor == null) {
+					var base = pos.below();
+					if (p.getEyePosition().distanceTo(Vec3.atCenterOf(pos)) <= p.blockInteractionRange()
+						&& BuildPlacement.find(client, base, Blocks.DIRT.defaultBlockState(), p.position(), onScaffold) != null) {
+						temporary = base;
+						dirtAnchor = base;
+						accessScaffold = false;
+						release(client);
+						return;
+					}
+				}
 			}
 			if (temporary == null && !onScaffold && p.onGround() && p.blockPosition().getY() >= pos.getY()
 				&& pos.distSqr(p.blockPosition()) <= 36) {
@@ -914,9 +1212,14 @@ final class AutoBuild {
 				}
 			}
 			if (anchored && approachPlacement(client, pos, attempt, desired)) return;
+			if (temporary == null && beginPocketEscape(client, target)) return;
 			// Walk to the work area before selecting a column.
 			if (p.position().distanceToSqr(Vec3.atBottomCenterOf(pos)) > 36 && walk.approach(client, pos, attempt)) return;
-			if (temporary == null && pos.getY() > p.blockPosition().getY() + 1) {
+			boolean fellFromMaterialGroup = lastCompleted != null && lastCompleted.getY() == pos.getY()
+				&& p.blockPosition().getY() + 2 < pos.getY()
+				&& BuildPlacement.material(plan.get(lastCompleted)) == item;
+			if (temporary == null && pos.getY() > p.blockPosition().getY()
+				&& (attempt > 0 || fellFromMaterialGroup && layerPlanner.startAccessRecovery())) {
 				var next = scaffoldStep(client, pos);
 				if (next != null) {
 					temporary = next;
@@ -937,7 +1240,7 @@ final class AutoBuild {
 					return;
 				}
 			}
-			defer(client, target);
+			defer(client, target, anchored ? "no route to a visible placement face" : "no usable placement face", anchored);
 			return;
 		}
 		var candidate = adjust ? null : placement.hit();
@@ -973,33 +1276,26 @@ final class AutoBuild {
 				|| !(item instanceof net.minecraft.world.item.BlockItem) && hit.getLocation().distanceTo(candidate.getLocation()) > .08)) {
 			if (++missedTicks >= 4) {
 				release(client);
-				if (!approachPlacement(client, pos, attempt + 1, adjust ? null : desired)) defer(client, target);
+				if (!approachPlacement(client, pos, attempt + 1, adjust ? null : desired))
+					defer(client, target, "crosshair could not line up with the planned face");
 			}
 			return;
 		}
 		if (!adjust && item instanceof net.minecraft.world.item.BlockItem) {
 			var context = new net.minecraft.world.item.context.BlockPlaceContext(p, InteractionHand.MAIN_HAND, p.getMainHandItem(), hit);
 			if (!BuildPlacement.predictsAt(context, pos, desired)) {
-				defer(client, target);
+				defer(client, target, "the current click would place the wrong block state");
 				return;
 			}
 		}
-		var result = item == Items.WATER_BUCKET || item == Items.LAVA_BUCKET
-			? client.gameMode.useItem(p, InteractionHand.MAIN_HAND)
-			: client.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
 		lockedPlacement = null;
 		aligned = null;
 		settleTicks = missedTicks = 0;
-		if (result.consumesAction()) {
-			editingSign = desired.getBlock() instanceof net.minecraft.world.level.block.SignBlock;
-			p.swing(InteractionHand.MAIN_HAND, p.getMainHandItem().getInteractAnimation(), false);
-			if (temporary != null && world.getBlockState(pos).is(desired.getBlock()) && !supports.contains(pos)) {
-				supports.push(pos);
-				saveSupports();
-			}
-		}
-		if (temporary == null && !adjust || !result.consumesAction()) failures.merge(target, 1, Integer::sum);
-		delay = !adjust && temporary == null && desired.isCollisionShapeFullBlock(world, pos) ? 1 : 5;
+		input.pulse(client, "autobuild-action", "key.use");
+		editingSign = desired.getBlock() instanceof net.minecraft.world.level.block.SignBlock;
+		boolean growingColumn = accessScaffold && candidate != null && candidate.getBlockPos().getY() < pos.getY()
+			&& candidate.getBlockPos().atY(pos.getY()).equals(pos) && BuildWalk.scaffold(client, candidate.getBlockPos());
+		delay = growingColumn || !adjust && temporary == null && desired.isCollisionShapeFullBlock(world, pos) ? 1 : 5;
 	}
 
 	// A turn can invalidate the rendered selection before the next frame.
@@ -1014,72 +1310,20 @@ final class AutoBuild {
 		return hit;
 	}
 
-	private void orientRun(Minecraft client) {
-		if (sweepEnd != null || rowDirection != null && lastCompleted != null
-			&& lastCompleted.relative(rowDirection).equals(layer.peek())) return;
-		var first = layer.peek();
-		var state = plan.get(first);
-		if (!state.isCollisionShapeFullBlock(client.level, first) || failures.containsKey(first)
-			|| lastCompleted != null && lastCompleted.distSqr(first) == 1 && plan.get(lastCompleted).is(state.getBlock())
-				&& !BuildRows.isSurface(plan, first, BuildPlacement.material(state))) return;
-		var player = client.player;
-		var feet = player.blockPosition();
-		if (!player.onGround() || BuildWalk.climbable(client, feet) || BuildWalk.climbable(client, feet.below())) return;
-		var eye = player.getEyePosition();
-		// Choose the longest straight, reachable sweep. Every cell after the
-		// seed will have the preceding block's exposed face toward the player.
-		var best = new ArrayList<BlockPos>();
-		double bestCost = Double.POSITIVE_INFINITY;
-		var pending = new HashSet<>(layer);
-		for (var seed : layer) {
-			if (!plan.get(seed).is(state.getBlock()) || seed.distSqr(first) > 25
-				|| failures.containsKey(seed) || !client.level.getBlockState(seed).canBeReplaced()
-				|| eye.distanceTo(Vec3.atCenterOf(seed)) > player.blockInteractionRange() + .5) continue;
-			for (var direction : Direction.Plane.HORIZONTAL) {
-				var sweep = new ArrayList<BlockPos>();
-				for (var pos = seed; pending.contains(pos) && plan.get(pos).is(state.getBlock()); pos = pos.relative(direction)) {
-					var offset = eye.subtract(Vec3.atCenterOf(pos));
-					if (offset.x * direction.getStepX() + offset.z * direction.getStepZ() < .05
-						|| !client.level.getBlockState(pos).canBeReplaced()
-						|| player.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(pos))) break;
-					if (!sweep.isEmpty()) {
-						var face = Vec3.atCenterOf(sweep.getLast()).relative(direction, .501);
-						if (eye.distanceTo(face) > player.blockInteractionRange() - .05) break;
-						var ray = client.level.clip(new net.minecraft.world.level.ClipContext(eye, face,
-							net.minecraft.world.level.ClipContext.Block.OUTLINE, net.minecraft.world.level.ClipContext.Fluid.NONE, player));
-						if (ray.getType() != HitResult.Type.MISS) break;
-					}
-					sweep.add(pos);
-				}
-				if (sweep.size() < 2 || sweep.size() < best.size() || !sweep.contains(first) && first.distSqr(seed) > 4) continue;
-				double cost = first.distSqr(seed) + (lastCompleted == null ? 0 : lastCompleted.distSqr(sweep.getLast()));
-				if (sweep.size() == best.size() && cost >= bestCost) continue;
-				if (BuildPlacement.find(client, seed, plan.get(seed), player.position(), false) == null) continue;
-				best = sweep;
-				bestCost = cost;
-			}
-		}
-		if (!best.isEmpty()) sweepEnd = best.getLast();
-		for (var pos : best.reversed()) {
-			layer.remove(pos);
-			layer.addFirst(pos);
-		}
-	}
-
 	private boolean continueRow(Minecraft client, BlockPos pos, BlockState desired) {
 		var player = client.player;
 		if (ticks > 32 || !player.onGround() || lockedPlacement != null) return false;
-		var direction = Direction.getApproximateNearest(pos.getX() - lastCompleted.getX(), 0, pos.getZ() - lastCompleted.getZ());
+		var direction = layerPlanner.direction();
 		var eye = player.getEyePosition();
 		// Prefer extending the exposed end towards the player, then try the floor from a parallel lane.
-		for (var face : new Direction[]{direction, Direction.UP}) {
+		for (var face : desired.is(Blocks.REDSTONE_WIRE) ? new Direction[]{Direction.UP} : new Direction[]{direction, Direction.UP}) {
 			var anchor = pos.relative(face.getOpposite());
 			var support = client.level.getBlockState(anchor);
 			if (!support.isCollisionShapeFullBlock(client.level, anchor)) continue;
 			boolean sneak = !BuildPlacement.standingAnchor(support) || support.getMenuProvider(client.level, anchor) != null;
 			var point = Vec3.atCenterOf(anchor).relative(face, .499);
 			if (eye.distanceTo(point) > player.blockInteractionRange() - .1) {
-				if (face == Direction.UP && ticks < 24 && walk.followRow(client, pos, direction, point, sneak)) {
+				if (ticks < 24 && walk.followRow(client, pos, direction, point, sneak)) {
 					rowMotion = direction;
 					walk.aim(client, point);
 					return true;
@@ -1091,8 +1335,9 @@ final class AutoBuild {
 			if (ray.getType() != HitResult.Type.BLOCK || !ray.getBlockPos().equals(anchor) || ray.getDirection() != face) continue;
 			walk.aim(client, point);
 			var offset = eye.subtract(point);
-			boolean fillingTowardPlayer = face == direction && offset.x * direction.getStepX() + offset.z * direction.getStepZ() > 1;
-			if (!fillingTowardPlayer && walk.followRow(client, pos, direction, point, sneak)) rowMotion = direction;
+			double clearance = offset.x * direction.getStepX() + offset.z * direction.getStepZ();
+			if ((face == Direction.UP || clearance < 2.3)
+				&& walk.followRow(client, pos, direction, point, sneak)) rowMotion = direction;
 			else {
 				walk.hold(client, sneak);
 				rowMotion = null;
@@ -1100,9 +1345,10 @@ final class AutoBuild {
 			var hit = currentHit(client);
 			if (player.isShiftKeyDown() != sneak || hit == null || !hit.getBlockPos().equals(anchor) || hit.getDirection() != face) return true;
 			var context = new net.minecraft.world.item.context.BlockPlaceContext(player, InteractionHand.MAIN_HAND, player.getMainHandItem(), hit);
+			if (desired.isCollisionShapeFullBlock(client.level, pos)
+				&& player.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(pos))) return rowMotion != null;
 			if (!BuildPlacement.predictsAt(context, pos, desired)) return false;
-			var result = client.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
-			if (result.consumesAction()) player.swing(InteractionHand.MAIN_HAND, player.getMainHandItem().getInteractAnimation(), false);
+			input.pulse(client, "autobuild-action", "key.use");
 			failures.merge(pos, 1, Integer::sum);
 			delay = 0;
 			return true;
@@ -1185,25 +1431,25 @@ final class AutoBuild {
 					&& slot.getItem().getCount() >= entry.count()
 					&& ItemStack.isSameItemSameComponents(slot.getItem(), expected)).findFirst();
 				if (source.isEmpty()) {
-					p.closeContainer();
+					input.closeScreen(client);
 					openWait = 0;
 					requestMaterials(client, entry.item(), entry.count());
 					return;
 				}
 				int from = source.get().index;
 				int available = source.get().getItem().getCount();
-				client.gameMode.handleContainerInput(menu.containerId, from, 0, ContainerInput.PICKUP, p);
-				if (available == entry.count()) client.gameMode.handleContainerInput(menu.containerId, menuSlot, 0, ContainerInput.PICKUP, p);
+				input.containerInput(client, menu.containerId, from, 0, ContainerInput.PICKUP);
+				if (available == entry.count()) input.containerInput(client, menu.containerId, menuSlot, 0, ContainerInput.PICKUP);
 				else {
 					for (int i = 0; i < entry.count(); i++)
-						client.gameMode.handleContainerInput(menu.containerId, menuSlot, 1, ContainerInput.PICKUP, p);
-					client.gameMode.handleContainerInput(menu.containerId, from, 0, ContainerInput.PICKUP, p);
+						input.containerInput(client, menu.containerId, menuSlot, 1, ContainerInput.PICKUP);
+					input.containerInput(client, menu.containerId, from, 0, ContainerInput.PICKUP);
 				}
 				stockMenu = menu;
 				delay = 6;
 				return;
 			}
-			p.closeContainer();
+			input.closeScreen(client);
 			progress(client, (stockMenu == null ? "Checked" : "Filled") + " container slot " + entry.slot() + " at " + pos.toShortString() + ".");
 			stockMenu = null;
 			stock.removeFirst();
@@ -1225,7 +1471,7 @@ final class AutoBuild {
 		if (!walk.aim(client, center) || p.isShiftKeyDown()) return;
 		var hit = currentHit(client);
 		if (hit == null || !hit.getBlockPos().equals(pos)) return;
-		client.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
+		input.pulse(client, "autobuild-action", "key.use");
 		openWait = 30;
 		delay = 6;
 	}
@@ -1240,6 +1486,215 @@ final class AutoBuild {
 			}
 		}
 		return true;
+	}
+
+	private boolean beginPocketEscape(Minecraft client, BlockPos target) {
+		var player = client.player;
+		var feet = player.blockPosition();
+		var planned = plan.get(feet);
+		if (!player.onGround() || failedPocketEscapes.contains(feet)
+			|| !client.level.getBlockState(feet).isAir()) return false;
+		var exit = walk.pocketExit(client, feet, target);
+		if (exit == null) return false;
+		if (pocketFloorPlacement(client, feet) == null) {
+			logBlockOnce("defer", feet, Blocks.DIRT.defaultBlockState(), "Pit escape has no visible supporting face");
+			return false;
+		}
+		var inventory = player.getInventory();
+		for (var block : List.of(Blocks.DIRT, Blocks.SCAFFOLDING)) {
+			boolean available = false;
+			for (int slot = 0; slot < 36; slot++) {
+				if (inventory.getItem(slot).is(block.asItem())) {
+					available = true;
+					break;
+				}
+			}
+			var state = block.defaultBlockState();
+			if (!available || planned != null && planned.is(block)) continue;
+			release(client);
+			pocketEscape = new PocketEscape(feet, exit, state);
+			escapeTicks = 0;
+			escapeExitMoving = false;
+			setEscapePhase(EscapePhase.AIM);
+			logBlock("support", feet, state, "No ordinary exit from the pit. Jumping onto temporary support to reach " + exit.toShortString());
+			return true;
+		}
+		logBlockOnce("defer", feet, Blocks.DIRT.defaultBlockState(), "No usable dirt or scaffolding in inventory to escape the pit");
+		return false;
+	}
+
+	private BuildPlacement.Placement pocketFloorPlacement(Minecraft client, BlockPos support) {
+		var floor = support.below();
+		var hit = BuildPlacement.miningHit(client, floor, client.player.getEyePosition());
+		if (hit == null || hit.getDirection() != Direction.UP) return null;
+		var state = client.level.getBlockState(floor);
+		return new BuildPlacement.Placement(hit,
+			!state.is(Blocks.PISTON_HEAD) && !BuildPlacement.standingAnchor(state)
+				|| state.getMenuProvider(client.level, floor) != null);
+	}
+
+	private void setEscapePhase(EscapePhase phase) {
+		escapePhase = phase;
+		escapePhaseTicks = 0;
+	}
+
+	private void endPocketEscape(Minecraft client, boolean escaped, String reason) {
+		var escape = pocketEscape;
+		logBlock(escaped ? "support" : "defer", escape.support(), escape.state(), reason);
+		if (!escaped) failedPocketEscapes.add(escape.support());
+		pocketEscape = null;
+		escapePlacement = null;
+		ticks = 0;
+		release(client);
+	}
+
+	private boolean onPocketLedge(Minecraft client, PocketEscape escape) {
+		var player = client.player;
+		var feet = player.blockPosition();
+		// Collision and momentum can land the player on the neighboring ledge
+		// instead of the planned center. Any supported position outside the
+		// original shaft at landing height is a successful escape.
+		return player.onGround() && feet.getY() >= escape.landing().getY()
+			&& !feet.atY(escape.support().getY()).equals(escape.support());
+	}
+
+	private void tickPocketEscape(Minecraft client) {
+		var escape = pocketEscape;
+		var support = escape.support();
+		var player = client.player;
+		var actual = client.level.getBlockState(support);
+		boolean placed = actual.is(escape.state().getBlock());
+		if (placed && escapePhase == EscapePhase.CONFIRM) {
+			if (!supports.contains(support)) {
+				supports.push(support);
+				saveSupports();
+			}
+			walk.hold(client, false);
+			setEscapePhase(EscapePhase.EXIT);
+			logBlock("support", support, escape.state(), "Temporary block placed. Moving to the landing");
+		}
+		if (++escapeTicks > 160) {
+			endPocketEscape(client, escapePhase == EscapePhase.CLEANUP,
+				escapePhase == EscapePhase.CLEANUP ? "Removal timed out. Support stays queued for cleanup" : "Could not reach the pit exit in time");
+			return;
+		}
+		escapePhaseTicks++;
+		switch (escapePhase) {
+			case AIM -> {
+				if (!player.onGround()) return;
+				if (!actual.isAir() || !player.blockPosition().equals(support)) {
+					endPocketEscape(client, false, "The pit changed before the escape jump");
+					return;
+				}
+				if (!equip(client, escape.state().getBlock().asItem())) return;
+				// Validate the real placement after jumping clear. Before takeoff,
+				// only check the supporting face because the player occupies the cell.
+				escapePlacement = pocketFloorPlacement(client, support);
+				if (escapePlacement == null) {
+					endPocketEscape(client, false, "No visible face for placing support beneath the player");
+					return;
+				}
+				walk.hold(client, escapePlacement.sneak());
+				if (player.isShiftKeyDown() != escapePlacement.sneak() || !walk.aim(client, escapePlacement.hit().getLocation())) return;
+				walk.jumpInPlace(client, escapePlacement.sneak());
+				setEscapePhase(EscapePhase.JUMP);
+			}
+			case JUMP -> {
+				if (player.onGround() && escapePhaseTicks > 3) {
+					walk.hold(client, false);
+					setEscapePhase(EscapePhase.AIM);
+					return;
+				}
+				walk.jumpInPlace(client, escapePlacement.sneak());
+				walk.aim(client, escapePlacement.hit().getLocation());
+				if (player.getY() < support.getY() + 1 || BuildPlacement.overlapsPlayer(client, support, escape.state(), player.position())) return;
+				var hit = currentHit(client);
+				if (hit == null || !hit.getBlockPos().equals(escapePlacement.hit().getBlockPos())) return;
+				var context = new net.minecraft.world.item.context.BlockPlaceContext(player, InteractionHand.MAIN_HAND, player.getMainHandItem(), hit);
+				if (!BuildPlacement.predictsAt(context, support, escape.state())) return;
+				input.pulse(client, "autobuild-action", "key.use");
+				walk.hold(client, escapePlacement.sneak());
+				setEscapePhase(EscapePhase.CONFIRM);
+			}
+			case CONFIRM -> {
+				if (escapePhaseTicks >= 20 && player.onGround()) setEscapePhase(EscapePhase.AIM);
+			}
+			case EXIT -> {
+				if (!placed) {
+					endPocketEscape(client, false, "The temporary support disappeared before the exit");
+					return;
+				}
+				if (onPocketLedge(client, escape)) {
+					walk.stop(client);
+					setEscapePhase(EscapePhase.CLEANUP);
+					return;
+				}
+				if (walk.continueClimb(client)) return;
+				if (!player.onGround()) {
+					if (escapeExitMoving) walk.clearJump(client);
+					return;
+				}
+				escapeExitMoving = walk.approachExactStand(client, escape.landing(), 0);
+				if (!escapeExitMoving) endPocketEscape(client, false, "No clear jump from the temporary support to the landing");
+			}
+			case CLEANUP -> {
+				if (actual.isAir()) {
+					supports.remove(support);
+					saveSupports();
+					endPocketEscape(client, true, "Escaped the pit and removed the temporary support");
+					return;
+				}
+				var sight = placed ? BuildPlacement.miningHit(client, support, player.getEyePosition()) : null;
+				if (sight == null || !onPocketLedge(client, escape) || escapePhaseTicks > 35) {
+					endPocketEscape(client, true, "Escaped the pit. Support stays queued for safe cleanup");
+					return;
+				}
+				var hit = walk.aim(client, sight.getLocation()) ? currentHit(client) : null;
+				input.automation(client, "autobuild-action", hit != null && hit.getBlockPos().equals(support)
+					? Set.of("key.attack") : Set.of());
+			}
+		}
+	}
+
+	private boolean approachScaffoldLanding(Minecraft client, BlockPos target, BlockState desired, int attempt) {
+		if (scaffoldColumn == null || !BuildWalk.scaffold(client, scaffoldColumn)) {
+			scaffoldStand = null;
+			return false;
+		}
+		var player = client.player;
+		var top = scaffoldColumn.above();
+		if (scaffoldStand == null) {
+			if (scaffoldColumn.getY() < target.getY() - 1 || player.getY() >= top.getY() - .03
+				|| scaffoldColumn.atY(target.getY()).distSqr(target) > 36) return false;
+			double bestDistance = Double.POSITIVE_INFINITY;
+			for (var side : Direction.Plane.HORIZONTAL) {
+				for (int horizontal = 1; horizontal <= 2; horizontal++) {
+					for (int dy = -1; dy <= 1; dy++) {
+						var stand = top.relative(side, horizontal).offset(0, dy, 0);
+						if (stand.equals(target) || stand.above().equals(target) || !walk.solidStand(client, stand)) continue;
+						double distance = stand.distSqr(target);
+						if (distance >= bestDistance
+							|| BuildPlacement.find(client, target, desired, Vec3.atBottomCenterOf(stand), false) == null) continue;
+						scaffoldStand = stand;
+						bestDistance = distance;
+					}
+				}
+			}
+			if (scaffoldStand == null) scaffoldStand = top;
+			progress(client, "Climbing scaffold toward " + scaffoldStand.toShortString() + ".");
+		}
+		if (player.blockPosition().equals(scaffoldStand) && (player.onGround() || scaffoldStand.equals(top))) {
+			scaffoldStand = null;
+			return false;
+		}
+		if (walk.approachExactStand(client, scaffoldStand, attempt)) return true;
+		if (!scaffoldStand.equals(top) && walk.approachExactStand(client, top, attempt)) {
+			scaffoldStand = top;
+			return true;
+		}
+		rejectedScaffoldColumns.add(scaffoldColumn);
+		scaffoldColumn = scaffoldStand = null;
+		return false;
 	}
 
 	private BlockPos columnTop(Minecraft client, BlockPos column, BlockPos target) {
@@ -1291,21 +1746,31 @@ final class AutoBuild {
 		var scaffold = Blocks.SCAFFOLDING.defaultBlockState();
 		boolean onScaffold = BuildWalk.scaffold(client, floor) || BuildWalk.scaffold(client, floor.below());
 		// Reuse the nearest column even if the next extension requires a different stand.
-		BlockPos column = null;
-		double nearest = Double.POSITIVE_INFINITY;
-		for (var support : supports) {
-			if (!BuildWalk.scaffold(client, support) || BuildWalk.scaffold(client, support.above())) continue;
-			double distance = support.atY(target.getY()).distSqr(target);
-			if (distance <= 36 && distance < nearest) {
-				column = support;
-				nearest = distance;
+		BlockPos column = scaffoldColumn;
+		if (column != null && !BuildWalk.scaffold(client, column)) {
+			scaffoldColumn = column = null;
+		}
+		if (column == null) {
+			double nearest = Double.POSITIVE_INFINITY;
+			for (var support : supports) {
+				if (!BuildWalk.scaffold(client, support) || BuildWalk.scaffold(client, support.above())
+					|| rejectedScaffoldColumns.contains(support)) continue;
+				double distance = support.atY(target.getY()).distSqr(target);
+				if (distance <= 36 && distance < nearest) {
+					column = support;
+					nearest = distance;
+				}
 			}
+			if (column != null) scaffoldColumn = column;
 		}
 		if (column != null) {
 			var extension = column.above();
 			columnTop = columnTop(client, extension, target);
-			if (extension.getY() > columnTop.getY() || plan.containsKey(extension) || !world.getBlockState(extension).isAir()) return null;
-			return extension;
+			if (extension.getY() <= columnTop.getY() && !plan.containsKey(extension) && world.getBlockState(extension).isAir()
+				&& BuildPlacement.find(client, extension, scaffold, client.player.position(), onScaffold) != null) return extension;
+			// Keep trying this column while the requested extension is reachable.
+			if (extension.getY() <= columnTop.getY() && !plan.containsKey(extension) && world.getBlockState(extension).isAir()) return extension;
+			scaffoldColumn = null;
 		}
 		BlockPos best = null;
 		double bestScore = Double.MAX_VALUE;
@@ -1321,7 +1786,9 @@ final class AutoBuild {
 					boolean existing = supports.contains(below) && BuildWalk.scaffold(client, below);
 					if (existing || world.getBlockState(below).isCollisionShapeFullBlock(world, below)) {
 						double score = floor.distSqr(next) * .5 + dx * dx + dz * dz - (existing ? 12 : 0);
-						if (score < bestScore && !next.equals(floor)
+						var top = columnTop(client, next, target);
+						boolean usefulTop = BuildPlacement.find(client, target, plan.get(target), Vec3.atBottomCenterOf(top), true) != null;
+						if (score < bestScore && !next.equals(floor) && usefulTop
 							&& BuildPlacement.find(client, next, scaffold, client.player.position(), onScaffold) != null) {
 							best = next;
 							bestScore = score;
@@ -1332,151 +1799,129 @@ final class AutoBuild {
 				}
 			}
 		}
-		if (best != null) columnTop = columnTop(client, best, target);
+		if (best != null) {
+			columnTop = columnTop(client, best, target);
+			scaffoldColumn = best.below();
+		}
 		return best;
 	}
 
 	private void defer(Minecraft client, BlockPos target) {
+		defer(client, target, "no placement confirmed");
+	}
+
+	private void defer(Minecraft client, BlockPos target, String reason) {
+		defer(client, target, reason, false);
+	}
+
+	private void defer(Minecraft client, BlockPos target, String reason, boolean accessFailure) {
 		dirtFoothold = null;
 		dirtAnchor = null;
-		sweepEnd = null;
 		columnTop = null;
 		release(client);
-		failures.merge(target, 1, Integer::sum);
+		int attempts = failures.merge(target, 1, Integer::sum);
 		if (!layer.isEmpty()) {
-			// Retry an interrupted run from a new angle before leaving the row.
-			boolean retry = lastCompleted != null && failures.get(target) <= 4
-				&& sameRow(lastCompleted, target, BuildPlacement.material(plan.get(lastCompleted)))
-				&& rowNeedsWork(client, target);
-			if (!retry) layer.addLast(layer.removeFirst());
-			if (!retry && lastCompleted != null) {
-				preferReadyNeighbor(client, lastCompleted, BuildPlacement.material(plan.get(lastCompleted)), target);
+			var item = BuildPlacement.material(plan.get(target));
+			boolean retry = layerPlanner.retryAdjacent(target, item, attempts);
+			if (!retry) {
+				layerPlanner.failed(target, accessFailure);
+				layer.addLast(layer.removeFirst());
 			}
+			var step = logBlock("defer", target, plan.get(target),
+				reason + (retry ? ". Retrying from another angle" : ". Moved to the back of the queue"));
+			step.addProperty("attempt", attempts);
 		}
 		temporary = null;
 		accessScaffold = false;
 		ticks = 0;
 	}
 
-	private void preferReadyNeighbor(Minecraft client, BlockPos from, Item item, BlockPos skip) {
-		var next = layer.peek();
-		if (next == null) return;
-		// Finish a hole bounded by completed row blocks before changing items.
-		BlockPos gap = null;
-		double gapDistance = 49;
-		for (var candidate : layer) {
-			double distance = client.player.blockPosition().distSqr(candidate);
-			if (candidate.equals(skip) || distance > gapDistance || failures.getOrDefault(candidate, 0) > 4
-				|| BuildPlacement.material(plan.get(candidate)) != item || !rowNeedsWork(client, candidate)) continue;
-			for (var direction : new Direction[]{Direction.EAST, Direction.SOUTH}) {
-				if (!completedRowBlock(client, candidate.relative(direction), item)
-					|| !completedRowBlock(client, candidate.relative(direction.getOpposite()), item)) continue;
-				gap = candidate;
-				gapDistance = distance;
-				break;
-			}
+	private double buildDistance(String name, double fallback, double min, double max) {
+		if (settings == null || !settings.has(name)) return fallback;
+		double value = settings.get(name).getAsDouble();
+		return Double.isFinite(value) ? Math.clamp(value, min, max) : fallback;
+	}
+
+	private void selectLayerTarget(Minecraft client) {
+		Set<Item> available = new HashSet<>();
+		var inventory = client.player.getInventory();
+		for (int slot = 0; slot < 36; slot++) {
+			var stack = inventory.getItem(slot);
+			if (!stack.isEmpty()) available.add(stack.getItem());
 		}
-		if (gap != null) {
-			layer.remove(gap);
-			layer.addFirst(gap);
-			return;
+		var selected = layerPlanner.select(layer, plan, pos -> inspectCandidate(client, pos, available),
+			buildDistance("groupingRadius", 10, 1, 32));
+		var selection = layerPlanner.selection();
+		if (selection != loggedSelection) {
+			loggedSelection = selection;
+			var step = logBlock("select", selected, selection.candidate().state(), selection.reason());
+			step.addProperty("access", selection.candidate().access().name().toLowerCase(java.util.Locale.ROOT));
+			step.addProperty("inInventory", selection.candidate().inInventory());
+			step.addProperty("remaining", layer.size());
 		}
-		if (next != null && rowDirection != null && skip == null && sweepEnd == null) {
-			var straight = from.relative(rowDirection);
-			if (layer.contains(straight) && BuildPlacement.material(plan.get(straight)) == item
-				&& failures.getOrDefault(straight, 0) <= 4 && rowNeedsWork(client, straight)) {
-				layer.remove(straight);
-				layer.addFirst(straight);
-				return;
-			}
-		}
-		if (next == null || !next.equals(skip) && from.distSqr(next) == 1 && BuildPlacement.material(plan.get(next)) == item) return;
-		int longest = 0;
-		Direction continuation = null;
-		for (var direction : Direction.Plane.HORIZONTAL) {
-			int length = 0;
-			for (var pos = from.relative(direction); layer.contains(pos) && !pos.equals(skip)
-				&& BuildPlacement.material(plan.get(pos)) == item
-				&& failures.getOrDefault(pos, 0) <= 4 && rowNeedsWork(client, pos); pos = pos.relative(direction)) {
-				length++;
-			}
-			if (length > longest) {
-				longest = length;
-				continuation = direction;
-			}
-		}
-		if (continuation != null) {
-			var neighbor = from.relative(continuation);
-			layer.remove(neighbor);
-			layer.addFirst(neighbor);
-			return;
-		}
+		layer.remove(selected);
+		layer.addFirst(selected);
+	}
+
+	private boolean stepClearForPlacement(Minecraft client, BlockPos pos, BlockState desired, boolean onScaffold, int attempt) {
 		var player = client.player;
-		var feet = player.blockPosition();
-		boolean onScaffold = BuildWalk.scaffold(client, feet) || BuildWalk.scaffold(client, feet.below());
-		if (BuildPlacement.material(plan.get(next)) == item && next.distSqr(feet) <= 100 && !next.equals(skip)) return;
-		BlockPos best = null;
-		double bestCost = Math.min(10, Math.sqrt(feet.distSqr(next)) + 6);
-		for (var candidate : layer) {
-			if (candidate.equals(skip) || candidate.distSqr(feet) > 100 || failures.getOrDefault(candidate, 0) != 0
-				|| !rowNeedsWork(client, candidate)) continue;
-			var desired = plan.get(candidate);
-			if (BuildPlacement.material(desired) != item) continue;
-			double cost = Math.sqrt(feet.distSqr(candidate));
-			if (cost > bestCost) continue;
-			if (BuildPlacement.find(client, candidate, desired, player.position(), onScaffold) == null) {
-				boolean anchored = false;
+		if (!player.onGround() || onScaffold) return false;
+		if (clearanceStand != null && walk.approachExactStand(client, clearanceStand, attempt)) return true;
+		clearanceStand = null;
+		var origin = player.blockPosition();
+		var forward = layerPlanner.direction();
+		double distance = Double.POSITIVE_INFINITY;
+		for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) {
+			var stand = origin.offset(x, 0, z);
+			var feet = Vec3.atBottomCenterOf(stand);
+			if (!walk.solidStand(client, stand) || BuildPlacement.overlapsPlayer(client, pos, desired, feet)
+				|| BuildPlacement.find(client, pos, desired, feet, false) == null) continue;
+			double stepDistance = feet.distanceTo(player.position());
+			if (forward != null && x == forward.getStepX() && z == forward.getStepZ()) stepDistance -= .25;
+			if (stepDistance < distance) {
+				distance = stepDistance;
+				clearanceStand = stand;
+			}
+		}
+		return clearanceStand != null && walk.approachExactStand(client, clearanceStand, attempt);
+	}
+
+	private BuildLayerPlanner.Candidate inspectCandidate(Minecraft client, BlockPos pos, Set<Item> available) {
+		var p = client.player;
+		var feet = p.blockPosition();
+		var actual = client.level.getBlockState(pos);
+		var desired = placementState(plan.get(pos), actual);
+		var placement = chestPlacementState(client, pos, desired);
+		double distance = Vec3.atBottomCenterOf(pos).distanceTo(p.position());
+		var access = BuildLayerPlanner.Access.SUPPORT;
+		boolean inInventory = available.contains(BuildPlacement.material(desired));
+		if (BuildPlacement.matches(actual, desired) || awaitingChestPartner(client, pos, actual, desired)
+			|| BuildPlacement.awaitingStairShape(actual, desired)
+			|| actual.is(desired.getBlock()) && BuildPlacement.placeable(actual, desired)) {
+			access = BuildLayerPlanner.Access.DIRECT;
+			inInventory = true;
+		} else if (actual.canBeReplaced() && desired.canSurvive(client.level, pos)) {
+			boolean occupied = BuildPlacement.overlapsPlayer(client, pos, desired, p.position());
+			if (distance <= p.blockInteractionRange() + p.getEyeHeight()
+				&& !occupied
+				&& BuildPlacement.find(client, pos, placement, p.position(), BuildWalk.climbableFrom(client, feet)) != null) {
+				access = BuildLayerPlanner.Access.DIRECT;
+			} else {
 				for (var side : Direction.values()) {
-					if (!client.level.getBlockState(candidate.relative(side)).canBeReplaced()) {
-						anchored = true;
+					if (!client.level.getBlockState(pos.relative(side)).canBeReplaced()) {
+						access = occupied ? BuildLayerPlanner.Access.STEP_CLEAR : BuildLayerPlanner.Access.WALK;
 						break;
 					}
 				}
-				if (!anchored) continue;
-				cost += 1.5;
 			}
-			if (cost > bestCost) continue;
-			best = candidate;
-			bestCost = cost;
 		}
-		if (best != null) {
-			layer.remove(best);
-			layer.addFirst(best);
-		}
-	}
-
-	private boolean rowNeedsWork(Minecraft client, BlockPos pos) {
-		var desired = plan.get(pos);
-		var actual = client.level.getBlockState(pos);
-		return !BuildPlacement.matches(actual, desired) && (actual.canBeReplaced()
-			|| actual.is(desired.getBlock()) && desired.hasProperty(BlockStateProperties.OPEN)
-				&& BuildPlacement.placeable(actual, desired));
-	}
-
-	private boolean completedRowBlock(Minecraft client, BlockPos pos, Item item) {
-		var desired = plan.get(pos);
-		return desired != null && BuildPlacement.material(desired) == item
-			&& BuildPlacement.matches(client.level.getBlockState(pos), desired);
-	}
-
-	private boolean sameRow(BlockPos from, BlockPos target, Item item) {
-		if (from.getY() != target.getY() || from.distSqr(target) > 49 || from.equals(target)
-			|| from.getX() != target.getX() && from.getZ() != target.getZ()) return false;
-		var direction = Direction.getNearest(target.subtract(from), null);
-		for (var pos = from.relative(direction); ; pos = pos.relative(direction)) {
-			var state = plan.get(pos);
-			if (state == null || BuildPlacement.material(state) != item) return false;
-			if (pos.equals(target)) return true;
-		}
+		return new BuildLayerPlanner.Candidate(pos, desired, access, distance, inInventory);
 	}
 
 	private boolean approachPlacement(Minecraft client, BlockPos pos, int attempt,
 	                                  net.minecraft.world.level.block.state.BlockState desired) {
 		Direction run = null;
-		if (desired != null && temporary == null && lastCompleted != null && lastCompleted.distSqr(pos) == 1
-			&& BuildPlacement.material(plan.get(lastCompleted)) == BuildPlacement.material(desired)) {
-			run = Direction.getApproximateNearest(pos.getX() - lastCompleted.getX(), 0, pos.getZ() - lastCompleted.getZ());
-		}
+		if (desired != null && temporary == null && pos.equals(layer.peek())) run = layerPlanner.direction();
 		return walk.approach(client, pos, attempt, desired, run);
 	}
 
@@ -1490,8 +1935,8 @@ final class AutoBuild {
 		release(client);
 		for (int slot = 0; slot < 36; slot++) {
 			if (!inventory.getItem(slot).is(item)) continue;
-			if (slot < 9) inventory.setSelectedSlot(slot);
-			else client.gameMode.handleContainerInput(p.inventoryMenu.containerId, slot, inventory.getSelectedSlot(), ContainerInput.SWAP, p);
+			if (slot < 9) input.selectHotbar(client, slot);
+			else equipSlot(client, slot);
 			requested = null;
 			delay = 3;
 			return false;
@@ -1520,8 +1965,8 @@ final class AutoBuild {
 			if (tier > bestTier) { bestTier = tier; bestSlot = slot; }
 		}
 		if (bestSlot < 0) return true;
-		if (bestSlot < 9) inventory.setSelectedSlot(bestSlot);
-		else client.gameMode.handleContainerInput(p.inventoryMenu.containerId, bestSlot, inventory.getSelectedSlot(), ContainerInput.SWAP, p);
+		if (bestSlot < 9) input.selectHotbar(client, bestSlot);
+		else equipSlot(client, bestSlot);
 		delay = 3;
 		return false;
 	}
@@ -1546,6 +1991,72 @@ final class AutoBuild {
 		return 1;
 	}
 
+	// Move a backpack stack into the selected hotbar slot with a real inventory
+	// SWAP. The displaced stack stays in the backpack source slot.
+	private void equipSlot(Minecraft client, int slot) {
+		var p = client.player;
+		var inventory = p.getInventory();
+		if (slot < 9 || slot >= 36) return;
+		if (remote) {
+			release(client);
+			missingItem = inventory.getItem(slot).getItem();
+			missingCount = desiredCount = 1;
+			hotbarRequest = true;
+			materialNeeds = new JsonArray();
+			materialsRequest++;
+			progress(client, "Preparing hotbar for " + BuiltInRegistries.ITEM.getKey(missingItem) + ".");
+			return;
+		}
+		equipTargetSlot = slot;
+		equipSelectedSlot = inventory.getSelectedSlot();
+		equipSourceBefore = inventory.getItem(slot).copy();
+		equipDestinationBefore = inventory.getItem(equipSelectedSlot).copy();
+		equipSwapSent = false;
+		equipSwapWait = 0;
+		waitingForInventory = true;
+
+		// Open the inventory the same way the inventory keybind does.
+		input.openInventory(client);
+		delay = 5;
+	}
+
+	private void processEquipSwap(Minecraft client) {
+		if (!waitingForInventory || equipTargetSlot < 0) return;
+
+		var p = client.player;
+		if (!(client.gui.screen() instanceof InventoryScreen screen) || p.containerMenu != p.inventoryMenu
+			|| client.gameMode == null || !p.containerMenu.getCarried().isEmpty()) {
+			if (++equipSwapWait > 40) finish(client, "Inventory closed before the hotbar move could be confirmed.");
+			return;
+		}
+		var source = p.getInventory().getItem(equipTargetSlot);
+		var destination = p.getInventory().getItem(equipSelectedSlot);
+		if (!equipSwapSent) {
+			if (!sameStack(source, equipSourceBefore) || !sameStack(destination, equipDestinationBefore)) {
+				finish(client, "Inventory changed before the hotbar move; no item was moved.");
+				return;
+			}
+			input.containerInput(client, p.inventoryMenu.containerId, equipTargetSlot, equipSelectedSlot, ContainerInput.SWAP);
+			equipSwapSent = true;
+			equipSwapWait = 0;
+			return;
+		}
+		if (sameStack(destination, equipSourceBefore) && sameStack(source, equipDestinationBefore)) {
+			input.closeScreen(client);
+			equipTargetSlot = equipSelectedSlot = -1;
+			equipSourceBefore = equipDestinationBefore = ItemStack.EMPTY;
+			equipSwapSent = waitingForInventory = false;
+			equipSwapWait = 0;
+			delay = 6;
+			return;
+		}
+		if (++equipSwapWait > 40) finish(client, "Hotbar move was not confirmed; check the inventory before resuming.");
+	}
+
+	private static boolean sameStack(ItemStack left, ItemStack right) {
+		return left.getCount() == right.getCount() && ItemStack.isSameItemSameComponents(left, right);
+	}
+
 	private void skipMissing(Minecraft client, Item item) {
 		release(client);
 		requested = null;
@@ -1561,10 +2072,11 @@ final class AutoBuild {
 			var desired = plan.get(pos);
 			if (desired != null && BuildPlacement.material(desired) == item) {
 				skippedForMissing.add(pos);
+				logSkip(pos, desired, skipReason(desired));
 				iterator.remove();
 			}
 		}
-		temporary = columnTop = dirtFoothold = dirtAnchor = sweepEnd = null;
+		temporary = columnTop = dirtFoothold = dirtAnchor = null;
 		accessScaffold = false;
 	}
 
@@ -1573,6 +2085,7 @@ final class AutoBuild {
 	}
 
 	private void requestMaterials(Minecraft client, Item item, int minimum, int desired) {
+		hotbarRequest = false;
 		var inventory = client.player.getInventory();
 		var id = BuiltInRegistries.ITEM.getKey(item);
 		if (unavailableItems.contains(item)) {
@@ -1588,7 +2101,8 @@ final class AutoBuild {
 		}
 		if (!remote) {
 			if (AutoBuildSettings.autoSkipMissing()) {
-				unavailableItems.add(item);
+				markUnavailable(item);
+				materialSkipReasons.put(item, "Missing material and auto-skip is enabled");
 				skipMissing(client, item);
 				progress(client, "Skipped " + id + " and continued building without it.");
 				return;

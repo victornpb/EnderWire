@@ -8,6 +8,9 @@ import { stockBuildMaterials } from './auto-build-chests.js';
 import { collectOrders } from './order-collect.js';
 import { buyBuildMaterial } from './auto-build-auction.js';
 import { defaultSellTiming, sellDelayMs } from '../shared/sell-timing.js';
+import { expectValue } from '../shared/bridge.js';
+import { planStackAssembly } from './stack-plan.js';
+import { matchesAuctionItem, sameAuctionItem } from '../shared/auction.js';
 
 const empty = () => ({ active: false, phase: 'idle', request: 0, itemId: '', count: 0, error: '', details: '', steps: [], containers: [], inspecting: false, paused: false });
 
@@ -18,6 +21,10 @@ function largestStack(state, itemId) {
 function inventoryTotal(state, itemId) {
 	return state.inventory.filter(item => item.index >= 0 && item.index < 36 && item.itemId === itemId)
 		.reduce((sum, item) => sum + item.count, 0);
+}
+
+function observedItem(item, expected) {
+	return item.count === expected.count && (!item.count || sameAuctionItem(item, expected));
 }
 
 function normalizeMaterialNeeds(build, itemId, count) {
@@ -37,11 +44,18 @@ function sameSession(state, initial) {
 
 function buildOptions(preferences) {
 	return {
+		groupingRadius: preferences.autoBuildGroupingRadius ?? 10,
+		maxWalkBetweenPlacements: preferences.autoBuildMaxWalkBetweenPlacements ?? 12,
 		skipWater: preferences.autoBuildSkipWater, skipLava: preferences.autoBuildSkipLava,
 		allowGive: preferences.autoBuildAllowGive, collectChests: preferences.autoBuildCollectChests,
 		collectOrders: preferences.autoBuildCollectOrders, buyAuction: preferences.autoBuildBuyAuction,
-		stashInventory: preferences.autoBuildStashInventory, fillContainers: preferences.autoBuildFillContainers
+		stashInventory: preferences.autoBuildStashInventory, fillContainers: preferences.autoBuildFillContainers,
+		ignoreItems: preferences.autoBuildIgnoreItems || []
 	};
+}
+
+function excludedItem(list, itemId) {
+	return Array.isArray(list) && list.includes(itemId);
 }
 
 export function createAutoBuildSupply({ bridge, channel, settings }) {
@@ -53,7 +67,7 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 		const { phase, details, container, activeContainerKey, activeContainerPath } = update;
 		publish({ phase, details: details || '', container: container || null,
 			activeContainerKey: activeContainerKey || null, activeContainerPath: activeContainerPath || [],
-			steps: details ? [...status.steps.slice(-59), { text: details, at: Date.now() }] : status.steps });
+			steps: details ? [...status.steps.slice(-59), { text: details, at: Date.now(), kind: 'supply' }] : status.steps });
 	}
 	function rememberContainer(container) {
 		if (!container?.key) return;
@@ -261,6 +275,87 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 				await delay(Math.min(100, remaining), signal);
 			}
 		}
+		async function assembleMaterialStack(state, itemId, count, prepareHotbar = false) {
+			const sample = state.inventory.find(item => item.index >= 0 && item.index < 36 && item.itemId === itemId && item.count);
+			const maxStackSize = sample?.maxStackSize || 64;
+			if (!sample || count > maxStackSize) return state;
+			const target = { ...sample, count, maxStackSize };
+			if (!state.screen.interactive) {
+				if (!state.screen.gameplay || state.screen.carried.count) throw new Error('Close the current menu before combining build materials.');
+				await dispatch('open-inventory', {}, 'container');
+				state = (await waitFor(next => next.screen.interactive && next.screen.inventory && !next.screen.carried.count,
+					defaultSellTiming.responseTimeoutMs, 'Player inventory did not open to combine build materials.')).state;
+			}
+			if (!state.screen.inventory || state.screen.carried.count)
+				throw new Error('Close the current menu and clear the cursor before combining build materials.');
+			const click = async (index, button, expected, input = 'PICKUP') => {
+				const before = await read();
+				if (!before.screen.interactive || !before.screen.inventory)
+					throw new Error('Player inventory changed before combining build materials.');
+				const source = before.screen.slots.find(slot => slot.playerInventory && slot.inventoryIndex === index);
+				if (!source) throw new Error('Build material inventory slot is unavailable.');
+				const generation = before.screen.generation;
+				const indices = [...new Set([index, ...expected.inventory.map(item => item.index)])];
+				const carried = structuredClone(before.screen.carried);
+				const inventory = new Map(indices.map(slotIndex => [slotIndex, structuredClone(before.inventory[slotIndex])]));
+				await dispatch('container-input', fresh => {
+					const currentSlot = fresh.screen.slots.find(slot => slot.playerInventory && slot.inventoryIndex === index);
+					if (!fresh.screen.interactive || !fresh.screen.inventory || fresh.screen.generation !== generation || !currentSlot
+						|| !observedItem(fresh.screen.carried, carried)
+						|| indices.some(slotIndex => !observedItem(fresh.inventory[slotIndex], inventory.get(slotIndex))))
+						throw new Error('Inventory contents changed before combining build materials.');
+					const guards = [expectValue(['screen', 'generation'], generation), expectValue(['screen', 'inventory'], true),
+						expectValue(['screen', 'interactive'], true), expectValue(['screen', 'carried', 'count'], carried.count)];
+					for (const slotIndex of indices) {
+						const item = inventory.get(slotIndex);
+						guards.push(expectValue(['inventory', slotIndex, 'count'], item.count));
+						if (item.count) {
+							guards.push(expectValue(['inventory', slotIndex, 'itemId'], item.itemId),
+								expectValue(['inventory', slotIndex, 'name'], item.name));
+							for (let line = 0; line < (item.tooltip || []).length; line++)
+								guards.push(expectValue(['inventory', slotIndex, 'tooltip', line], item.tooltip[line]));
+						}
+					}
+					return { expect: guards, clicks: [{ slot: currentSlot.slot, input, button }] };
+				});
+				return (await waitFor(next => next.screen.interactive && next.screen.inventory && next.screen.generation === generation
+					&& observedItem(next.screen.carried, expected.carried)
+					&& expected.inventory.every(item => observedItem(next.inventory[item.index], item)),
+					defaultSellTiming.responseTimeoutMs, 'Inventory update was not confirmed after combining build materials; no click was retried.')).state;
+			};
+			if (prepareHotbar) {
+				const hotbar = state.inventory.slice(0, 9);
+				const source = state.inventory.slice(9, 36).filter(item => item.itemId === itemId && item.count)
+					.sort((a, b) => b.count - a.count)[0];
+				if (!hotbar.some(item => item.itemId === itemId && item.count)) {
+					if (!source) throw new Error('The requested stack is no longer in the inventory.');
+					const destination = hotbar.find(item => !item.count) || hotbar[state.player.selectedSlot];
+					state = await click(source.index, destination.index, {
+						inventory: [{ ...source, index: destination.index }, { ...destination, index: source.index }],
+						carried: { count: 0 }
+					}, 'SWAP');
+				}
+			}
+			const plan = prepareHotbar ? [] : await planStackAssembly(state.inventory, target, { signal });
+			if (!plan) return state;
+			for (const step of plan) {
+				state = await read();
+				const source = state.inventory[step.index];
+				const carried = state.screen.carried;
+				if (source.count !== step.countBefore || carried.count !== step.cursorBefore
+					|| source.count && !sameAuctionItem(source, target) || carried.count && !sameAuctionItem(carried, target))
+					throw new Error('Build materials changed while following the inventory stack plan.');
+				state = await click(step.index, step.button, {
+					inventory: [{ ...target, index: step.index, count: step.countAfter }],
+					carried: step.cursorAfter ? { ...target, count: step.cursorAfter } : { count: 0 }
+				});
+			}
+			if (state.screen.carried.count) throw new Error('Build material stack assembly left items on the cursor.');
+			await dispatch('close-screen', { expect: [expectValue(['screen', 'generation'], state.screen.generation),
+				expectValue(['screen', 'carried', 'count'], 0)] }, 'close');
+			return (await waitFor(next => next.screen.gameplay && !next.screen.carried.count,
+				defaultSellTiming.responseTimeoutMs, 'Gameplay did not resume after combining build materials.')).state;
+		}
 		try {
 			if (inspection) {
 				const tracker = new Map(settings.snapshot().autoBuildContainers.map(entry => [entry.key, entry]));
@@ -286,6 +381,12 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 					if (!Number.isSafeInteger(request) || !/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(itemId || '')
 						|| !Number.isInteger(count) || count < 1 || count > 99) throw new Error('Invalid material request.');
 					if (!materials.length || materials.length > 128) throw new Error('Invalid layer material batch.');
+					if (build.prepareHotbar) {
+						progress({ phase: 'materials', details: 'Preparing hotbar for ' + itemId + '.' });
+						await assembleMaterialStack(state, itemId, count, true);
+						await dispatch('auto-build', { operation: 'materials-ready', materialsRequest: request });
+						continue;
+					}
 					progress({ phase: 'materials' });
 					const preferences = settings.snapshot();
 					const options = buildOptions(preferences);
@@ -303,6 +404,10 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 					}
 					let latest = await read();
 					let have = largestStack(latest, itemId);
+					if (have < count && inventoryTotal(latest, itemId) >= count) {
+						latest = await assembleMaterialStack(latest, itemId, count);
+						have = largestStack(latest, itemId);
+					}
 					if (have < count && (options.collectChests || options.stashInventory && (give || donut && (options.collectOrders || options.buyAuction)))) {
 						const storage = await trySource('Storage', () => stockBuildMaterials({ remote, read, dispatch, waitFor,
 							build: { ...build, materialNeeds: materials }, containers: preferences.autoBuildContainers, stash: options.stashInventory,
@@ -318,14 +423,14 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 					for (const need of materials) {
 						let available = inventoryTotal(latest, need.itemId);
 						if (available >= need.count) continue;
-						if (donut && options.collectOrders) {
+						if (donut && options.collectOrders && !excludedItem(preferences.autoBuildExcludeOrderItems, need.itemId)) {
 						await trySource('Orders', () => collectOrders({ target: { itemId: need.itemId, count: 1 },
 							slotLimit: Math.min(4, need.count - available), read, dispatch, waitFor, signal,
 							onProgress: progress, paceAction: () => pace('action'), paceContainer: () => pace('container') }));
 						latest = await read();
 						available = inventoryTotal(latest, need.itemId);
 					}
-						if (available < need.count && donut && options.buyAuction) {
+						if (available < need.count && donut && options.buyAuction && !excludedItem(preferences.autoBuildExcludeBuyItems, need.itemId)) {
 							const rule = preferences.autoBuildAuctionRules.find(entry => entry.itemId === need.itemId && entry.maxPrice > 0);
 							if (!rule) {
 								if (need.itemId === itemId) throw new Error('Set an auction rule with a positive price cap for ' + need.itemId + '.');
@@ -338,21 +443,31 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 									const latestSettings = settings.snapshot();
 									const currentRule = latestSettings.autoBuildAuctionRules.find(entry => entry.itemId === need.itemId);
 									return latestSettings.autoBuildBuyAuction && currentRule?.maxPrice >= ceiling
-										&& Math.max(need.count, currentRule.preferredQuantity) >= quantity;
+										&& Math.max(need.count, currentRule.preferredQuantity) >= quantity
+										&& !excludedItem(latestSettings.autoBuildExcludeBuyItems, need.itemId);
 								} }));
 							latest = await read();
 						}
 					}
 					have = largestStack(latest, itemId);
+					if (have < count && inventoryTotal(latest, itemId) >= count) {
+						latest = await assembleMaterialStack(latest, itemId, count);
+						have = largestStack(latest, itemId);
+					}
 					if (have < count) {
 						const unsupported = !donut && (options.collectOrders || options.buyAuction) ? ' Orders and auctions require a DonutSMP connection.' : '';
-						const details = failures.length ? ' ' + failures.join(' ') : '';
-						throw new Error('Need ' + count + ' ' + itemId + ' in one inventory stack.' + unsupported + details);
+						if (failures.length) throw new Error('Could not retrieve ' + itemId + '. ' + failures.join(' ') + unsupported);
+						throw new Error('Need ' + count + ' ' + itemId + ' in one inventory stack.' + unsupported);
 					}
 					await dispatch('auto-build', { operation: 'materials-ready', materialsRequest: request });
 					progress({ phase: 'building', details: 'Supplied ' + itemId + '.' });
 				} catch (error) {
 					signal.throwIfAborted();
+					if (build.prepareHotbar) {
+						await dispatch('auto-build', { operation: 'materials-failed', materialsRequest: request,
+							reason: ('Hotbar preparation failed. ' + error.message).slice(0, 400) });
+						return;
+					}
 					const latest = await read();
 					const policy = settings.snapshot().autoBuildMissingMaterials === 'skip'
 						&& latest.screen?.gameplay && !latest.screen.carried.count ? 'skip' : 'pause';

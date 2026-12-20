@@ -147,6 +147,15 @@ function normalizeAutoBuildAuctionRules(raw) {
 	});
 }
 
+function normalizeAutoBuildItemIds(raw) {
+	if (!Array.isArray(raw)) return [];
+	const seen = new Set();
+	for (const item of raw.slice(0, 256)) {
+		if (typeof item === 'string' && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(item)) seen.add(item);
+	}
+	return [...seen];
+}
+
 function sessionTag(id) {
 	if (!id) return '';
 	return createHash('sha256').update(String(id)).digest('hex').slice(0, 8);
@@ -215,6 +224,8 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		return {
 			autoSellEnabled: raw?.autoSellEnabled === true,
 			autoBuildEnabled: raw?.autoBuildEnabled === true,
+			autoBuildGroupingRadius: Number.isFinite(raw?.autoBuildGroupingRadius) ? Math.max(1, Math.min(32, raw.autoBuildGroupingRadius)) : 10,
+			autoBuildMaxWalkBetweenPlacements: Number.isFinite(raw?.autoBuildMaxWalkBetweenPlacements) ? Math.max(0, Math.min(64, raw.autoBuildMaxWalkBetweenPlacements)) : 12,
 			autoBuildSkipWater: raw?.autoBuildSkipWater !== false,
 			autoBuildSkipLava: raw?.autoBuildSkipLava !== false,
 			autoBuildAllowGive: raw?.autoBuildAllowGive === true,
@@ -227,6 +238,9 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 			autoBuildMaxAuctionPrice: Number.isSafeInteger(raw?.autoBuildMaxAuctionPrice) && raw.autoBuildMaxAuctionPrice >= 0 ? raw.autoBuildMaxAuctionPrice : 0,
 			autoBuildContainers: normalizeAutoBuildContainers(raw?.autoBuildContainers),
 			autoBuildAuctionRules: normalizeAutoBuildAuctionRules(raw?.autoBuildAuctionRules),
+			autoBuildIgnoreItems: normalizeAutoBuildItemIds(raw?.autoBuildIgnoreItems),
+			autoBuildExcludeBuyItems: normalizeAutoBuildItemIds(raw?.autoBuildExcludeBuyItems),
+			autoBuildExcludeOrderItems: normalizeAutoBuildItemIds(raw?.autoBuildExcludeOrderItems),
 			guestEnabled: typeof raw?.guestEnabled === 'boolean' ? raw.guestEnabled : Boolean(guestEnabled),
 			guestPassword: typeof raw?.guestPassword === 'string' ? raw.guestPassword : String(guestPassword || ''),
 			guestStreamEnabled: typeof raw?.guestStreamEnabled === 'boolean' ? raw.guestStreamEnabled : true,
@@ -292,6 +306,10 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 					next[key] = patch[key];
 				}
 			}
+			if (Object.hasOwn(patch, 'autoBuildGroupingRadius') && Number.isFinite(patch.autoBuildGroupingRadius))
+				next.autoBuildGroupingRadius = Math.max(1, Math.min(32, patch.autoBuildGroupingRadius));
+			if (Object.hasOwn(patch, 'autoBuildMaxWalkBetweenPlacements') && Number.isFinite(patch.autoBuildMaxWalkBetweenPlacements))
+				next.autoBuildMaxWalkBetweenPlacements = Math.max(0, Math.min(64, patch.autoBuildMaxWalkBetweenPlacements));
 			if (Object.hasOwn(patch, 'autoBuildMissingMaterials')) {
 				if (!['pause', 'skip'].includes(patch.autoBuildMissingMaterials)) { const error = new Error('autoBuildMissingMaterials must be pause or skip.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.autoBuildMissingMaterials = patch.autoBuildMissingMaterials;
@@ -309,6 +327,12 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 				const normalized = normalizeAutoBuildAuctionRules(patch.autoBuildAuctionRules);
 				if (normalized.length !== patch.autoBuildAuctionRules.length) { const error = new Error('Each auction rule needs a unique item ID, quantity from 1 to 99, and nonnegative whole price.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.autoBuildAuctionRules = normalized;
+			}
+			for (const key of ['autoBuildIgnoreItems', 'autoBuildExcludeBuyItems', 'autoBuildExcludeOrderItems']) {
+				if (Object.hasOwn(patch, key)) {
+					if (!Array.isArray(patch[key])) { const error = new Error(`${key} must be an array.`); error.status = 400; error.publicMessage = error.message; throw error; }
+					next[key] = normalizeAutoBuildItemIds(patch[key]);
+				}
 			}
 			if (Object.hasOwn(patch, 'guestEnabled')) {
 				if (typeof patch.guestEnabled !== 'boolean') { const error = new Error('guestEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }

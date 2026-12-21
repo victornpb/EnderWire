@@ -20,6 +20,9 @@ automation before starting.
   verification count excludes skipped fluid positions.
 * `/autobuild stop` releases controls and restores the selected hotbar slot.
   Placed blocks and inventory changes persist. Check chat for leftover supports.
+* `/autobuild reset` discards the saved support journal, for example after
+  changing the schematic so a restart refuses to resume. The physical support
+  blocks stay in the world; remove them yourself if needed.
 * `/autobuild repair-signs` during a run allows replacement of incorrectly
   oriented signs made of the expected material. This discards their text.
 * `/autobuild repair-facing` during a run allows mining and replacement of

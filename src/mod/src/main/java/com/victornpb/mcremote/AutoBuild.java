@@ -399,6 +399,22 @@ final class AutoBuild {
 				context.getSource().sendFeedback(Component.literal("Repairing reversed observers, pistons and empty dispensers."));
 				return 1;
 			}))
+			.then(ClientCommands.literal("reset").executes(context -> {
+				if (plan != null) {
+					context.getSource().sendFeedback(Component.literal("Stop the current run before resetting supports."));
+					return 0;
+				}
+				try {
+					var removed = Files.deleteIfExists(journalPath(Minecraft.getInstance()));
+					supports.clear();
+					context.getSource().sendFeedback(Component.literal(removed
+						? "Cleared saved supports. Start again to rebuild from the current placement."
+						: "No saved supports to clear."));
+				} catch (Exception error) {
+					context.getSource().sendFeedback(Component.literal("Could not reset supports: " + error));
+				}
+				return 1;
+			}))
 			.then(ClientCommands.literal("stop").executes(context -> {
 				if (plan != null) finish(Minecraft.getInstance(), "Stopped.");
 				return 1;
@@ -438,17 +454,7 @@ final class AutoBuild {
 			stock.removeIf(stack -> !client.level.getBlockState(stack.pos()).is(snapshot.get(stack.pos()).getBlock()));
 			if (stock.isEmpty()) throw new IllegalStateException("No placed containers with supported contents.");
 		}
-		var dimension = client.level.dimension().identifier().toString().replaceAll("[^a-z0-9._-]", "_");
-		var integrated = client.getSingleplayerServer();
-		if (integrated != null) {
-			journal = integrated.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
-				.resolve("auto-build-supports-" + dimension + ".txt");
-		} else {
-			var server = client.getCurrentServer();
-			if (server == null) throw new IllegalStateException("The multiplayer server address is unavailable.");
-			var key = UUID.nameUUIDFromBytes(server.ip.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-			journal = FabricLoader.getInstance().getConfigDir().resolve("auto-build-supports-" + key + "-" + dimension + ".txt");
-		}
+		journal = journalPath(client);
 		supports.clear();
 		if (!loadItems && Files.exists(journal)) {
 			for (String line : Files.readAllLines(journal)) {
@@ -460,7 +466,7 @@ final class AutoBuild {
 				if (state.isAir()) continue;
 				if (snapshot.containsKey(pos) || !(state.is(Blocks.DIRT) || state.is(Blocks.SCAFFOLDING))
 					|| snapshot.keySet().stream().noneMatch(block -> block.distSqr(pos) <= 36))
-					throw new IllegalStateException("Check saved support " + pos.toShortString() + " before resuming this placement.");
+					throw new IllegalStateException("Check saved support " + pos.toShortString() + " before resuming this placement, or run /autobuild reset to discard the saved supports.");
 				supports.add(pos);
 			}
 			saveSupports();
@@ -609,6 +615,20 @@ final class AutoBuild {
 		step.add("materials", materialCounts(counts));
 		step.add("preview", preview);
 		step.addProperty("remaining", layer.size());
+	}
+
+	private static Path journalPath(Minecraft client) {
+		if (client.level == null) throw new IllegalStateException("Join a world first.");
+		var dimension = client.level.dimension().identifier().toString().replaceAll("[^a-z0-9._-]", "_");
+		var integrated = client.getSingleplayerServer();
+		if (integrated != null) {
+			return integrated.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+				.resolve("auto-build-supports-" + dimension + ".txt");
+		}
+		var server = client.getCurrentServer();
+		if (server == null) throw new IllegalStateException("The multiplayer server address is unavailable.");
+		var key = UUID.nameUUIDFromBytes(server.ip.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		return FabricLoader.getInstance().getConfigDir().resolve("auto-build-supports-" + key + "-" + dimension + ".txt");
 	}
 
 	private void saveSupports() {

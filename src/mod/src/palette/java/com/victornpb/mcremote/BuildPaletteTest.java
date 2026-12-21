@@ -38,6 +38,8 @@ public final class BuildPaletteTest {
 				throw new AssertionError("Steering toggled at a diagonal boundary");
 		}
 		checkLayerPlanner();
+		checkRouteCommitment();
+		checkMovingLayerRoutes();
 		var repeater = Blocks.REPEATER.defaultBlockState();
 		var delayed = repeater.setValue(RepeaterBlock.DELAY, 3);
 		if (!BuildPlacement.placeable(repeater, delayed) || BuildPlacement.matches(repeater, delayed))
@@ -262,6 +264,111 @@ public final class BuildPaletteTest {
 		planner.completed(origin, Items.CHEST);
 		if (BuildPlacement.placeable(chest, right) || !planner.select(pending, layout, inspect, 10).equals(partner))
 			throw new AssertionError("A double chest must finish its pair and reject a second single");
+	}
+
+	private static void checkMovingLayerRoutes() {
+		var planner = new BuildLayerPlanner();
+		var origin = net.minecraft.core.BlockPos.ZERO;
+		var lane = Blocks.STONE.defaultBlockState();
+		var distraction = Blocks.DIRT.defaultBlockState();
+		var plan = new java.util.LinkedHashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>();
+		var pending = new java.util.LinkedHashSet<net.minecraft.core.BlockPos>();
+		for (int z = 0; z < 7; z++) for (int x = 0; x < 7; x++) {
+			var pos = origin.offset(x, 0, z);
+			plan.put(pos, lane);
+			pending.add(pos);
+		}
+		var distractions = java.util.List.of(origin.offset(1, 0, 1), origin.offset(5, 0, 3), origin.offset(1, 0, 5));
+		for (var pos : distractions) plan.put(pos, distraction);
+		pending.addAll(distractions);
+		var player = new double[]{0.5, 0.5};
+		var route = new java.util.ArrayList<net.minecraft.core.BlockPos>();
+		java.util.function.Function<net.minecraft.core.BlockPos, BuildLayerPlanner.Candidate> inspect = pos -> {
+			var state = plan.get(pos);
+			double dx = pos.getX() + 0.5 - player[0];
+			double dz = pos.getZ() + 0.5 - player[1];
+			double distance = Math.hypot(dx, dz);
+			var access = distance <= 4 ? BuildLayerPlanner.Access.DIRECT : BuildLayerPlanner.Access.WALK;
+			return new BuildLayerPlanner.Candidate(pos, state, access, distance, true);
+		};
+		while (route.size() < 46) {
+			var next = planner.select(pending, plan, inspect, 4, 4);
+			if (next == null || plan.get(next) != lane)
+				throw new AssertionError("Moving 7x7 route must prioritize the active stone lane over nearby distractions");
+			var candidate = inspect.apply(next);
+			if (candidate.access() == BuildLayerPlanner.Access.WALK && candidate.distance() <= 4)
+				throw new AssertionError("Targets inside the direct radius must remain directly accessible");
+			pending.remove(next);
+			route.add(next);
+			planner.completed(next, net.minecraft.world.item.Items.STONE);
+			player[0] = next.getX() + 0.5;
+			player[1] = next.getZ() + 0.5;
+		}
+		if (route.size() != 46) throw new AssertionError("Mixed 7x7 route must place all 46 lane blocks");
+		while (!pending.isEmpty()) {
+			var next = planner.select(pending, plan, inspect, 4, 4);
+			if (plan.get(next) != distraction) throw new AssertionError("Distractions should remain after stone lanes finish");
+			pending.remove(next);
+			planner.completed(next, net.minecraft.world.item.Items.DIRT);
+		}
+
+		// Missing cells in a continuous run should not reset its direction or walking budget.
+		planner.reset();
+		var gapPlan = new java.util.LinkedHashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>();
+		var gaps = new java.util.LinkedHashSet<net.minecraft.core.BlockPos>();
+		for (int x : new int[]{0, 1, 3, 4, 6}) {
+			var pos = origin.offset(x, 0, 0);
+			gapPlan.put(pos, lane);
+			gaps.add(pos);
+		}
+		planner.completed(origin, net.minecraft.world.item.Items.STONE);
+		var gapInspect = (java.util.function.Function<net.minecraft.core.BlockPos, BuildLayerPlanner.Candidate>) pos ->
+			new BuildLayerPlanner.Candidate(pos, lane, BuildLayerPlanner.Access.DIRECT,
+				Math.abs(pos.getX()), true);
+		while (!gaps.isEmpty()) {
+			var next = planner.select(gaps, gapPlan, gapInspect, 4, 2);
+			if (next == null || next.getZ() != 0 || next.getX() < 0 || next.getX() > 6)
+				throw new AssertionError("Small gaps must not break a direct material run");
+			gaps.remove(next);
+			planner.completed(next, net.minecraft.world.item.Items.STONE);
+		}
+		planner.samplePosition(net.minecraft.world.phys.Vec3.ZERO);
+		planner.samplePosition(new net.minecraft.world.phys.Vec3(1, 0, 0));
+		if (planner.reachedWalkLimit(2)) throw new AssertionError("Walk budget must remain below its limit after one block of travel");
+	}
+
+	private static void checkRouteCommitment() {
+		var origin = net.minecraft.core.BlockPos.ZERO;
+		var wire = Blocks.REDSTONE_WIRE.defaultBlockState();
+		var dirt = Blocks.DIRT.defaultBlockState();
+		var line = new java.util.LinkedHashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>();
+		var pending = new java.util.LinkedHashSet<net.minecraft.core.BlockPos>();
+		for (int x = 0; x < 5; x++) {
+			var pos = origin.offset(x, 0, 0);
+			line.put(pos, wire);
+			pending.add(pos);
+		}
+		var nearbyDirt = origin.offset(1, 0, 1);
+		line.put(nearbyDirt, dirt);
+		pending.add(nearbyDirt);
+		var planner = new BuildLayerPlanner();
+		var initial = planner.select(pending, line, pos -> new BuildLayerPlanner.Candidate(pos, line.get(pos),
+			BuildLayerPlanner.Access.DIRECT, Math.sqrt(pos.distSqr(origin)), true), 5);
+		var firstEnd = origin.offset(4, 0, 0);
+		if (!initial.equals(firstEnd) || planner.preview().size() != 5)
+			throw new AssertionError("A five-block line should compile a five-block committed route");
+		pending.remove(initial);
+		planner.completed(initial, Items.REDSTONE);
+		var inspections = new int[1];
+		var next = planner.select(pending, line, pos -> {
+			inspections[0]++;
+			return new BuildLayerPlanner.Candidate(pos, line.get(pos), BuildLayerPlanner.Access.DIRECT,
+				Math.sqrt(pos.distSqr(origin)), true);
+		}, 5);
+		if (!next.equals(origin.offset(3, 0, 0)) || inspections[0] != 1)
+			throw new AssertionError("A committed run should select its next block without rescanning candidates");
+		planner.failed(next);
+		if (!planner.preview().isEmpty()) throw new AssertionError("A failed run cell must invalidate the committed route");
 	}
 
 	private static void checkPalette(Path path) throws Exception {

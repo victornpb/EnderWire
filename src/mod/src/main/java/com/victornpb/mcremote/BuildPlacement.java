@@ -83,13 +83,17 @@ final class BuildPlacement {
 	}
 
 	static Placement find(Minecraft client, BlockPos pos, BlockState desired, Vec3 feet, boolean onScaffold) {
+		return find(client, pos, desired, feet, onScaffold, null);
+	}
+
+	static Placement find(Minecraft client, BlockPos pos, BlockState desired, Vec3 feet, boolean onScaffold, Direction preferredAnchor) {
 		boolean sneak = false;
 		var player = client.player;
 		var eye = feet.add(0, player.getEyeHeight(sneak ? Pose.CROUCHING : Pose.STANDING), 0);
-		var hit = findHit(client, pos, desired, eye, sneak, onScaffold);
+		var hit = findHit(client, pos, desired, eye, sneak, onScaffold, preferredAnchor);
 		if (hit == null && !onScaffold) {
 			sneak = true;
-			hit = findHit(client, pos, desired, feet.add(0, player.getEyeHeight(Pose.CROUCHING), 0), true, false);
+			hit = findHit(client, pos, desired, feet.add(0, player.getEyeHeight(Pose.CROUCHING), 0), true, false, preferredAnchor);
 		}
 		return hit == null ? null : new Placement(hit, sneak);
 	}
@@ -104,7 +108,7 @@ final class BuildPlacement {
 			|| state.is(Blocks.SCAFFOLDING);
 	}
 
-	private static BlockHitResult findHit(Minecraft client, BlockPos pos, BlockState desired, Vec3 eye, boolean sneak, boolean onScaffold) {
+	private static BlockHitResult findHit(Minecraft client, BlockPos pos, BlockState desired, Vec3 eye, boolean sneak, boolean onScaffold, Direction preferredAnchor) {
 		var player = client.player;
 		var stack = material(desired).getDefaultInstance();
 		if (!sneak && desired.is(Blocks.SCAFFOLDING) && client.level.getBlockState(pos.below()).is(Blocks.SCAFFOLDING)) {
@@ -134,7 +138,14 @@ final class BuildPlacement {
 				}
 			}
 		}
-		for (Direction face : Direction.values()) {
+		var faces = Direction.values();
+		if (preferredAnchor != null) {
+			// Try extending the exposed face before aiming down at the floor.
+			// All faces still pass the same reach, raycast and item checks.
+			faces[preferredAnchor.ordinal()] = faces[0];
+			faces[0] = preferredAnchor;
+		}
+		for (Direction face : faces) {
 			BlockPos neighbor = pos.relative(face);
 			var support = client.level.getBlockState(neighbor);
 			// A standing interaction would open the anchor's menu and pause placement.

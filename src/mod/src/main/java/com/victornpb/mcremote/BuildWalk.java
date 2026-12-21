@@ -15,6 +15,46 @@ final class BuildWalk {
 	private Set<String> heldControls = Set.of();
 	private BlockPos goal;
 	private BlockPos destination;
+	private final java.util.ArrayDeque<BlockPos> path = new java.util.ArrayDeque<>();
+	private java.util.List<BlockPos> upcoming = java.util.List.of();
+	private BlockPos pathOrigin;
+	private boolean exactRoute;
+
+	void planRun(java.util.List<BlockPos> positions) {
+		upcoming = positions;
+	}
+
+	// Keep the approach chosen for the run even if a sliver of the current
+	// face becomes visible midway through a step.
+	boolean approaching(BlockPos target) {
+		return moving && destination != null && target.equals(goal) && !exactRoute;
+	}
+
+	boolean advance(Minecraft client, BlockPos target, net.minecraft.world.level.block.state.BlockState desired, Direction run) {
+		return approach(client, target, route, desired, run, lowestStand);
+	}
+
+	// Estimate how many consecutive clicks a stance buys. The first face is
+	// checked by raycast. Future faces may only exist after earlier clicks,
+	// so use reach and body clearance for those, then verify at execution.
+	private double stanceCost(Minecraft client, BlockPos stand, BlockPos target, Direction run) {
+		if (upcoming.isEmpty() || !target.equals(upcoming.getFirst())) return 0;
+		var eye = Vec3.atBottomCenterOf(stand).add(0, client.player.getEyeHeight(Pose.STANDING), 0);
+		double reach = client.player.blockInteractionRange() - .25;
+		int count = 0;
+		for (var cell : upcoming) {
+			if (cell.equals(stand) || cell.equals(stand.above()) || eye.distanceToSqr(Vec3.atCenterOf(cell)) > reach * reach) break;
+			count++;
+		}
+		double penalty = (upcoming.size() - count) * 1.2;
+		if (run != null) {
+			// Stand on the exposed side of the run, looking back at its start.
+			double ahead = (stand.getX() - target.getX()) * run.getStepX()
+				+ (stand.getZ() - target.getZ()) * run.getStepZ();
+			if (ahead < 0) penalty += 1.5;
+		}
+		return penalty;
+	}
 	private BlockPos climbWaypoint;
 	private BlockPos climbExit;
 	private BlockPos descent;
@@ -139,7 +179,9 @@ final class BuildWalk {
 		var player = client.player;
 		var start = player.blockPosition();
 		int maxDrop = dropLimit(client);
-		if (!target.equals(goal) || route != attempt || lowestStand != minStandY) {
+		if (!target.equals(goal) || route != attempt || lowestStand != minStandY || exactRoute != (exactStand != null)) {
+			exactRoute = exactStand != null;
+			path.clear();
 			if (!target.equals(goal)) obstructed.clear();
 			goal = target;
 			route = attempt;
@@ -164,8 +206,28 @@ final class BuildWalk {
 			}
 			descent = null;
 		}
+		if (destination != null) {
+			while (start.equals(path.peek())) {
+				pathOrigin = path.removeFirst();
+			}
+			if (start.equals(destination)) {
+				if (player.position().distanceToSqr(Vec3.atBottomCenterOf(start)) < .08) {
+					stop(client);
+					return false;
+				}
+				return steerTo(client, target, run, start);
+			}
+			var step = path.peek();
+			if (start.equals(pathOrigin) && step != null && !obstructed.contains(new Edge(start, step))
+				&& (solidStand(client, step) || climbableFrom(client, step))) {
+				return followPath(client, target, run, start);
+			}
+			// The world changed or the player left the planned corridor.
+			path.clear();
+			destination = null;
+		}
 		record RouteNode(BlockPos pos, int cost) {}
-		var queue = new java.util.PriorityQueue<RouteNode>(java.util.Comparator.comparingInt(RouteNode::cost));
+		var queue = new java.util.PriorityQueue<RouteNode>(java.util.Comparator.comparingInt(RouteNode::cost).thenComparing(RouteNode::pos));
 		var previous = new java.util.HashMap<BlockPos, BlockPos>();
 		var distances = new java.util.HashMap<BlockPos, Integer>();
 		queue.add(new RouteNode(start, 0));
@@ -187,14 +249,12 @@ final class BuildWalk {
 				best = pos;
 				break;
 			}
-			if (destination != null && pos.equals(destination)) {
-				best = pos;
-				break;
-			}
+
 			double cost = Vec3.atCenterOf(pos).distanceToSqr(preferred);
 			double placementCost = distance + (pos.getY() < target.getY() ? 7.0 : 0)
 				+ Math.abs(pos.getY() - target.getY()) * .5 + Math.sqrt(cost) * (.2 + attempt % 3 * .15);
-			if (exactStand == null && destination == null && pos.getY() >= minStandY && placementCost < standScore && !pos.equals(start) && !pos.equals(target)
+			if (desired != null && placementCost < standScore) placementCost += stanceCost(client, pos, target, run);
+			if (exactStand == null && pos.getY() >= minStandY && placementCost < standScore && !pos.equals(start) && !pos.equals(target)
 				&& pos.distSqr(target) < 32 && !pos.equals(target.below())) {
 				var feet = Vec3.atBottomCenterOf(pos);
 				boolean reachable;
@@ -281,18 +341,23 @@ final class BuildWalk {
 		}
 		if (exactStand != null && !exactStand.equals(best)) best = null;
 		else if (reachableStand != null) best = reachableStand;
-		else if (desired != null && (destination == null || !destination.equals(best))) best = null;
+		else if (desired != null) best = null;
 		if (best == null || best.equals(start) && player.position().distanceToSqr(Vec3.atBottomCenterOf(best)) < .045) {
 			stop(client);
 			return false;
 		}
 		destination = best;
-		var path = new java.util.ArrayDeque<BlockPos>();
+		path.clear();
+		pathOrigin = start;
 		for (var step = best; !step.equals(start); step = previous.get(step)) path.addFirst(step);
 		if (path.isEmpty()) return steerTo(client, target, run, best);
-		best = path.removeFirst();
+		return followPath(client, target, run, start);
+	}
+
+	private boolean followPath(Minecraft client, BlockPos target, Direction run, BlockPos start) {
+		var best = path.getFirst();
 		if (climbableFrom(client, start) && best.atY(start.getY()).equals(start) && best.getY() > start.getY()) {
-			climbWaypoint = best;
+			climbWaypoint = path.removeFirst();
 			while (!path.isEmpty() && path.peek().atY(start.getY()).equals(start)
 				&& path.peek().getY() > climbWaypoint.getY()) climbWaypoint = path.removeFirst();
 			var exit = path.peek();
@@ -428,36 +493,6 @@ final class BuildWalk {
 		return best;
 	}
 
-	boolean followRow(Minecraft client, BlockPos target, Direction direction, Vec3 aim, boolean sneak) {
-		var player = client.player;
-		var feet = player.blockPosition();
-		if (!player.onGround() || climbableFrom(client, feet)) return false;
-		var offset = Vec3.atCenterOf(target).subtract(player.position());
-		double ahead = offset.x * direction.getStepX() + offset.z * direction.getStepZ();
-		double lateral = Math.abs(offset.x * direction.getStepZ() - offset.z * direction.getStepX());
-		// From an end lane keep the exposed face ahead of the crosshair. In a
-		// side lane let the next placement draw level before moving on.
-		boolean endLane = lateral < .85;
-		if (endLane && ahead < -2.6 || !endLane && ahead < -.45) return false;
-		if (ahead < 0 && player.getEyePosition().distanceTo(aim) > player.blockInteractionRange() - .4) return false;
-		var next = feet.relative(direction);
-		if (target.equals(next) || target.equals(next.above())
-			|| !clear(client, next) || !clear(client, next.above())
-			|| !client.level.getBlockState(feet.below()).isCollisionShapeFullBlock(client.level, feet.below())
-			|| !client.level.getBlockState(next.below()).isCollisionShapeFullBlock(client.level, next.below())) return false;
-		double yaw = Math.toRadians(player.getYRot());
-		double forward = -Math.sin(yaw) * direction.getStepX() + Math.cos(yaw) * direction.getStepZ();
-		double right = -Math.cos(yaw) * direction.getStepX() - Math.sin(yaw) * direction.getStepZ();
-		var controls = new java.util.LinkedHashSet<String>();
-		if (steer(forward, client.options.keyUp.isDown())) controls.add("key.forward");
-		if (steer(-forward, client.options.keyDown.isDown())) controls.add("key.back");
-		if (steer(right, client.options.keyRight.isDown())) controls.add("key.right");
-		if (steer(-right, client.options.keyLeft.isDown())) controls.add("key.left");
-		if (sneak) controls.add("key.sneak");
-		drive(client, controls);
-		return true;
-	}
-
 	boolean climbing(Minecraft client) {
 		if (climbWaypoint != null || climbExit != null) return true;
 		var feet = client.player.blockPosition();
@@ -522,6 +557,7 @@ final class BuildWalk {
 	void hold(Minecraft client, boolean sneak) {
 		if (client.options == null) return;
 		moving = false;
+		path.clear();
 		climbExit = null;
 		movementEdge = null;
 		progressOrigin = null;

@@ -128,6 +128,10 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 			const state = response.body;
 			if (!state.autoBuild?.active || (running && !sameSession(state, running.initial)))
 				return { status: 409, body: { error: 'No Auto Build run is active in this world.' } };
+			if (['retry-target', 'replan', 'step'].includes(operation) && !state.autoBuild.paused)
+				return { status: 409, body: { error: 'Pause Auto Build first.' } };
+			if (operation === 'retry-target' || operation === 'replan')
+				return await send(state, 'auto-build', { operation });
 			const result = await send(state, 'auto-build', { operation,
 				...(paused ? {} : { settings: buildOptions(settings.snapshot()) }) });
 			if (running && result.status < 400 && !running.stop) {
@@ -178,7 +182,7 @@ export function createAutoBuildSupply({ bridge, channel, settings }) {
 	async function action(body) {
 		const operation = body?.operation;
 		if (operation === 'stop') return job ? cancel() : stopNative();
-		if (operation === 'pause' || operation === 'resume') return setPaused(operation);
+		if (['pause', 'resume', 'retry-target', 'replan', 'step'].includes(operation)) return setPaused(operation);
 		const inspection = operation === 'inspect-containers';
 		if (operation === 'skip-material') return skipMaterial(body);
 		if (operation !== 'start' && !inspection) return { status: 400, body: { error: 'Unsupported Auto Build operation.' } };

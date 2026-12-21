@@ -1,6 +1,7 @@
 package com.victornpb.mcremote;
 
 import java.util.*;
+import static com.victornpb.mcremote.BuildDebug.object;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.fabricmc.loader.api.FabricLoader;
@@ -43,6 +44,10 @@ import net.minecraft.world.phys.Vec3;
 final class AutoBuild {
 	private final RemoteInput input;
 	private final BuildWalk walk;
+	private boolean singleStep;
+	private final Deque<Sample> trace = new ArrayDeque<>();
+	private record Sample(long time, Vec3 pos, Vec3 velocity, boolean ground, BlockPos target, BlockPos stand,
+		Set<String> controls, String phase, int done) {}
 	private final Deque<BlockPos> layer = new ArrayDeque<>();
 	private final Deque<BlockPos> supports = new ArrayDeque<>();
 	private final Map<BlockPos, Integer> failures = new HashMap<>();
@@ -55,8 +60,6 @@ final class AutoBuild {
 	private boolean accessScaffold;
 	private BlockPos columnTop;
 	private BlockPos scaffoldColumn;
-	private BlockPos scaffoldStand;
-	private final Set<BlockPos> rejectedScaffoldColumns = new HashSet<>();
 	private BlockPos dirtFoothold;
 	private BlockPos dirtAnchor;
 	private Item requested;
@@ -115,7 +118,7 @@ final class AutoBuild {
 	private final Set<BlockPos> failedPocketEscapes = new HashSet<>();
 	private PocketEscape pocketEscape;
 	private EscapePhase escapePhase;
-	private int escapeTicks, escapePhaseTicks;
+	private int escapeTicks, escapePhaseTicks, escapeJumps;
 	private BuildPlacement.Placement escapePlacement;
 	private boolean escapeExitMoving;
 
@@ -146,8 +149,31 @@ final class AutoBuild {
 			case "stop" -> {
 				if (plan != null) finish(client, "Stopped.");
 			}
-			case "pause", "resume" -> {
+			case "retry-target", "replan" -> {
+				if (!paused || plan == null || layer.isEmpty() || temporary != null || pocketEscape != null
+					|| waitingForInventory || missingItem != null || !layer.peek().equals(currentTarget))
+					throw new IllegalArgumentException("Pause on a normal schematic target first.");
+				release(client);
+				ticks = delay = 0;
+				surfaceAttempt = dirtAnchor = dirtFoothold = null;
+				if (action.get("operation").getAsString().equals("replan")) {
+					layerPlanner.failed(currentTarget);
+					layer.addLast(layer.removeFirst());
+					currentTarget = null;
+					progress(client, "Discarded route. Selecting another target on resume.");
+				} else {
+					walk.changedWorld();
+					failures.remove(currentTarget);
+					failedPocketEscapes.clear();
+					progress(client, "Cleared movement failures. Retrying target on resume.");
+				}
+			}
+			case "pause", "resume", "step" -> {
 				if (plan == null) throw new IllegalArgumentException("No Auto Build run is active.");
+				boolean step = action.get("operation").getAsString().equals("step");
+				if (step && (!paused || stocking || missingItem != null))
+					throw new IllegalArgumentException("Pause during building before stepping.");
+				singleStep = step;
 				paused = action.get("operation").getAsString().equals("pause");
 				if (paused) release(client);
 				else if (remote && action.has("settings")) {
@@ -268,6 +294,104 @@ final class AutoBuild {
 				parsed.add(key, value);
 		}
 		return parsed;
+	}
+
+	private String debugPhase() {
+		if (plan == null) return "idle";
+		if (paused) return "paused";
+		if (missingItem != null) return "materials";
+		if (stocking) return "containers";
+		if (pocketEscape != null) return "escape-" + escapePhase;
+		if (waitingForInventory) return "equip";
+		if (mining) return "mining";
+		if (walk.moving) return "moving";
+		return usePhase.name();
+	}
+
+	JsonObject debug(Minecraft client, JsonObject query) {
+		var world = client.level;
+		var p = client.player;
+		var out = object("version", 1, "at", System.currentTimeMillis(), "active", plan != null,
+			"phase", debugPhase(), "paused", paused, "status", status, "completed", verified.size(), "total", total,
+			"target", currentTarget, "last", lastCompleted, "bounds", buildBounds, "settings", settings);
+		if (world == null || p == null) return out;
+		out.addProperty("dimension", world.dimension().identifier().toString());
+		out.addProperty("gameTime", world.getGameTime());
+		out.add("player", BuildDebug.player(client, query.has("inventory") && query.get("inventory").getAsBoolean()));
+		out.add("walk", walk.debug());
+		out.add("planner", layerPlanner.debug());
+		out.add("execution", object("ticks", ticks, "delay", delay, "step", singleStep, "phase", usePhase,
+			"clicked", clicked, "before", beforeClick, "wait", confirmationTicks, "settle", settleTicks,
+			"missed", missedTicks, "mining", mining, "face", lockedPlacement == null ? null : lockedPlacement.hit(),
+			"sneak", lockedPlacement == null ? null : lockedPlacement.sneak(), "surfaceAttempt", surfaceAttempt,
+			"temporary", temporary, "scaffold", accessScaffold, "column", scaffoldColumn, "top", columnTop,
+			"anchor", dirtAnchor, "foothold", dirtFoothold, "supports", supports, "blockedSupports", blockedSupports,
+			"escape", pocketEscape == null ? null : object("phase", escapePhase, "support", pocketEscape.support(),
+				"landing", pocketEscape.landing(), "ticks", escapeTicks, "jumps", escapeJumps),
+			"failedEscapes", failedPocketEscapes, "missing", missingItem, "needed", missingCount, "requested", requested,
+			"unavailable", unavailableItems, "stockRemaining", stock.size(), "equipSlot", equipTargetSlot,
+			"waitingForInventory", waitingForInventory, "swapWait", equipSwapWait));
+		var failed = new JsonArray();
+		failures.entrySet().stream().limit(64).forEach(e -> failed.add(BuildDebug.array(e.getKey(), e.getValue())));
+		out.add("queue", object("remaining", layer.size(), "positions", layer, "blocked", blocked,
+			"skipped", skippedForMissing, "failures", failed, "retryPass", retriedBlocked));
+		var events = new JsonArray();
+		steps.stream().skip(Math.max(0, steps.size() - query.get("steps").getAsInt())).forEach(e -> events.add(e.deepCopy()));
+		out.add("steps", events);
+		var history = new JsonArray();
+		trace.stream().skip(Math.max(0, trace.size() - query.get("history").getAsInt())).forEach(t ->
+			history.add(BuildDebug.array(t.time(), t.pos(), t.velocity(), t.ground(), t.target(), t.stand(),
+				t.controls(), t.phase(), t.done())));
+		out.add("history", history);
+		if (currentTarget != null) out.add("cell", debugCell(client, currentTarget));
+		if (query.has("radius") || query.has("center")) {
+			var center = switch (query.has("center") ? query.get("center").getAsString() : "player") {
+				case "player" -> p.blockPosition();
+				case "target" -> {
+					if (currentTarget == null) throw new IllegalArgumentException("No current target");
+					yield currentTarget;
+				}
+				default -> BuildDebug.coordinates(query.get("center").getAsString());
+			};
+			out.add("region", BuildDebug.region(client, center, query.has("radius") ? query.get("radius").getAsInt() : 2,
+				plan == null ? Map.of() : plan));
+		}
+		if (query.has("planLimit") || query.has("planOffset")) {
+			int offset = query.has("planOffset") ? query.get("planOffset").getAsInt() : 0;
+			int limit = query.has("planLimit") ? query.get("planLimit").getAsInt() : 100;
+			var page = new JsonArray();
+			if (plan != null) plan.keySet().stream().skip(offset).limit(limit).forEach(pos -> page.add(debugCell(client, pos)));
+			out.add("plan", object("offset", offset, "size", plan == null ? 0 : plan.size(), "cells", page));
+		}
+		if (query.has("probe")) {
+			var pos = BuildDebug.coordinates(query.get("probe").getAsString());
+			if (!world.hasChunkAt(pos) || pos.distSqr(p.blockPosition()) > 32 * 32)
+				throw new IllegalArgumentException("Probe must be loaded and within 32 blocks");
+			var cell = debugCell(client, pos);
+			var actual = world.getBlockState(pos);
+			var desired = plan == null ? null : plan.get(pos);
+			var place = desired != null && !desired.isAir() && actual.canBeReplaced()
+				? chestPlacementState(client, pos, placementState(desired, actual)) : null;
+			cell.add("route", walk.probe(client, pos, place));
+			cell.add("miningHit", BuildDebug.value(BuildPlacement.miningHit(client, pos, p.getEyePosition())));
+			if (place != null) {
+				var hit = BuildPlacement.find(client, pos, place, p.position(), BuildWalk.climbableFrom(client, p.blockPosition()));
+				cell.addProperty("canSurvive", place.canSurvive(world, pos));
+				cell.addProperty("overlap", BuildPlacement.overlapsPlayer(client, pos, place, p.position()));
+				if (hit != null) cell.add("placement", object("hit", hit.hit(), "sneak", hit.sneak()));
+			}
+			out.add("probe", cell);
+		}
+		return out;
+	}
+
+	private JsonObject debugCell(Minecraft client, BlockPos pos) {
+		var actual = client.level.hasChunkAt(pos) ? client.level.getBlockState(pos) : null;
+		var desired = plan == null ? null : plan.get(pos);
+		return object("pos", pos, "loaded", actual != null, "actual", actual, "expected", desired,
+			"matches", actual == null || desired == null ? null : BuildPlacement.matches(actual, placementState(desired, actual)),
+			"verified", verified.contains(pos), "blocked", blocked.contains(pos), "attempts", failures.getOrDefault(pos, 0),
+			"skip", recordedSkips.get(pos));
 	}
 
 	JsonObject snapshot() {
@@ -426,6 +550,12 @@ final class AutoBuild {
 			if (plan == null) return;
 			try {
 				tick(client);
+				if (plan != null && !paused && client.player != null) {
+					var p = client.player;
+					if (trace.size() >= 200) trace.removeFirst();
+					trace.addLast(new Sample(System.currentTimeMillis(), p.position(), p.getDeltaMovement(), p.onGround(),
+						currentTarget, walk.destination(), walk.controls(), debugPhase(), verified.size()));
+				}
 			} catch (RuntimeException error) {
 				finish(client, "Build interrupted: " + error);
 			}
@@ -479,6 +609,8 @@ final class AutoBuild {
 		originalSlot = client.player.getInventory().getSelectedSlot();
 		remote = gateway;
 		plan = snapshot;
+		trace.clear();
+		singleStep = false;
 		buildBounds = bounds(snapshot.keySet());
 		stocking = loadItems;
 		steps.clear();
@@ -693,11 +825,11 @@ final class AutoBuild {
 		retriedBlocked = false;
 		columnTop = null;
 		scaffoldColumn = null;
-		scaffoldStand = null;
-		rejectedScaffoldColumns.clear();
 		dirtFoothold = null;
 		dirtAnchor = null;
 		layerPlanner.reset();
+		walk.planRun(List.of());
+		walk.changedWorld();
 		lastCompleted = null;
 		supports.clear();
 		failures.clear();
@@ -791,6 +923,17 @@ final class AutoBuild {
 
 		if (client.gui.screen() != null || p.containerMenu != p.inventoryMenu || client.isPaused()) {
 			release(client);
+			return;
+		}
+		var failedClimb = walk.observe(client);
+		if (failedClimb != null && pocketEscape == null) {
+			String reason = "No progress on scaffold at " + failedClimb.toShortString() + ". Trying another route";
+			if (scaffoldColumn != null && walk.failedColumn(scaffoldColumn)) scaffoldColumn = null;
+			if (!layer.isEmpty()) defer(client, layer.peek(), reason);
+			else {
+				release(client);
+				logStep("defer", reason);
+			}
 			return;
 		}
 		if (!layer.isEmpty()) layerPlanner.samplePosition(p.position());
@@ -916,6 +1059,7 @@ final class AutoBuild {
 			logLayerQueue();
 		}
 		boolean cleanup = layer.isEmpty();
+		if (cleanup) walk.planRun(List.of());
 		if (cleanup && !mining && ticks == 0) {
 			var eye = p.getEyePosition();
 			BlockPos best = null;
@@ -981,6 +1125,7 @@ final class AutoBuild {
 			|| BuildPlacement.awaitingStairShape(actual, desired)
 			|| actual.getBlock() != desired.getBlock() && BuildPlacement.placeable(actual, desired)
 			|| desired.is(Blocks.BUBBLE_COLUMN) && actual.is(Blocks.WATER)) {
+			walk.changedWorld();
 			if (cleanup) {
 				supports.remove();
 				logStep("support", "Temporary support cleared at " + pos.toShortString() + ".");
@@ -1021,6 +1166,11 @@ final class AutoBuild {
 				failures.remove(pos);
 				lastCompleted = pos;
 				layerPlanner.completed(pos, BuildPlacement.material(desired));
+				if (singleStep) {
+					singleStep = false;
+					paused = true;
+					progress(client, "Stepped through " + pos.toShortString() + ". Paused.");
+				}
 			}
 			release(client);
 			ticks = 0;
@@ -1220,37 +1370,13 @@ final class AutoBuild {
 				defer(client, target, "required attachment is missing");
 				return;
 			}
-			// When on scaffold and need to place a block (especially adjacent to trapdoors),
-			// try to find a nearby solid block to stand on or place temporary dirt
 			if (temporary == null && onScaffold && p.onGround() && p.blockPosition().getY() >= pos.getY()
 				&& pos.distSqr(p.blockPosition()) <= 36) {
-				// Look for nearby solid blocks we can stand on
-				BlockPos bestStand = null;
-				double bestDistance = Double.POSITIVE_INFINITY;
-				for (var direction : Direction.Plane.HORIZONTAL) {
-					var stand = p.blockPosition().relative(direction);
-					var support = stand.below();
-					if (world.getBlockState(support).isCollisionShapeFullBlock(world, support)
-						&& world.getBlockState(stand).isAir()
-						&& stand.distSqr(pos) <= 9) { // Within 3 blocks
-						double distance = stand.distSqr(pos);
-						if (distance < bestDistance) {
-							bestDistance = distance;
-							bestStand = stand;
-						}
-					}
-				}
-				// If we found a solid block nearby, try to move to it
-				if (bestStand != null && bestStand.distSqr(p.blockPosition()) <= 4) {
-					if (walk.stepOntoFoothold(client, bestStand)) {
-						dirtFoothold = bestStand.below();
-						return;
-					}
-				}
-				// If no solid block found, try to place temporary dirt
+				if (anchored && walk.approachSurface(client, pos, attempt, desired)) return;
 				if (dirtAnchor == null) {
 					var base = pos.below();
-					if (p.getEyePosition().distanceTo(Vec3.atCenterOf(pos)) <= p.blockInteractionRange()
+					if (world.getBlockState(base).isAir() && !plan.containsKey(base)
+						&& p.getEyePosition().distanceTo(Vec3.atCenterOf(pos)) <= p.blockInteractionRange()
 						&& BuildPlacement.find(client, base, Blocks.DIRT.defaultBlockState(), p.position(), onScaffold) != null) {
 						temporary = base;
 						dirtAnchor = base;
@@ -1548,7 +1674,7 @@ final class AutoBuild {
 			if (!available || planned != null && planned.is(block)) continue;
 			release(client);
 			pocketEscape = new PocketEscape(feet, exit, state);
-			escapeTicks = 0;
+			escapeTicks = escapeJumps = 0;
 			escapeExitMoving = false;
 			setEscapePhase(EscapePhase.AIM);
 			logBlock("support", feet, state, "No ordinary exit from the pit. Jumping onto temporary support to reach " + exit.toShortString());
@@ -1631,6 +1757,10 @@ final class AutoBuild {
 				}
 				walk.hold(client, escapePlacement.sneak());
 				if (player.isShiftKeyDown() != escapePlacement.sneak() || !walk.aim(client, escapePlacement.hit().getLocation())) return;
+				if (++escapeJumps > 2) {
+					endPocketEscape(client, false, "Two escape jumps failed. Replanning access");
+					return;
+				}
 				walk.jumpInPlace(client, escapePlacement.sneak());
 				setEscapePhase(EscapePhase.JUMP);
 			}
@@ -1640,7 +1770,7 @@ final class AutoBuild {
 					setEscapePhase(EscapePhase.AIM);
 					return;
 				}
-				walk.jumpInPlace(client, escapePlacement.sneak());
+				walk.clearJump(client);
 				walk.aim(client, escapePlacement.hit().getLocation());
 				if (player.getY() < support.getY() + 1 || BuildPlacement.overlapsPlayer(client, support, escape.state(), player.position())) return;
 				var hit = currentHit(client);
@@ -1692,44 +1822,17 @@ final class AutoBuild {
 	}
 
 	private boolean approachScaffoldLanding(Minecraft client, BlockPos target, BlockState desired, int attempt) {
-		if (scaffoldColumn == null || !BuildWalk.scaffold(client, scaffoldColumn)) {
-			scaffoldStand = null;
-			return false;
-		}
-		var player = client.player;
-		var top = scaffoldColumn.above();
-		if (scaffoldStand == null) {
-			if (scaffoldColumn.getY() < target.getY() - 1 || player.getY() >= top.getY() - .03
-				|| scaffoldColumn.atY(target.getY()).distSqr(target) > 36) return false;
-			double bestDistance = Double.POSITIVE_INFINITY;
-			for (var side : Direction.Plane.HORIZONTAL) {
-				for (int horizontal = 1; horizontal <= 2; horizontal++) {
-					for (int dy = -1; dy <= 1; dy++) {
-						var stand = top.relative(side, horizontal).offset(0, dy, 0);
-						if (stand.equals(target) || stand.above().equals(target) || !walk.solidStand(client, stand)) continue;
-						double distance = stand.distSqr(target);
-						if (distance >= bestDistance
-							|| BuildPlacement.find(client, target, desired, Vec3.atBottomCenterOf(stand), false) == null) continue;
-						scaffoldStand = stand;
-						bestDistance = distance;
-					}
-				}
-			}
-			if (scaffoldStand == null) scaffoldStand = top;
-			progress(client, "Climbing scaffold toward " + scaffoldStand.toShortString() + ".");
-		}
-		if (player.blockPosition().equals(scaffoldStand) && (player.onGround() || scaffoldStand.equals(top))) {
-			scaffoldStand = null;
-			return false;
-		}
-		if (walk.approachExactStand(client, scaffoldStand, attempt)) return true;
-		if (!scaffoldStand.equals(top) && walk.approachExactStand(client, top, attempt)) {
-			scaffoldStand = top;
-			return true;
-		}
-		rejectedScaffoldColumns.add(scaffoldColumn);
-		scaffoldColumn = scaffoldStand = null;
-		return false;
+		if (scaffoldColumn == null || !BuildWalk.scaffold(client, scaffoldColumn)
+			|| scaffoldColumn.getY() < target.getY() - 1
+			|| client.player.getY() >= target.getY() - .03
+			|| scaffoldColumn.atY(target.getY()).distSqr(target) > 36
+			|| target.equals(surfaceAttempt)) return false;
+		// Choose the exit and the climb as a single route. A nearby ledge
+		// might be on the other side of a wall or unusable for this click.
+		surfaceAttempt = target;
+		if (!walk.approachSurface(client, target, attempt, desired)) return false;
+		progress(client, "Moving to a reachable stand at the build layer.");
+		return true;
 	}
 
 	private BlockPos columnTop(Minecraft client, BlockPos column, BlockPos target) {
@@ -1747,8 +1850,8 @@ final class AutoBuild {
 				}
 			}
 		}
-		// Include the landing level; feet then clear the lip by a full block.
-		return column.atY(height + 1);
+		// The standing surface is one block above the last scaffold.
+		return column.atY(height);
 	}
 
 	private BlockPos bridgeStep(Minecraft client, BlockPos target, boolean clearTarget) {
@@ -1782,14 +1885,13 @@ final class AutoBuild {
 		boolean onScaffold = BuildWalk.scaffold(client, floor) || BuildWalk.scaffold(client, floor.below());
 		// Reuse the nearest column even if the next extension requires a different stand.
 		BlockPos column = scaffoldColumn;
-		if (column != null && !BuildWalk.scaffold(client, column)) {
+		if (column != null && (!BuildWalk.scaffold(client, column) || walk.failedColumn(column))) {
 			scaffoldColumn = column = null;
 		}
 		if (column == null) {
 			double nearest = Double.POSITIVE_INFINITY;
 			for (var support : supports) {
-				if (!BuildWalk.scaffold(client, support) || BuildWalk.scaffold(client, support.above())
-					|| rejectedScaffoldColumns.contains(support)) continue;
+				if (!BuildWalk.scaffold(client, support) || BuildWalk.scaffold(client, support.above()) || walk.failedColumn(support)) continue;
 				double distance = support.atY(target.getY()).distSqr(target);
 				if (distance <= 36 && distance < nearest) {
 					column = support;
@@ -1813,7 +1915,7 @@ final class AutoBuild {
 			for (int dz = -3; dz <= 3; dz++) {
 				if (dx * dx + dz * dz == 0 || dx * dx + dz * dz > 10) continue;
 				var landing = target.offset(dx, 0, dz);
-				if (!world.hasChunkAt(landing) || !world.getBlockState(landing.above()).isAir() || !world.getBlockState(landing.above(2)).isAir()) continue;
+				if (walk.failedColumn(landing) || !world.hasChunkAt(landing) || !world.getBlockState(landing.above()).isAir() || !world.getBlockState(landing.above(2)).isAir()) continue;
 				var next = landing;
 				while (next.getY() >= Math.max(world.getMinY() + 1, floor.getY() - 5)
 					&& world.getBlockState(next).isAir() && !plan.containsKey(next)) {
@@ -1822,7 +1924,7 @@ final class AutoBuild {
 					if (existing || world.getBlockState(below).isCollisionShapeFullBlock(world, below)) {
 						double score = floor.distSqr(next) * .5 + dx * dx + dz * dz - (existing ? 12 : 0);
 						var top = columnTop(client, next, target);
-						boolean usefulTop = BuildPlacement.find(client, target, plan.get(target), Vec3.atBottomCenterOf(top), true) != null;
+						boolean usefulTop = BuildPlacement.find(client, target, plan.get(target), Vec3.atBottomCenterOf(top.above()), true) != null;
 						if (score < bestScore && !next.equals(floor) && usefulTop
 							&& BuildPlacement.find(client, next, scaffold, client.player.position(), onScaffold) != null) {
 							best = next;

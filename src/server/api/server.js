@@ -886,6 +886,34 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 					response.setHeader('Set-Cookie', sessionCookie(request, id, sessionSeconds));
 					json(200, { ok: true }); return;
 				}
+				if (url.pathname === '/api/auto-build/debug') {
+					response.setHeader('Cache-Control', 'no-store');
+					if (guest) { json(403, { error: 'Owner access required' }); return; }
+					if (request.method !== 'GET') { json(405, { error: 'Method not allowed' }); return; }
+					const allowed = new Set(['center', 'radius', 'history', 'steps', 'planOffset', 'planLimit', 'probe', 'inventory']);
+					const body = {};
+					for (const [key, value] of url.searchParams) {
+						if (!allowed.has(key) || Object.hasOwn(body, key)) { json(400, { error: `Invalid query parameter: ${key}` }); return; }
+						if (key === 'center') {
+							if (!['player', 'target'].includes(value) && !/^-?\d+,-?\d+,-?\d+$/.test(value)) { json(400, { error: 'center must be player, target, or x,y,z.' }); return; }
+							body[key] = value;
+						} else if (key === 'probe') {
+							if (!/^-?\d+,-?\d+,-?\d+$/.test(value)) { json(400, { error: 'probe must be x,y,z.' }); return; }
+							body[key] = value;
+						} else if (key === 'inventory') {
+							if (!['0', '1'].includes(value)) { json(400, { error: 'inventory must be 0 or 1.' }); return; }
+							body[key] = value === '1';
+						} else {
+							const bounds = { radius: [0, 6], history: [0, 200], steps: [0, 100], planOffset: [0, 500000], planLimit: [0, 500] }[key];
+							if (!bounds) { json(400, { error: `Invalid query parameter: ${key}` }); return; }
+							const num = Number(value);
+							if (!/^\d+$/.test(value) || !Number.isSafeInteger(num) || num < bounds[0] || num > bounds[1]) { json(400, { error: `${key} must be an integer from ${bounds[0]} to ${bounds[1]}.` }); return; }
+							body[key] = num;
+						}
+					}
+					const result = await bridge('/auto-build/debug', 'POST', body);
+					json(result.status, result.body); return;
+				}
 				if (url.pathname === '/api/blocked-ips') {
 					if (guest) { json(403, { error: 'Guest access is read-only' }); return; }
 					if (request.method === 'GET') { json(200, { ...ipGuard.snapshot(), yourIp: clientIp }); return; }

@@ -19,8 +19,135 @@ final class BuildWalk {
 	private java.util.List<BlockPos> upcoming = java.util.List.of();
 	private BlockPos pathOrigin;
 	private boolean exactRoute;
+	private int layerY = Integer.MIN_VALUE;
+	private final JumpGuard jumps = new JumpGuard();
+
+	// Jump height is temporary. Count a move only when the player lands on
+	// a different block. Keep failed edges across replans and target changes.
+	static final class JumpGuard {
+		private final java.util.Map<Edge, Integer> failures = new java.util.HashMap<>();
+		private Edge pending;
+		private boolean airborne;
+		private int groundedTicks;
+
+		void takeoff(BlockPos from, BlockPos to) {
+			if (pending != null) return;
+			pending = new Edge(from, to);
+			groundedTicks = 0;
+			airborne = false;
+		}
+
+		void observe(BlockPos feet, boolean grounded) {
+			if (pending == null) return;
+			if (!grounded) {
+				airborne = true;
+				return;
+			}
+			if (!airborne && ++groundedTicks < 5) return;
+			if (pending.from().equals(feet)) failures.merge(pending, 1, Integer::sum);
+			else failures.remove(pending);
+			pending = null;
+		}
+
+		boolean blocked(BlockPos from, BlockPos to) {
+			return failures.getOrDefault(new Edge(from, to), 0) >= 2;
+		}
+
+		void reset() {
+			pending = null;
+			failures.clear();
+		}
+	}
+
+	// Movement progress can be real even when build progress is zero. Track
+	// whole trips across target changes, including a fall back down the shaft.
+	static final class ClimbGuard {
+		private final java.util.Map<BlockPos, Integer> falls = new java.util.HashMap<>();
+		private BlockPos base;
+		private int peak;
+		private BlockPos climbing;
+		private double highest;
+		private int stagnant;
+
+		// Independent of route lifetime. Repeatedly losing the waypoint at
+		// the same lip must not restart the climb timeout.
+		BlockPos climbingAt(BlockPos shaft, double y) {
+			if (blocked(shaft)) return null;
+			if (climbing == null || !climbing.equals(shaft.atY(0)) || y > highest + .12) {
+				climbing = shaft.atY(0);
+				highest = y;
+				stagnant = 1;
+			} else if (++stagnant >= 40) {
+				falls.put(climbing, 2);
+				base = null;
+				return shaft;
+			}
+			return null;
+		}
+
+		BlockPos observe(BlockPos feet, boolean inColumn, boolean grounded) {
+			if (base != null && (grounded || inColumn) && peak > base.getY() && feet.getY() <= base.getY()
+				&& base.atY(feet.getY()).distSqr(feet) <= 36) {
+				var failed = base;
+				base = null;
+				if (falls.merge(failed.atY(0), 1, Integer::sum) >= 2) return failed;
+			}
+			if (inColumn) {
+				if (base == null || !base.atY(feet.getY()).equals(feet)) {
+					base = feet;
+					peak = feet.getY();
+				}
+				peak = Math.max(peak, feet.getY());
+			}
+			return null;
+		}
+
+		boolean blocked(BlockPos pos) { return falls.getOrDefault(pos.atY(0), 0) >= 2; }
+
+		void reset() {
+			falls.clear();
+			climbing = null;
+			base = null;
+		}
+	}
+
+	private final ClimbGuard trips = new ClimbGuard();
+
+	boolean failedColumn(BlockPos pos) { return trips.blocked(pos); }
+
+	BlockPos observe(Minecraft client) {
+		var player = client.player;
+		clearance.clear();
+		var feet = player.blockPosition();
+		jumps.observe(feet, player.onGround());
+		boolean inColumn = scaffold(client, feet) || scaffold(client, feet.below());
+		if (inColumn && (climbWaypoint != null || climbExit != null || heldControls.contains("key.jump"))) {
+			var stalled = trips.climbingAt(feet, player.getY());
+			if (stalled != null) return stalled;
+		}
+		return trips.observe(feet, inColumn, player.onGround());
+	}
+
+	void changedWorld() {
+		clearance.clear();
+		jumps.reset();
+		trips.reset();
+		obstructed.clear();
+	}
+
+	static int stepCost(int fromY, int toY, int layerY) {
+		if (layerY == Integer.MIN_VALUE) return 1 + Math.max(0, fromY - toY) * 3;
+		int depth = Math.max(0, layerY - toY);
+		if (toY > fromY) return 1;
+		if (toY == fromY) return 1 + Math.min(5, depth);
+		int drop = fromY - toY;
+		return 1 + drop * 2 + (depth == 0 ? 0 : 10 + 4 * depth + 3 * drop);
+	}
 
 	void planRun(java.util.List<BlockPos> positions) {
+		int nextLayer = positions.isEmpty() ? Integer.MIN_VALUE : positions.getFirst().getY();
+		if (layerY != nextLayer) changedWorld();
+		layerY = nextLayer;
 		upcoming = positions;
 	}
 
@@ -56,6 +183,12 @@ final class BuildWalk {
 		return penalty;
 	}
 	private BlockPos climbWaypoint;
+	private int climbStall;
+	private double climbHigh;
+	private Edge climbEntry;
+	// Collision shapes are sampled repeatedly while checking nearby exits.
+	// Reuse them only within one client tick.
+	private final java.util.Map<BlockPos, Boolean> clearance = new java.util.HashMap<>();
 	private BlockPos climbExit;
 	private BlockPos descent;
 	private int descentTicks;
@@ -139,8 +272,12 @@ final class BuildWalk {
 		return approach(client, stand, attempt, null, null, Integer.MIN_VALUE, stand);
 	}
 
-	boolean canLookForSurface() {
-		return !moving || lowestStand != Integer.MIN_VALUE;
+	// A dismount is a single step. If the player has fallen into the gap
+	// beside a shaft, route back to its entrance before attempting a rise.
+	static boolean validDismount(BlockPos feet, BlockPos landing, boolean insideColumn) {
+		int rise = landing.getY() - feet.getY();
+		return feet.atY(landing.getY()).distSqr(landing) <= 1 && rise >= -1
+			&& (rise <= 1 || insideColumn);
 	}
 
 	// Service a committed climb before the builder rechecks placement or changes
@@ -148,9 +285,25 @@ final class BuildWalk {
 	boolean continueClimb(Minecraft client) {
 		var player = client.player;
 		var start = player.blockPosition();
+		if (climbWaypoint != null || climbExit != null) {
+			if (player.getY() > climbHigh + .08) {
+				climbHigh = player.getY();
+				climbStall = 0;
+			} else if (++climbStall > 24) {
+				// A bounce under a ceiling never raises the high-water mark.
+				if (climbEntry != null) obstructed.add(climbEntry);
+				if (climbExit != null) obstructed.add(new Edge(start, climbExit));
+				stop(client);
+				return false;
+			}
+		}
 		if (climbWaypoint != null) {
 			if (player.getY() >= climbWaypoint.getY() - .02) {
+				pathOrigin = climbWaypoint;
 				climbWaypoint = null;
+				climbEntry = null;
+				climbStall = 0;
+				clearJump(client);
 			} else if (start.getX() != climbWaypoint.getX() || start.getZ() != climbWaypoint.getZ()
 				|| !climbableFrom(client, start)) {
 				stop(client);
@@ -160,6 +313,26 @@ final class BuildWalk {
 			}
 		}
 		if (climbExit == null) return false;
+		if (!validDismount(start, climbExit, climbable(client, start))) {
+			obstructed.add(new Edge(start, climbExit));
+			stop(client);
+			return false;
+		}
+		// If the player slips below the lip, regain height inside the column
+		// before attempting to move horizontally against its wall.
+		if (player.getY() < climbExit.getY() - .15 && scaffold(client, start)
+			&& !start.atY(climbExit.getY()).equals(climbExit)) {
+			if (failedColumn(start) || !clear(client, start.above(2))) {
+				obstructed.add(new Edge(start, climbExit));
+				stop(client);
+				return false;
+			}
+			return steerTo(client, climbExit, null, start.above());
+		}
+		if (start.equals(climbExit) && !player.onGround()) {
+			drive(client, Set.of());
+			return true;
+		}
 		if (!clear(client, climbExit) || !clear(client, climbExit.above())
 			|| !client.level.getBlockState(climbExit.below()).isCollisionShapeFullBlock(client.level, climbExit.below())
 			|| player.onGround() && start.equals(climbExit)) {
@@ -182,7 +355,6 @@ final class BuildWalk {
 		if (!target.equals(goal) || route != attempt || lowestStand != minStandY || exactRoute != (exactStand != null)) {
 			exactRoute = exactStand != null;
 			path.clear();
-			if (!target.equals(goal)) obstructed.clear();
 			goal = target;
 			route = attempt;
 			lowestStand = minStandY;
@@ -226,6 +398,26 @@ final class BuildWalk {
 			path.clear();
 			destination = null;
 		}
+		var result = search(client, target, attempt, desired, run, minStandY, exactStand, maxDrop);
+		var best = result.stand();
+		if (best == null || best.equals(start) && player.position().distanceToSqr(Vec3.atBottomCenterOf(best)) < .045) {
+			stop(client);
+			return false;
+		}
+		destination = best;
+		path.clear();
+		pathOrigin = start;
+		path.addAll(result.steps());
+		if (path.isEmpty()) return steerTo(client, target, run, best);
+		return followPath(client, target, run, start);
+	}
+
+	private record Search(BlockPos stand, java.util.List<BlockPos> steps, int visited, int cost, boolean reachable) {}
+
+	private Search search(Minecraft client, BlockPos target, int attempt, net.minecraft.world.level.block.state.BlockState desired,
+	                      Direction run, int minStandY, BlockPos exactStand, int maxDrop) {
+		var player = client.player;
+		var start = player.blockPosition();
 		record RouteNode(BlockPos pos, int cost) {}
 		var queue = new java.util.PriorityQueue<RouteNode>(java.util.Comparator.comparingInt(RouteNode::cost).thenComparing(RouteNode::pos));
 		var previous = new java.util.HashMap<BlockPos, BlockPos>();
@@ -237,6 +429,7 @@ final class BuildWalk {
 		double score = Double.MAX_VALUE;
 		BlockPos reachableStand = null;
 		double standScore = Double.MAX_VALUE;
+		var returnable = new java.util.HashMap<Edge, Boolean>();
 		double angle = attempt * Math.PI / 4;
 		var preferred = Vec3.atCenterOf(target).add(2.3 * Math.cos(angle), -1, 2.3 * Math.sin(angle));
 		while (!queue.isEmpty() && previous.size() < 1800) {
@@ -253,6 +446,8 @@ final class BuildWalk {
 			double cost = Vec3.atCenterOf(pos).distanceToSqr(preferred);
 			double placementCost = distance + (pos.getY() < target.getY() ? 7.0 : 0)
 				+ Math.abs(pos.getY() - target.getY()) * .5 + Math.sqrt(cost) * (.2 + attempt % 3 * .15);
+			if (climbable(client, pos)) placementCost += 5;
+			else if (scaffold(client, pos.below())) placementCost += 2;
 			if (desired != null && placementCost < standScore) placementCost += stanceCost(client, pos, target, run);
 			if (exactStand == null && pos.getY() >= minStandY && placementCost < standScore && !pos.equals(start) && !pos.equals(target)
 				&& pos.distSqr(target) < 32 && !pos.equals(target.below())) {
@@ -277,17 +472,21 @@ final class BuildWalk {
 					standScore = placementCost;
 				}
 			}
-			if (cost < score && !pos.equals(target) && !pos.equals(start)) {
-				score = cost;
+			// Partial routes toward distant targets use the same elevation costs.
+			double progressCost = Math.sqrt(cost) * 2 + distance;
+			if (progressCost < score && !pos.equals(target) && !pos.equals(start)) {
+				score = progressCost;
 				best = pos;
 			}
 			if (climbableFrom(client, pos)) {
 				for (var next : new BlockPos[]{pos.above(), pos.below()}) {
-					if (obstructed.contains(new Edge(pos, next))) continue;
-					if (distances.getOrDefault(next, Integer.MAX_VALUE) <= distance + 1 || !clear(client, next) || !clear(client, next.above())
+					if (obstructed.contains(new Edge(pos, next)) || jumps.blocked(pos, next)) continue;
+					if (next.getY() > pos.getY() && failedColumn(pos)) continue;
+					int verticalCost = distance + stepCost(pos.getY(), next.getY(), layerY);
+					if (distances.getOrDefault(next, Integer.MAX_VALUE) <= verticalCost || !clear(client, next) || !clear(client, next.above())
 					|| !(climbable(client, next) || climbable(client, next.below()))) continue;
 					previous.put(next, pos);
-					distances.put(next, distance + 1);
+					distances.put(next, verticalCost);
 					queue.add(new RouteNode(next, distances.get(next)));
 				}
 			}
@@ -296,7 +495,8 @@ final class BuildWalk {
 				for (int step = -1; step <= maxDrop; step++) {
 					int dy = step == -1 ? 0 : step == 0 ? 1 : -step;
 					var next = adjacent.offset(0, dy, 0);
-					if (obstructed.contains(new Edge(pos, next))) continue;
+					if (obstructed.contains(new Edge(pos, next)) || jumps.blocked(pos, next)) continue;
+					if (dy > 0 && failedColumn(next) && scaffold(client, next)) continue;
 					// Finish climbing inside the shaft before crossing onto the landing.
 					if (dy > 0 && climbable(client, pos) && climbable(client, pos.above())) continue;
 					if (dy < 0 && !clear(client, next)) break;
@@ -312,7 +512,13 @@ final class BuildWalk {
 						if (!clear(client, next.above(height))) headroom = false;
 					}
 					if (!headroom) continue;
-					int nextCost = distance + (dy < 0 ? (desired == null ? 1 : 8) + -dy * 3 : 1);
+					int nextCost = distance + stepCost(pos.getY(), next.getY(), layerY);
+					// A survivable fall can still strand the player. Ordinary steps
+					// have a reverse edge if the jump back has headroom.
+					if (dy < 0 && layerY != Integer.MIN_VALUE && next.getY() < layerY
+						&& (dy < -1 || !clear(client, next.above(2)))
+						&& nextCost < distances.getOrDefault(next, Integer.MAX_VALUE)
+						&& !canReturn(client, next, Math.min(layerY, pos.getY()), returnable)) break;
 					if (nextCost < distances.getOrDefault(next, Integer.MAX_VALUE)) {
 						previous.put(next, pos);
 						distances.put(next, nextCost);
@@ -325,50 +531,95 @@ final class BuildWalk {
 				var gap = adjacent;
 				var landing = gap.relative(direction);
 				var landingBelow = landing.below();
-				if (!obstructed.contains(new Edge(pos, landing))
-					&& distances.getOrDefault(landing, Integer.MAX_VALUE) > distance + 2 && client.level.getBlockState(gap.below()).isAir()
+				int jumpCost = distance + 2 * stepCost(pos.getY(), landing.getY(), layerY) + 2;
+				if (!climbableFrom(client, pos) && !obstructed.contains(new Edge(pos, landing)) && !jumps.blocked(pos, landing)
+					&& distances.getOrDefault(landing, Integer.MAX_VALUE) > jumpCost && client.level.getBlockState(gap.below()).isAir()
 					&& clear(client, pos.above(2)) && clear(client, gap.above(2)) && clear(client, landing.above(2))
 					&& clear(client, gap) && clear(client, gap.above())
 					&& client.level.getBlockState(landingBelow).isCollisionShapeFullBlock(client.level, landingBelow)
 					&& clear(client, landing) && clear(client, landing.above())
-					&& (scaffold(client, pos.below())
-						|| client.level.getBlockState(pos.below()).isCollisionShapeFullBlock(client.level, pos.below()))) {
+					&& client.level.getBlockState(pos.below()).isCollisionShapeFullBlock(client.level, pos.below())) {
 					previous.put(landing, pos);
-					distances.put(landing, distance + 2);
-					queue.add(new RouteNode(landing, distance + 2));
+					distances.put(landing, jumpCost);
+					queue.add(new RouteNode(landing, jumpCost));
 				}
 			}
 		}
 		if (exactStand != null && !exactStand.equals(best)) best = null;
 		else if (reachableStand != null) best = reachableStand;
 		else if (desired != null) best = null;
-		if (best == null || best.equals(start) && player.position().distanceToSqr(Vec3.atBottomCenterOf(best)) < .045) {
-			stop(client);
-			return false;
-		}
-		destination = best;
-		path.clear();
-		pathOrigin = start;
-		for (var step = best; !step.equals(start); step = previous.get(step)) path.addFirst(step);
-		if (path.isEmpty()) return steerTo(client, target, run, best);
-		return followPath(client, target, run, start);
+		var steps = new java.util.ArrayList<BlockPos>();
+		for (var step = best; step != null && !step.equals(start); step = previous.get(step)) steps.add(step);
+		java.util.Collections.reverse(steps);
+		return new Search(best, steps, previous.size(), best == null ? -1 : distances.get(best),
+			best != null && (best.equals(reachableStand) || best.equals(exactStand)));
 	}
+
+	com.google.gson.JsonObject probe(Minecraft client, BlockPos target, net.minecraft.world.level.block.state.BlockState desired) {
+		// Reuse the live search with isolated collision caches and no input driver.
+		var copy = new BuildWalk(null);
+		copy.layerY = layerY;
+		copy.upcoming = upcoming;
+		copy.obstructed.addAll(obstructed);
+		copy.jumps.failures.putAll(jumps.failures);
+		copy.trips.falls.putAll(trips.falls);
+		var result = copy.search(client, target, 0, desired, null, Integer.MIN_VALUE,
+			desired == null && client.level.getBlockState(target).isAir() ? target : null, dropLimit(client));
+		return BuildDebug.object("stand", result.stand(), "path", result.steps(), "length", result.steps().size(),
+			"cost", result.cost(), "visited", result.visited(), "reachable", result.reachable(),
+			"solidStand", copy.solidStand(client, target), "climbable", climbableFrom(client, target),
+			"sealed", desired != null && copy.sealsExit(client, client.player.blockPosition(), target, desired));
+	}
+
+	private static com.google.gson.JsonElement edge(Edge e) {
+		return e == null ? null : BuildDebug.array(e.from(), e.to());
+	}
+
+	com.google.gson.JsonObject debug() {
+		var rejected = new com.google.gson.JsonArray();
+		obstructed.stream().limit(32).forEach(e -> rejected.add(edge(e)));
+		var failed = new com.google.gson.JsonArray();
+		jumps.failures.entrySet().stream().limit(32).forEach(e -> failed.add(BuildDebug.array(edge(e.getKey()), e.getValue())));
+		var falls = new com.google.gson.JsonArray();
+		trips.falls.entrySet().stream().limit(32).forEach(e -> falls.add(BuildDebug.array(e.getKey(), e.getValue())));
+		return BuildDebug.object("moving", moving, "keys", heldControls, "goal", goal, "stand", destination,
+			"origin", pathOrigin, "path", path, "length", path.size(), "exact", exactRoute, "attempt", route,
+			"layerY", layerY == Integer.MIN_VALUE ? null : layerY, "minY", lowestStand == Integer.MIN_VALUE ? null : lowestStand,
+			"edge", edge(movementEdge), "edgeTicks", movementTicks, "stationaryTicks", stationaryTicks,
+			"travelTicks", travelTicks, "departure", departure, "descent", descent, "descentTicks", descentTicks,
+			"entry", edge(climbEntry), "waypoint", climbWaypoint, "exit", climbExit, "climbHigh", climbHigh,
+			"climbStall", climbStall, "obstructed", rejected, "jump", edge(jumps.pending), "jumpFailures", failed,
+			"column", trips.base, "peak", trips.peak, "stagnant", trips.stagnant, "falls", falls,
+			"yawSpeed", yawSpeed, "pitchSpeed", pitchSpeed);
+	}
+
+	Set<String> controls() { return heldControls; }
+	BlockPos destination() { return destination; }
 
 	private boolean followPath(Minecraft client, BlockPos target, Direction run, BlockPos start) {
 		var best = path.getFirst();
 		if (climbableFrom(client, start) && best.atY(start.getY()).equals(start) && best.getY() > start.getY()) {
+			climbEntry = new Edge(start, best);
+			climbHigh = client.player.getY();
+			climbStall = 0;
 			climbWaypoint = path.removeFirst();
 			while (!path.isEmpty() && path.peek().atY(start.getY()).equals(start)
 				&& path.peek().getY() > climbWaypoint.getY()) climbWaypoint = path.removeFirst();
 			var exit = path.peek();
-			if (exit != null && exit.getY() == climbWaypoint.getY() && !climbable(client, exit)
+			if (exit != null && exit.getY() == climbWaypoint.getY() && exit.distSqr(climbWaypoint) == 1
+				&& !climbable(client, exit)
 				&& client.level.getBlockState(exit.below()).isCollisionShapeFullBlock(client.level, exit.below())) climbExit = exit;
 			return continueClimb(client);
 		}
 		if (climbableFrom(client, start) && !climbable(client, best)
 			&& best.getY() >= start.getY() && best.getY() <= start.getY() + 1
 			&& best.atY(start.getY()).distSqr(start) == 1
-			&& client.level.getBlockState(best.below()).isCollisionShapeFullBlock(client.level, best.below())) climbExit = best;
+			&& client.level.getBlockState(best.below()).isCollisionShapeFullBlock(client.level, best.below())) {
+			climbHigh = client.player.getY();
+			climbStall = 0;
+			climbEntry = null;
+			climbExit = best;
+		}
 		if (best.getY() < start.getY() && (best.getX() != start.getX() || best.getZ() != start.getZ())) {
 			descent = best;
 			descentTicks = 0;
@@ -390,7 +641,12 @@ final class BuildWalk {
 			return false;
 		}
 		var edge = new Edge(start, best);
-		if (obstructed.contains(edge)) return false;
+		if (best.getY() > start.getY() + 1 && !climbable(client, start)
+			|| obstructed.contains(edge) || jumps.blocked(start, best)
+			|| best.equals(climbWaypoint) && jumps.blocked(start, start.above())) {
+			stop(client);
+			return false;
+		}
 		double distance = player.position().distanceToSqr(Vec3.atBottomCenterOf(best));
 		if (!edge.equals(movementEdge) || distance < movementDistance - .025) {
 			movementEdge = edge;
@@ -414,7 +670,14 @@ final class BuildWalk {
 		if (descent == null && vertical && climbableFrom(client, start)) {
 			boolean up = best.getY() > start.getY();
 			var controls = new java.util.LinkedHashSet<String>();
-			if (up) controls.add("key.jump");
+			// Correct entry momentum before it carries us through the shaft.
+			// Stop steering inside the center band so a climb stays vertical.
+			if (scaffold(client, start) && delta.horizontalDistanceSqr() > .085)
+				steerHorizontal(client, delta, controls);
+			if (up) {
+				controls.add("key.jump");
+				if (player.onGround()) jumps.takeoff(start, start.above());
+			}
 			if (!up && (scaffold(client, start) || scaffold(client, start.below()))) controls.add("key.sneak");
 			drive(client, controls);
 			moving = true;
@@ -427,24 +690,29 @@ final class BuildWalk {
 		boolean climbingNow = climbableFrom(client, start);
 		if (!climbingNow && climbExit == null && !alongRun
 			&& focus.subtract(player.position()).horizontalDistanceSqr() > 1.4) aim(client, focus);
-		double angleToStep = Math.atan2(delta.z, delta.x) - Math.PI / 2 - Math.toRadians(player.getYRot());
-		double forward = Math.cos(angleToStep);
-		double right = Math.sin(angleToStep);
 		var controls = new java.util.LinkedHashSet<String>();
+		steerHorizontal(client, delta, controls);
+		boolean gapJump = best.getY() == start.getY() && best.distSqr(start) == 4
+			&& delta.horizontalDistanceSqr() <= 4;
+		boolean climbing = climbableFrom(client, start);
+		boolean rise = player.getY() < best.getY() - .02;
+		if ((rise || gapJump) && (player.onGround() || climbing)) {
+			controls.add("key.jump");
+			if (player.onGround()) jumps.takeoff(start, best);
+		}
+		drive(client, controls);
+		moving = true;
+		return true;
+	}
+
+	private static void steerHorizontal(Minecraft client, Vec3 delta, Set<String> controls) {
+		double angle = Math.atan2(delta.z, delta.x) - Math.PI / 2 - Math.toRadians(client.player.getYRot());
+		double forward = Math.cos(angle);
+		double right = Math.sin(angle);
 		if (steer(forward, client.options.keyUp.isDown())) controls.add("key.forward");
 		if (steer(-forward, client.options.keyDown.isDown())) controls.add("key.back");
 		if (steer(right, client.options.keyRight.isDown())) controls.add("key.right");
 		if (steer(-right, client.options.keyLeft.isDown())) controls.add("key.left");
-		boolean gapJump = best.getY() == start.getY() && best.distSqr(start) == 4
-			&& delta.horizontalDistanceSqr() <= 4;
-		boolean climbing = climbableFrom(client, start);
-		boolean exiting = climbExit != null
-			|| climbing && !climbable(client, best) && best.getY() == start.getY()
-				&& !player.onGround() && player.getY() < best.getY() + .2;
-		if (exiting || (best.getY() > start.getY() || gapJump) && (player.onGround() || climbing)) controls.add("key.jump");
-		drive(client, controls);
-		moving = true;
-		return true;
 	}
 
 	boolean stepOntoFoothold(Minecraft client, BlockPos stand) {
@@ -459,21 +727,63 @@ final class BuildWalk {
 			&& client.level.getBlockState(stand.below()).isCollisionShapeFullBlock(client.level, stand.below());
 	}
 
-	// Evaluate the stance after the proposed placement. A head-height wall
-	// can close a shaft even when the floor has wire and cannot take a pillar.
+	// Search for a way back using moves the player can make without placing
+	// or mining anything. A reachable neighbor alone may be another pit cell.
+	static boolean escapeExists(BlockPos start, int requiredY,
+			java.util.function.Predicate<BlockPos> clear, java.util.function.Predicate<BlockPos> floor,
+			java.util.function.Predicate<BlockPos> climb) {
+		var queue = new java.util.ArrayDeque<BlockPos>();
+		var seen = new java.util.HashSet<BlockPos>();
+		queue.add(start);
+		seen.add(start);
+		while (!queue.isEmpty() && seen.size() <= 128) {
+			var feet = queue.removeFirst();
+			if (!feet.equals(start) && feet.getY() >= requiredY
+				&& (feet.getY() > start.getY() || feet.atY(start.getY()).distSqr(start) >= 9)) return true;
+			boolean headroom = clear.test(feet.above(2));
+			if (headroom && climb.test(feet) && seen.add(feet.above())) queue.addFirst(feet.above());
+			for (var side : Direction.Plane.HORIZONTAL) {
+				var next = feet.relative(side);
+				if (!clear.test(next.above())) continue;
+				if (clear.test(next)) {
+					if (floor.test(next.below()) || climb.test(next) || climb.test(next.below())) {
+						if (seen.add(next)) queue.addLast(next);
+					} else if (clear.test(next.below()) && floor.test(next.below(2)) && seen.add(next.below())) {
+						queue.addLast(next.below());
+					}
+				} else if (headroom && floor.test(next) && clear.test(next.above(2)) && seen.add(next.above())) {
+					queue.addFirst(next.above());
+				}
+			}
+		}
+		return false;
+	}
+
+	private boolean canReturn(Minecraft client, BlockPos start, int height, java.util.Map<Edge, Boolean> cache) {
+		return cache.computeIfAbsent(new Edge(start, start.atY(height)), key ->
+			escapeExists(start, height, p -> clear(client, p),
+				p -> client.level.getBlockState(p).isCollisionShapeFullBlock(client.level, p),
+				p -> climbable(client, p)));
+	}
+
 	boolean sealsExit(Minecraft client, BlockPos feet, BlockPos target, net.minecraft.world.level.block.state.BlockState state) {
 		int height = target.getY() - feet.getY();
-		if (height < 0 || height > 2 || target.atY(feet.getY()).distSqr(feet) > 1
-			|| state.getCollisionShape(client.level, target).isEmpty() || climbableFrom(client, feet)) return false;
-		for (var side : Direction.Plane.HORIZONTAL) {
-			var next = feet.relative(side);
-			if (!next.equals(target) && !next.above().equals(target) && solidStand(client, next)) return false;
-			if (target.equals(feet.above(2)) || !clear(client, feet.above(2))) continue;
-			if (next.equals(target) && state.isCollisionShapeFullBlock(client.level, target)
-				&& clear(client, next.above()) && clear(client, next.above(2))) return false;
-			if (!next.above().equals(target) && !next.above(2).equals(target) && solidStand(client, next.above())) return false;
-		}
-		return true;
+		if (height < 0 || height > 3 || target.atY(feet.getY()).distSqr(feet) > 9
+			|| state.getCollisionShape(client.level, target).isEmpty() || state.is(Blocks.SCAFFOLDING)) return false;
+		// Evaluate the world after the click. Never assume there is room for a
+		// pillar beneath the player, even if the current floor supports them.
+		boolean full = state.isCollisionShapeFullBlock(client.level, target);
+		if (scaffold(client, feet.below()) && scaffold(client, feet.below(2))) return false;
+		java.util.function.Predicate<BlockPos> floor = p ->
+			client.level.getBlockState(p).isCollisionShapeFullBlock(client.level, p);
+		// Preserve an existing way up when already underneath the machine.
+		// Starting on open ground below an unfinished floor is also legitimate.
+		int escapeY = feet.getY();
+		if (layerY > escapeY && escapeExists(feet, layerY, p -> clear(client, p), floor, p -> climbable(client, p)))
+			escapeY = layerY;
+		return !escapeExists(feet, escapeY, p -> !p.equals(target) && clear(client, p),
+			p -> p.equals(target) ? full : floor.test(p),
+			p -> !p.equals(target) && climbable(client, p));
 	}
 
 	BlockPos pocketExit(Minecraft client, BlockPos feet, BlockPos toward) {
@@ -504,6 +814,10 @@ final class BuildWalk {
 	}
 
 	private boolean clear(Minecraft client, BlockPos pos) {
+		return clearance.computeIfAbsent(pos, cell -> cellClear(client, cell));
+	}
+
+	private boolean cellClear(Minecraft client, BlockPos pos) {
 		var cell = new net.minecraft.world.phys.AABB(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1, pos.getY() + 1, pos.getZ() + 1);
 		for (var occupied : BlockPos.betweenClosed(pos.offset(-1, -1, -1), pos.offset(1, 1, 1))) {
 			var state = client.level.getBlockState(occupied);
@@ -559,6 +873,7 @@ final class BuildWalk {
 		moving = false;
 		path.clear();
 		climbExit = null;
+		climbEntry = null;
 		movementEdge = null;
 		progressOrigin = null;
 		climbWaypoint = null;

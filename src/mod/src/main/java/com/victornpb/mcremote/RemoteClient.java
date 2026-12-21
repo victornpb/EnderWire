@@ -86,6 +86,7 @@ public final class RemoteClient implements ClientModInitializer {
 	private int port;
 	private volatile String snapshot = "{\"connected\":false}";
 	private final AtomicBoolean enabled = new AtomicBoolean(false);
+	private final AtomicBoolean debugPending = new AtomicBoolean();
 	private final AtomicBoolean busy = new AtomicBoolean(false);
 	private final AtomicLong controlEpoch = new AtomicLong();
 	private final ArrayDeque<JsonObject> messages = new ArrayDeque<>();
@@ -780,6 +781,46 @@ public final class RemoteClient implements ClientModInitializer {
 					client.disconnect(null, false);
 				});
 				reply(exchange, 202, success()); return;
+			}
+			if (path.equals("/auto-build/debug") && method.equals("POST")) {
+				var bytes = exchange.getRequestBody().readNBytes(1025);
+				if (bytes.length > 1024) throw new IllegalArgumentException("Debug query too large");
+				var query = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+				if (!query.has("steps")) query.addProperty("steps", 6);
+				if (!query.has("history")) query.addProperty("history", 0);
+				integer(query, "steps", 0, 100);
+				integer(query, "history", 0, 200);
+				if (query.has("radius")) integer(query, "radius", 0, 6);
+				if (query.has("planOffset")) integer(query, "planOffset", 0, 500000);
+				if (query.has("planLimit")) integer(query, "planLimit", 0, 500);
+				if (!debugPending.compareAndSet(false, true)) {
+					reply(exchange, 429, failure("Debug snapshot already pending"));
+					return;
+				}
+				var future = new CompletableFuture<JsonObject>();
+				var client = Minecraft.getInstance();
+				client.execute(() -> {
+					try {
+						if (!future.isCancelled()) future.complete(autoBuild.debug(client, query));
+					} catch (IllegalArgumentException invalid) {
+						future.complete(failure(invalid.getMessage()));
+					} catch (RuntimeException error) {
+						logger.warn("Auto Build debug snapshot failed", error);
+						future.completeExceptionally(error);
+					} finally {
+						debugPending.set(false);
+					}
+				});
+				try {
+					var data = future.get(2500, TimeUnit.MILLISECONDS);
+					reply(exchange, data.has("error") ? 400 : 200, data);
+				} catch (java.util.concurrent.TimeoutException error) {
+					future.cancel(false);
+					reply(exchange, 504, failure("Debug snapshot timed out"));
+				} catch (InterruptedException | java.util.concurrent.ExecutionException error) {
+					reply(exchange, 500, failure("Debug snapshot failed"));
+				}
+				return;
 			}
 			if (path.equals("/path") && method.equals("POST")) {
 				byte[] bytes = exchange.getRequestBody().readNBytes(1025);

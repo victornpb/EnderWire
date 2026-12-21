@@ -1,5 +1,7 @@
 # Auto build
 
+[Debug snapshots, path probes and stepping](auto-build-debug.md)
+
 This experimental client module targets Minecraft 26.3 and BuildPrint 0.4.0.
 Use a disposable single-player world with commands enabled. Keep one BuildPrint
 placement visible in the current dimension. Start near its lowest layer with

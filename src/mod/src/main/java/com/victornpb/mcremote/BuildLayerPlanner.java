@@ -41,6 +41,16 @@ final class BuildLayerPlanner {
 	private boolean limitWalk, recovered;
 	private double plannedRadius, plannedWalk;
 
+	com.google.gson.JsonObject debug() {
+		var c = selection == null ? null : selection.candidate();
+		return BuildDebug.object("route", route, "length", route.size(), "previous", previous, "material", material,
+			"direction", direction(), "anchor", anchorSide(), "walked", walked, "limitWalk", limitWalk,
+			"radius", plannedRadius, "budget", plannedWalk, "recovered", recovered, "deferred", deferred,
+			"retryAccess", retryAccess, "retried", retried, "selection", c == null ? null : BuildDebug.object(
+				"pos", c.pos(), "access", c.access(), "distance", c.distance(), "available", c.inInventory(),
+				"item", c.item(), "reason", selection.reason()));
+	}
+
 	void reset() {
 		route.clear();
 		deferred.clear();

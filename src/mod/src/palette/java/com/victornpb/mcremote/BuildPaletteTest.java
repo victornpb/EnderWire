@@ -40,6 +40,10 @@ public final class BuildPaletteTest {
 		checkLayerPlanner();
 		checkRouteCommitment();
 		checkMovingLayerRoutes();
+		checkWalkCostsAndJumpGuard();
+		checkClimbGuard();
+		checkDismountAndStagnantClimb();
+		checkDebugSnapshot();
 		var repeater = Blocks.REPEATER.defaultBlockState();
 		var delayed = repeater.setValue(RepeaterBlock.DELAY, 3);
 		if (!BuildPlacement.placeable(repeater, delayed) || BuildPlacement.matches(repeater, delayed))
@@ -369,6 +373,120 @@ public final class BuildPaletteTest {
 			throw new AssertionError("A committed run should select its next block without rescanning candidates");
 		planner.failed(next);
 		if (!planner.preview().isEmpty()) throw new AssertionError("A failed run cell must invalidate the committed route");
+	}
+
+	private static void checkWalkCostsAndJumpGuard() {
+		if (BuildWalk.stepCost(64, 64, 64) != 1 || BuildWalk.stepCost(65, 65, 64) != 1)
+			throw new AssertionError("Level travel at or above the layer should cost one step");
+		double shallowDrop = BuildWalk.stepCost(64, 63, 64);
+		double deepDrop = BuildWalk.stepCost(64, 60, 64);
+		if (shallowDrop <= 10 || deepDrop <= shallowDrop)
+			throw new AssertionError("Drops below the layer should be expensive, with deeper drops costing more");
+		if (BuildWalk.stepCost(60, 64, 64) >= shallowDrop)
+			throw new AssertionError("Ascending to the target layer should cost less than dropping below it");
+
+		var from = net.minecraft.core.BlockPos.ZERO;
+		var to = from.east();
+		var guard = new BuildWalk.JumpGuard();
+		guard.takeoff(from, to);
+		guard.observe(from.above(), false);
+		guard.observe(from, true);
+		guard.takeoff(from, to);
+		guard.observe(from.above(), false);
+		guard.observe(from, true);
+		if (!guard.blocked(from, to))
+			throw new AssertionError("Two failed airborne jumps returning to the launch block should block that edge");
+		guard.reset();
+		if (guard.blocked(from, to)) throw new AssertionError("Reset should clear blocked jump edges");
+		guard.takeoff(from, to);
+		guard.observe(from.above(), false);
+		guard.observe(to, true);
+		if (guard.blocked(from, to)) throw new AssertionError("A successful jump must not block its edge");
+
+		var pit = new java.util.HashSet<net.minecraft.core.BlockPos>();
+		for (int x = 0; x < 2; x++) for (int y = 0; y <= 2; y++) pit.add(from.offset(x, y, 0));
+		java.util.function.Predicate<net.minecraft.core.BlockPos> pitClear = pit::contains;
+		java.util.function.Predicate<net.minecraft.core.BlockPos> pitFloor = pos ->
+			pos.equals(from.below()) || pos.equals(from.east().below());
+		if (BuildWalk.escapeExists(from, 1, pitClear, pitFloor, pos -> false))
+			throw new AssertionError("A closed two-cell pit should have no escape");
+		if (!BuildWalk.escapeExists(from, 1, pitClear, pitFloor, pos -> pos.equals(from)))
+			throw new AssertionError("A scaffold inside the pit should provide an escape");
+
+		var stairStart = from;
+		var stairLanding = from.east().above();
+		var stairCells = new java.util.HashSet<net.minecraft.core.BlockPos>();
+		stairCells.add(stairStart);
+		stairCells.add(stairStart.above());
+		stairCells.add(stairStart.east().above());
+		stairCells.add(stairStart.east().above(2));
+		java.util.function.Predicate<net.minecraft.core.BlockPos> stairFloor = pos ->
+			pos.equals(stairStart.below()) || pos.equals(stairLanding.below());
+		if (BuildWalk.escapeExists(stairStart, 1, stairCells::contains, stairFloor, pos -> false))
+			throw new AssertionError("A staircase without jump headroom should not provide an escape");
+		stairCells.add(stairStart.above(2));
+		if (!BuildWalk.escapeExists(stairStart, 1, stairCells::contains, stairFloor, pos -> false))
+			throw new AssertionError("A staircase with jump headroom should provide an escape");
+	}
+
+	private static void checkClimbGuard() {
+		var guard = new BuildWalk.ClimbGuard();
+		var shaft = net.minecraft.core.BlockPos.ZERO;
+		var failedLanding = shaft.east();
+		for (int attempt = 0; attempt < 2; attempt++) {
+			for (int y = 0; y <= 4; y++) guard.observe(shaft.above(y), true, false);
+			var failed = guard.observe(failedLanding, false, true);
+			if (attempt == 0 && failed != null)
+				throw new AssertionError("The first failed shaft climb should not be blocked");
+			if (attempt == 1 && !shaft.equals(failed))
+				throw new AssertionError("The second climb and drop should identify the failed shaft");
+		}
+		guard.reset();
+		for (int y = 0; y <= 4; y++) guard.observe(shaft.above(y), true, false);
+		if (guard.observe(shaft.east().above(4), false, true) != null)
+			throw new AssertionError("Stepping out at the top of a shaft should count as success");
+	}
+
+	private static void checkDismountAndStagnantClimb() {
+		var outside = new net.minecraft.core.BlockPos(0, -3, 1);
+		var landing = new net.minecraft.core.BlockPos(0, 0, 2);
+		if (BuildWalk.validDismount(outside, landing, false))
+			throw new AssertionError("A multi-level outside dismount should be rejected");
+		var inside = new net.minecraft.core.BlockPos(0, 0, 0);
+		if (BuildWalk.validDismount(inside, landing, true))
+			throw new AssertionError("A multi-level dismount across a gap should be rejected inside a column");
+		if (!BuildWalk.validDismount(inside, inside.east(), false))
+			throw new AssertionError("A one-block horizontal level dismount should be accepted");
+
+		var guard = new BuildWalk.ClimbGuard();
+		var shaft = net.minecraft.core.BlockPos.ZERO;
+		net.minecraft.core.BlockPos stalled = null;
+		for (int sample = 0; sample < 40; sample++) {
+			double y = sample % 2 == 0 ? 0.1 : 0.2;
+			stalled = guard.climbingAt(shaft, y);
+		}
+		if (stalled == null) throw new AssertionError("Oscillating stagnant climb samples should identify the shaft");
+	}
+
+	private static void checkDebugSnapshot() {
+		var pos = BuildDebug.coordinates("-12,64,8");
+		var planner = new BuildLayerPlanner();
+		var state = Blocks.STONE.defaultBlockState();
+		planner.select(java.util.List.of(pos), java.util.Map.of(pos, state),
+			p -> new BuildLayerPlanner.Candidate(p, state, BuildLayerPlanner.Access.DIRECT, 1, true), 5);
+		var walk = new BuildWalk(null);
+		walk.planRun(planner.preview());
+		var snapshot = BuildDebug.object("planner", planner.debug(), "walk", walk.debug(), "pos", pos, "expected", state);
+		var parsed = com.google.gson.JsonParser.parseString(snapshot.toString()).getAsJsonObject();
+		if (!parsed.getAsJsonObject("planner").getAsJsonArray("route").get(0).equals(parsed.get("pos"))
+			|| parsed.getAsJsonObject("walk").get("layerY").getAsInt() != 64
+			|| !planner.preview().equals(java.util.List.of(pos))) throw new AssertionError("Debug capture changed the route");
+		for (String invalid : new String[]{"1,2", "1,2,3,4", "1,2049,2", "-2147483648,0,0"}) {
+			try {
+				BuildDebug.coordinates(invalid);
+				throw new AssertionError("Accepted invalid probe coordinates");
+			} catch (IllegalArgumentException expected) {}
+		}
 	}
 
 	private static void checkPalette(Path path) throws Exception {

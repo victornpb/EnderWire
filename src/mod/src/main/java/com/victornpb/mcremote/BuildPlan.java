@@ -10,7 +10,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.state.BlockState;
 
 final class BuildPlan {
-	static Map<BlockPos, BlockState> read(Minecraft client, java.util.List<BuildContents.Stack> contents, boolean only) throws Exception {
+	static Map<BlockPos, BlockState> read(Minecraft client, java.util.List<BuildContents.Stack> contents, boolean only, boolean removeExtra) throws Exception {
 		// Resolve the optional API only when a build is requested.
 		var api = Class.forName("com.buildprint.api.BuildprintPlacements");
 		var visible = api.getMethod("visible", int.class);
@@ -48,11 +48,13 @@ final class BuildPlan {
 						state = BlockStateParser.parseForBlock(blocks, spec, false).blockState();
 						palette.put(spec, state);
 					}
-					if (!state.isAir()) plan.put(new BlockPos(x, y, z), state);
+					var pos = new BlockPos(x, y, z);
+					if (!state.isAir() || removeExtra && client.level.hasChunkAt(pos)
+						&& !client.level.getBlockState(pos).isAir()) plan.put(pos, state);
 				}
 			}
 		}
-		if (plan.isEmpty()) throw new IllegalStateException("Placement contains no blocks.");
+		if (plan.values().stream().allMatch(BlockState::isAir)) throw new IllegalStateException("Placement contains no blocks.");
 		if (contents != null) contents.addAll(BuildContents.read(id, plan));
 		return plan;
 	}

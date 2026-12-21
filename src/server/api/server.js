@@ -224,8 +224,12 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 		return {
 			autoSellEnabled: raw?.autoSellEnabled === true,
 			autoBuildEnabled: raw?.autoBuildEnabled === true,
-			autoBuildGroupingRadius: Number.isFinite(raw?.autoBuildGroupingRadius) ? Math.max(1, Math.min(32, raw.autoBuildGroupingRadius)) : 10,
-			autoBuildMaxWalkBetweenPlacements: Number.isFinite(raw?.autoBuildMaxWalkBetweenPlacements) ? Math.max(0, Math.min(64, raw.autoBuildMaxWalkBetweenPlacements)) : 12,
+			autoBuildStrictLayers: raw?.autoBuildStrictLayers === true,
+			autoBuildRemoveWrong: raw?.autoBuildRemoveWrong === true,
+			autoBuildRemoveExtra: raw?.autoBuildRemoveExtra === true,
+			autoBuildAutoTool: raw?.autoBuildAutoTool !== false,
+			autoBuildGroupingRadius: Number.isFinite(raw?.autoBuildGroupingRadius) ? Math.max(1, Math.min(32, raw.autoBuildGroupingRadius)) : 5,
+			autoBuildMaxWalkBetweenPlacements: Number.isFinite(raw?.autoBuildMaxWalkBetweenPlacements) ? Math.max(0, Math.min(64, raw.autoBuildMaxWalkBetweenPlacements)) : 3,
 			autoBuildSkipWater: raw?.autoBuildSkipWater !== false,
 			autoBuildSkipLava: raw?.autoBuildSkipLava !== false,
 			autoBuildAllowGive: raw?.autoBuildAllowGive === true,
@@ -300,7 +304,7 @@ export function createGateway({ password, getPassword, host = '0.0.0.0', port = 
 				if (typeof patch.autoSellEnabled !== 'boolean') { const error = new Error('autoSellEnabled must be a boolean.'); error.status = 400; error.publicMessage = error.message; throw error; }
 				next.autoSellEnabled = patch.autoSellEnabled;
 			}
-			for (const key of ['autoBuildEnabled', 'autoBuildSkipWater', 'autoBuildSkipLava', 'autoBuildAllowGive', 'autoBuildCollectChests', 'autoBuildCollectOrders', 'autoBuildBuyAuction', 'autoBuildStashInventory', 'autoBuildFillContainers']) {
+			for (const key of ['autoBuildEnabled', 'autoBuildStrictLayers', 'autoBuildRemoveWrong', 'autoBuildRemoveExtra', 'autoBuildAutoTool', 'autoBuildSkipWater', 'autoBuildSkipLava', 'autoBuildAllowGive', 'autoBuildCollectChests', 'autoBuildCollectOrders', 'autoBuildBuyAuction', 'autoBuildStashInventory', 'autoBuildFillContainers']) {
 				if (Object.hasOwn(patch, key)) {
 					if (typeof patch[key] !== 'boolean') { const error = new Error(`${key} must be a boolean.`); error.status = 400; error.publicMessage = error.message; throw error; }
 					next[key] = patch[key];

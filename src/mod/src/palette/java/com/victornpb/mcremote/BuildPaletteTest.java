@@ -131,6 +131,35 @@ public final class BuildPaletteTest {
 			Math.sqrt(pos.distSqr(origin)), true), 10);
 		if (!occupied.equals(stepClear)) throw new AssertionError("Occupied work was put behind other blocks in the material group");
 
+		var adjacentDirect = origin.offset(1, 0, 0);
+		var distantStepClear = origin.offset(0, 0, 2);
+		pending.clear();
+		pending.add(distantStepClear);
+		pending.add(adjacentDirect);
+		planner.reset();
+		planner.completed(origin, Items.REDSTONE);
+		var accessRace = planner.select(pending, layout, pos -> new BuildLayerPlanner.Candidate(pos, wire,
+			pos.equals(distantStepClear) ? BuildLayerPlanner.Access.STEP_CLEAR : BuildLayerPlanner.Access.DIRECT,
+			Math.sqrt(pos.distSqr(origin)), true), 10);
+		if (!adjacentDirect.equals(accessRace))
+			throw new AssertionError("Adjacent same-material work must precede a nonadjacent step-clear target");
+
+		var deferredLocal = origin.offset(2, 0, 0);
+		var adjacentSuccessor = origin.offset(1, 0, 0);
+		var distantSameItem = origin.offset(9, 0, 0);
+		pending.clear();
+		pending.add(deferredLocal);
+		pending.add(adjacentSuccessor);
+		pending.add(distantSameItem);
+		planner.reset();
+		planner.completed(origin, Items.REDSTONE);
+		planner.failed(deferredLocal);
+		planner.completed(adjacentSuccessor, Items.REDSTONE);
+		var deferredChoice = planner.select(pending, layout, pos -> new BuildLayerPlanner.Candidate(pos, wire,
+			BuildLayerPlanner.Access.DIRECT, Math.sqrt(pos.distSqr(adjacentSuccessor)), true), 10);
+		if (!deferredLocal.equals(deferredChoice))
+			throw new AssertionError("A deferred local direct gap must be retried before distant same-material work");
+
 		pending.clear();
 		pending.add(occupied);
 		pending.add(distraction);
@@ -157,6 +186,66 @@ public final class BuildPaletteTest {
 		planner.failed(occupied);
 		if (!planner.select(pending, layout, supply, 10).equals(distraction))
 			throw new AssertionError("The supply trip can begin when inventory work has no usable route");
+
+		// A solid 7x7 layer should remain fully reachable through a serpentine route.
+		var solid = new java.util.LinkedHashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>();
+		var solidPending = new java.util.LinkedHashSet<net.minecraft.core.BlockPos>();
+		for (int z = 0; z < 7; z++) for (int x = 0; x < 7; x++) {
+			var pos = origin.offset(x, 0, z);
+			solid.put(pos, stone);
+			solidPending.add(pos);
+		}
+		planner.reset();
+		var solidInspect = (java.util.function.Function<net.minecraft.core.BlockPos, BuildLayerPlanner.Candidate>) pos ->
+			new BuildLayerPlanner.Candidate(pos, solid.get(pos), BuildLayerPlanner.Access.DIRECT,
+				Math.sqrt(pos.distSqr(origin)), true);
+		var solidRoute = new java.util.ArrayList<net.minecraft.core.BlockPos>();
+		while (!solidPending.isEmpty()) {
+			var selected = planner.select(solidPending, solid, solidInspect, 10);
+			if (selected == null || solidInspect.apply(selected).access() != BuildLayerPlanner.Access.DIRECT)
+				throw new AssertionError("Solid 7x7 serpentine layer must select direct work");
+			solidPending.remove(selected);
+			planner.completed(selected, Items.STONE);
+			solidRoute.add(selected);
+		}
+		for (int z = 0; z < 7; z++) for (int step = 0; step < 7; step++) {
+			int x = z % 2 == 0 ? step : 6 - step;
+			if (!solidRoute.get(z * 7 + step).equals(origin.offset(x, 0, z)))
+				throw new AssertionError("Solid 7x7 layer must reverse direction at each row end");
+		}
+
+		// Rejoin a branch across completed wire before starting a disconnected island.
+		var island = origin.offset(0, 0, 2);
+		layout.put(island, wire);
+		planner.reset();
+		planner.completed(origin, Items.REDSTONE);
+		if (!planner.select(java.util.List.of(island, open), layout, inspect, 5, 3).equals(open))
+			throw new AssertionError("The active patch should precede a disconnected island");
+		planner.reset();
+		planner.completed(origin, Items.REDSTONE);
+		if (!planner.select(java.util.List.of(open, distraction), layout, inspect, 1, 3).equals(distraction))
+			throw new AssertionError("The nearest direct placement should win outside grouping distance");
+		planner.reset();
+		planner.completed(origin, Items.REDSTONE);
+		if (!planner.select(java.util.List.of(otherRow, distraction), layout, pos ->
+			new BuildLayerPlanner.Candidate(pos, layout.get(pos), pos.equals(otherRow)
+				? BuildLayerPlanner.Access.WALK : BuildLayerPlanner.Access.DIRECT, Math.sqrt(pos.distSqr(origin)), true),
+			10, 3).equals(distraction)) throw new AssertionError("Walk budget must override a distant material match");
+
+		var line = new java.util.LinkedHashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>();
+		for (int x = 0; x < 50; x++) line.put(origin.offset(x, 0, 0), wire);
+		line.put(distraction, stone);
+		var remaining = new java.util.LinkedHashSet<>(line.keySet());
+		planner.reset();
+		for (int x = 0; x < 50; x++) {
+			var feetAt = origin.offset(x, 0, 0);
+			var next = planner.select(remaining, line, pos -> new BuildLayerPlanner.Candidate(pos, line.get(pos),
+				pos.distSqr(feetAt) <= 9 ? BuildLayerPlanner.Access.DIRECT : BuildLayerPlanner.Access.WALK,
+				Math.sqrt(pos.distSqr(feetAt)), true), 5, 3);
+			if (!next.equals(feetAt)) throw new AssertionError("Productive long run interrupted at " + x);
+			remaining.remove(next);
+			planner.completed(next, Items.REDSTONE);
+		}
 
 		var chest = Blocks.CHEST.defaultBlockState();
 		var left = chest.setValue(net.minecraft.world.level.block.ChestBlock.TYPE,

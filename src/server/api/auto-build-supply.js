@@ -44,8 +44,12 @@ function sameSession(state, initial) {
 
 function buildOptions(preferences) {
 	return {
-		groupingRadius: preferences.autoBuildGroupingRadius ?? 10,
-		maxWalkBetweenPlacements: preferences.autoBuildMaxWalkBetweenPlacements ?? 12,
+		strictLayers: preferences.autoBuildStrictLayers ?? false,
+		removeWrong: preferences.autoBuildRemoveWrong ?? false,
+		removeExtra: preferences.autoBuildRemoveExtra ?? false,
+		autoTool: preferences.autoBuildAutoTool ?? true,
+		groupingRadius: preferences.autoBuildGroupingRadius ?? 5,
+		maxWalkBetweenPlacements: preferences.autoBuildMaxWalkBetweenPlacements ?? 3,
 		skipWater: preferences.autoBuildSkipWater, skipLava: preferences.autoBuildSkipLava,
 		allowGive: preferences.autoBuildAllowGive, collectChests: preferences.autoBuildCollectChests,
 		collectOrders: preferences.autoBuildCollectOrders, buyAuction: preferences.autoBuildBuyAuction,

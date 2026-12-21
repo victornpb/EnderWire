@@ -827,8 +827,8 @@ function readRouteLocation() {
 const initialP2pRoom = extractInitialP2pRoom();
 const initialP2pPin = extractInitialP2pPin();
 const buildDefaults = {
-	autoBuildEnabled: false, autoBuildSkipWater: true, autoBuildSkipLava: true, autoBuildAllowGive: false, autoBuildMissingMaterials: 'pause',
-	autoBuildGroupingRadius: 10, autoBuildMaxWalkBetweenPlacements: 12,
+	autoBuildEnabled: false, autoBuildStrictLayers: false, autoBuildRemoveWrong: false, autoBuildRemoveExtra: false, autoBuildAutoTool: true, autoBuildSkipWater: true, autoBuildSkipLava: true, autoBuildAllowGive: false, autoBuildMissingMaterials: 'pause',
+	autoBuildGroupingRadius: 5, autoBuildMaxWalkBetweenPlacements: 3,
 	autoBuildCollectChests: false, autoBuildCollectOrders: false, autoBuildBuyAuction: false,
 	autoBuildStashInventory: false, autoBuildFillContainers: false, autoBuildContainers: [], autoBuildAuctionRules: [],
 	autoBuildIgnoreItems: [], autoBuildExcludeBuyItems: [], autoBuildExcludeOrderItems: []

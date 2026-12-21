@@ -50,6 +50,8 @@ final class BuildWalk {
 	private int lowestStand;
 	boolean moving;
 	private int travelTicks;
+	private Vec3 progressOrigin;
+	private int stationaryTicks;
 	private Vec3 departure;
 	private float yawSpeed;
 	private float pitchSpeed;
@@ -192,7 +194,7 @@ final class BuildWalk {
 			double cost = Vec3.atCenterOf(pos).distanceToSqr(preferred);
 			double placementCost = distance + (pos.getY() < target.getY() ? 7.0 : 0)
 				+ Math.abs(pos.getY() - target.getY()) * .5 + Math.sqrt(cost) * (.2 + attempt % 3 * .15);
-			if (destination == null && pos.getY() >= minStandY && placementCost < standScore && !pos.equals(start) && !pos.equals(target)
+			if (exactStand == null && destination == null && pos.getY() >= minStandY && placementCost < standScore && !pos.equals(start) && !pos.equals(target)
 				&& pos.distSqr(target) < 32 && !pos.equals(target.below())) {
 				var feet = Vec3.atBottomCenterOf(pos);
 				boolean reachable;
@@ -204,7 +206,8 @@ final class BuildWalk {
 						: BuildPlacement.miningHit(client, target, eye) != null);
 				} else {
 					var footprint = player.getBoundingBox().move(feet.subtract(player.position()));
-					reachable = (desired.getCollisionShape(client.level, target).isEmpty()
+					reachable = !sealsExit(client, pos, target, desired)
+						&& (desired.getCollisionShape(client.level, target).isEmpty()
 						|| !footprint.intersects(new net.minecraft.world.phys.AABB(target)))
 						&& BuildPlacement.find(client, target, desired, feet,
 							climbableFrom(client, pos)) != null;
@@ -311,6 +314,16 @@ final class BuildWalk {
 	private boolean steerTo(Minecraft client, BlockPos target, Direction run, BlockPos best) {
 		var player = client.player;
 		var start = player.blockPosition();
+		// Track displacement across edge changes too. Alternating between two
+		// waypoints otherwise resets the per-edge stall timer every tick.
+		if (progressOrigin == null || player.position().distanceToSqr(progressOrigin) >= .36) {
+			progressOrigin = player.position();
+			stationaryTicks = 0;
+		} else if (++stationaryTicks >= 28) {
+			obstructed.add(new Edge(start, best));
+			stop(client);
+			return false;
+		}
 		var edge = new Edge(start, best);
 		if (obstructed.contains(edge)) return false;
 		double distance = player.position().distanceToSqr(Vec3.atBottomCenterOf(best));
@@ -379,6 +392,23 @@ final class BuildWalk {
 	boolean solidStand(Minecraft client, BlockPos stand) {
 		return clear(client, stand) && clear(client, stand.above())
 			&& client.level.getBlockState(stand.below()).isCollisionShapeFullBlock(client.level, stand.below());
+	}
+
+	// Evaluate the stance after the proposed placement. A head-height wall
+	// can close a shaft even when the floor has wire and cannot take a pillar.
+	boolean sealsExit(Minecraft client, BlockPos feet, BlockPos target, net.minecraft.world.level.block.state.BlockState state) {
+		int height = target.getY() - feet.getY();
+		if (height < 0 || height > 2 || target.atY(feet.getY()).distSqr(feet) > 1
+			|| state.getCollisionShape(client.level, target).isEmpty() || climbableFrom(client, feet)) return false;
+		for (var side : Direction.Plane.HORIZONTAL) {
+			var next = feet.relative(side);
+			if (!next.equals(target) && !next.above().equals(target) && solidStand(client, next)) return false;
+			if (target.equals(feet.above(2)) || !clear(client, feet.above(2))) continue;
+			if (next.equals(target) && state.isCollisionShapeFullBlock(client.level, target)
+				&& clear(client, next.above()) && clear(client, next.above(2))) return false;
+			if (!next.above().equals(target) && !next.above(2).equals(target) && solidStand(client, next.above())) return false;
+		}
+		return true;
 	}
 
 	BlockPos pocketExit(Minecraft client, BlockPos feet, BlockPos toward) {
@@ -494,6 +524,7 @@ final class BuildWalk {
 		moving = false;
 		climbExit = null;
 		movementEdge = null;
+		progressOrigin = null;
 		climbWaypoint = null;
 		descent = null;
 		travelTicks = 0;

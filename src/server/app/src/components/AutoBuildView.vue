@@ -134,12 +134,12 @@
 						</label>
 						<label>
 							Group same blocks within (blocks)
-							<input type="number" min="1" max="32" step="0.25" :value="settings.autoBuildGroupingRadius ?? 10"
+							<input type="number" min="1" max="32" step="0.25" :value="settings.autoBuildGroupingRadius ?? 5"
 								@change="$event.target.validity.valid && $emit('setting', 'autoBuildGroupingRadius', $event.target.valueAsNumber)">
 						</label>
 						<label>
 							Maximum walk between placements to keep the material (blocks)
-							<input type="number" min="0" max="64" step="0.25" :value="settings.autoBuildMaxWalkBetweenPlacements ?? 12"
+							<input type="number" min="0" max="64" step="0.25" :value="settings.autoBuildMaxWalkBetweenPlacements ?? 3"
 								@change="$event.target.validity.valid && $emit('setting', 'autoBuildMaxWalkBetweenPlacements', $event.target.valueAsNumber)">
 						</label>
 					</fieldset>
@@ -284,6 +284,10 @@ function saveRule() {
 }
 
 const options = [
+	{ key: 'autoBuildStrictLayers', label: 'Wait for lower layers to resolve before advancing' },
+	{ key: 'autoBuildRemoveWrong', label: 'Remove incorrect blocks in schematic positions' },
+	{ key: 'autoBuildRemoveExtra', label: 'Remove extra blocks where the schematic specifies air' },
+	{ key: 'autoBuildAutoTool', label: 'Select the best mining tool automatically' },
 	{ key: 'autoBuildSkipWater', label: 'Skip water' },
 	{ key: 'autoBuildSkipLava', label: 'Skip lava' },
 	{ key: 'autoBuildAllowGive', label: 'Use /give commands' },

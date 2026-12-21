@@ -53,7 +53,9 @@ test('gateway starts Auto Build in single-player, supplies a request, and sends 
 	assert.equal((await post('settings', { autoBuildEnabled: true, autoBuildSkipLava: false })).status, 200);
 	assert.equal((await autoBuild('start')).status, 200);
 	await until(() => actions.some(action => action.operation === 'materials-ready'));
-	assert.deepEqual(actions[0].settings, { skipWater: true, skipLava: false, allowGive: false, collectChests: false,
+	assert.deepEqual(actions[0].settings, {
+		strictLayers: false, removeWrong: false, removeExtra: false, autoTool: true,
+		groupingRadius: 5, maxWalkBetweenPlacements: 3, skipWater: true, skipLava: false, allowGive: false, collectChests: false,
 		collectOrders: false, buyAuction: false, stashInventory: false, fillContainers: false, ignoreItems: [] });
 	assert.equal(actions[1].materialsRequest, 7);
 	assert.equal((await autoBuild('stop')).status, 200);
@@ -68,10 +70,17 @@ test('gateway starts Auto Build in single-player, supplies a request, and sends 
 	await until(() => state.autoBuild.paused === true);
 	assert.equal(actions.findLast(action => action.operation === 'materials-unavailable').policy, 'pause');
 	assert.deepEqual(actions.findLast(action => action.operation === 'start').settings.ignoreItems, ['minecraft:dirt']);
+	assert.equal((await post('settings', { autoBuildStrictLayers: true, autoBuildRemoveWrong: true,
+		autoBuildRemoveExtra: true, autoBuildAutoTool: false })).status, 200);
 	state.inventory[0].count = 16;
 	assert.equal((await autoBuild('resume')).status, 200);
 	await until(() => actions.some(action => action.operation === 'materials-ready' && action.materialsRequest === 8));
-	assert.deepEqual(actions.findLast(action => action.operation === 'resume').settings.ignoreItems, ['minecraft:dirt']);
+	const resumed = actions.findLast(action => action.operation === 'resume').settings;
+	assert.equal(resumed.strictLayers, true);
+	assert.equal(resumed.removeWrong, true);
+	assert.equal(resumed.removeExtra, true);
+	assert.equal(resumed.autoTool, false);
+	assert.deepEqual(resumed.ignoreItems, ['minecraft:dirt']);
 	const savedSettings = await (await fetch(base + '/api/settings', { headers })).json();
 	assert.deepEqual(savedSettings.autoBuildIgnoreItems, ['minecraft:dirt']);
 	assert.deepEqual(savedSettings.autoBuildExcludeBuyItems, ['minecraft:obsidian']);
